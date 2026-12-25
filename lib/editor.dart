@@ -1,4 +1,4 @@
-// EDITOR FILE V11
+// EDITOR FILE V12
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -151,7 +151,16 @@ class Shape {
       this.font = '',
       this.italic = false,
       this.shadow = 0,
-      this.blur = 0});
+      this.blur = 0,
+      this.outline = 0,
+      this.spacing = 0,
+      this.lineHeight = 0,
+      this.textAlign = 0,
+      this.radius = 0});
+  // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
+  final double outline, spacing, lineHeight;
+  final int textAlign;
+  final double radius; // round corners of boxes and photos
   final String font;
   final bool italic;
   final double shadow, blur; // shadow distance and softness
@@ -189,7 +198,12 @@ class Shape {
           String? font,
           bool? italic,
           double? shadow,
-          double? blur}) =>
+          double? blur,
+          double? outline,
+          double? spacing,
+          double? lineHeight,
+          int? textAlign,
+          double? radius}) =>
       Shape(type, points ?? this.points, color ?? this.color,
           stroke: stroke ?? this.stroke,
           color2: noGradient ? null : (color2 ?? this.color2),
@@ -210,7 +224,12 @@ class Shape {
           font: font ?? this.font,
           italic: italic ?? this.italic,
           shadow: shadow ?? this.shadow,
-          blur: blur ?? this.blur);
+          blur: blur ?? this.blur,
+          outline: outline ?? this.outline,
+          spacing: spacing ?? this.spacing,
+          lineHeight: lineHeight ?? this.lineHeight,
+          textAlign: textAlign ?? this.textAlign,
+          radius: radius ?? this.radius);
 
   bool get isLine =>
       type == 'pencil' || type == 'line' || (type == 'pen' && !closed);
@@ -229,11 +248,24 @@ class Shape {
                 fontStyle: italic ? FontStyle.italic : FontStyle.normal,
                 fontFamily: font.isEmpty ? null : font,
                 fontVariations: [FontVariation('wght', bold ? 700 : 400)],
+                letterSpacing: spacing,
+                height: lineHeight == 0 ? null : lineHeight,
                 fontSize: size)),
+        textAlign: const [
+          TextAlign.left,
+          TextAlign.center,
+          TextAlign.right
+        ][textAlign],
         textDirection: TextDirection.ltr,
       )..layout();
 
   TextPainter get textPainter => _layout(null);
+
+  TextPainter get outlinePainter => _layout(Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeJoin = StrokeJoin.round
+    ..strokeWidth = outline * 2
+    ..color = stroke);
 
   TextPainter get paintedText =>
       _layout(color2 == null ? null : (Paint()..shader = shader));
@@ -267,7 +299,9 @@ class Shape {
     final p = Path();
     if (type == 'text') return p..addRect(points[0] & textPainter.size);
     if (type == 'rect' || type == 'image') {
-      return p..addRect(Rect.fromPoints(points[0], points[1]));
+      return p
+        ..addRRect(RRect.fromRectAndRadius(
+            Rect.fromPoints(points[0], points[1]), Radius.circular(radius)));
     }
     if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
     p.moveTo(points[0].dx, points[0].dy);
@@ -312,7 +346,10 @@ class Shape {
       final newSize = math.max(8.0, size * f);
       final k = newSize / size;
       next = copy(
-          size: newSize, points: [anchor + (points[0] - anchor) * k]);
+          size: newSize,
+          outline: outline * k,
+          spacing: spacing * k,
+          points: [anchor + (points[0] - anchor) * k]);
     } else {
       next = copy(points: [
         for (final p in points)
@@ -415,6 +452,11 @@ class Shape {
         'i': italic,
         'sh': shadow,
         'bl': blur,
+        'ol': outline,
+        'ls': spacing,
+        'lh': lineHeight,
+        'al': textAlign,
+        'rd': radius,
         if (picture != null) 'img': picture!.data,
         if (type == 'combo') ...{
           'ch': [for (final k in kids) k.toJson()],
@@ -447,6 +489,11 @@ class Shape {
       italic: j['i'] ?? false,
       shadow: (j['sh'] as num?)?.toDouble() ?? 0,
       blur: (j['bl'] as num?)?.toDouble() ?? 0,
+      outline: (j['ol'] as num?)?.toDouble() ?? 0,
+      spacing: (j['ls'] as num?)?.toDouble() ?? 0,
+      lineHeight: (j['lh'] as num?)?.toDouble() ?? 0,
+      textAlign: j['al'] ?? 0,
+      radius: (j['rd'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
       kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k)],
       op: j['op'] ?? 0,
@@ -1598,6 +1645,96 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
+  Widget _slider(String label, double value, double min, double max,
+          ValueChanged<double> onChanged) =>
+      Row(children: [
+        SizedBox(width: 72, child: Text(label)),
+        Expanded(
+            child: Slider(
+                min: min,
+                max: max,
+                value: value.clamp(min, max).toDouble(),
+                onChanged: onChanged)),
+      ]);
+
+  /// Outline, gaps and alignment of text.
+  Future<void> textStyleSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map((x) => x.type == 'text' ? action(x) : x));
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(16),
+        children: [
+          SegmentedButton<int>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 0, icon: Icon(Icons.format_align_left)),
+              ButtonSegment(value: 1, icon: Icon(Icons.format_align_center)),
+              ButtonSegment(value: 2, icon: Icon(Icons.format_align_right)),
+            ],
+            selected: {s.textAlign},
+            onSelectionChanged: (v) =>
+                apply((x) => x.copy(textAlign: v.first)),
+          ),
+          _slider('Outline', s.outline, 0, 40,
+              (v) => apply((x) => x.copy(outline: v))),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final color in const [
+                Color(0xFF000000),
+                Color(0xFFFFFFFF),
+                Color(0xFFF44336),
+                Color(0xFFFFC83D),
+                Color(0xFF4CAF50),
+                Color(0xFF2456D6),
+                Color(0xFF6C3FD1),
+              ])
+                GestureDetector(
+                  onTap: () => apply((x) => x.copy(
+                      stroke: color,
+                      outline: x.outline == 0 ? 8 : x.outline)),
+                  child: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: Colors.white54,
+                      child:
+                          CircleAvatar(radius: 14, backgroundColor: color)),
+                ),
+            ],
+          ),
+          _slider('Letters', s.spacing, -10, 60,
+              (v) => apply((x) => x.copy(spacing: v))),
+          _slider('Lines', s.lineHeight == 0 ? 1.2 : s.lineHeight, 0.7, 2.5,
+              (v) => apply((x) => x.copy(lineHeight: v))),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
+  Future<void> cornerSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      final most = math.max(1.0, s.box.shortestSide / 2);
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: _slider('Corner', s.radius, 0, most, (v) {
+          setState(() => map((x) => x.copy(radius: v)));
+          setSheet(() {});
+        }),
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
   Future<void> shadowSheet() async {
     final old = shapes;
     await sheet((c, setSheet) {
@@ -1809,7 +1946,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if (one?.type == 'text') ...[
             action(Icons.edit_note, 'Edit text', editText),
             action(Icons.font_download_outlined, 'Font', fontSheet),
+            action(Icons.text_format, 'Style', textStyleSheet),
           ],
+          if (one?.type == 'rect' || one?.type == 'image')
+            action(Icons.rounded_corner, 'Corner', cornerSheet),
           if (one != null && one.hasNodes)
             action(Icons.control_point, 'Points',
                 () => setState(() => nodeMode = !nodeMode),
@@ -2179,6 +2319,7 @@ class ArtPainter extends CustomPainter {
       if (s.type == 'image') {
         drawPhoto(canvas, s);
       } else if (s.type == 'text') {
+        if (s.outline > 0) s.outlinePainter.paint(canvas, s.points[0]);
         s.paintedText.paint(canvas, s.points[0]);
       } else {
         if (!s.isLine) {
@@ -2218,15 +2359,20 @@ class ArtPainter extends CustomPainter {
     canvas.scale(s.points[1].dx < s.points[0].dx ? -1 : 1,
         s.points[1].dy < s.points[0].dy ? -1 : 1);
     canvas.translate(-r.center.dx, -r.center.dy);
+    final rounded =
+        RRect.fromRectAndRadius(r, Radius.circular(s.radius));
+    canvas.save();
+    canvas.clipRRect(rounded);
     canvas.drawImageRect(
         image,
         Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
         r,
         Paint()..filterQuality = FilterQuality.medium);
     canvas.restore();
+    canvas.restore();
     if (s.width > 0) {
-      canvas.drawRect(
-          r,
+      canvas.drawRRect(
+          rounded,
           Paint()
             ..style = PaintingStyle.stroke
             ..color = s.stroke

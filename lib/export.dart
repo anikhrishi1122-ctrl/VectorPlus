@@ -1,4 +1,4 @@
-// EXPORT FILE V9
+// EXPORT FILE V10
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -150,15 +150,19 @@ Future<void> exportSvg(Doc d) async {
         final mime = data.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
         final sx = s.points[1].dx < s.points[0].dx ? -1 : 1;
         final sy = s.points[1].dy < s.points[0].dy ? -1 : 1;
+        final clip = 'c${gradient++}';
+        out.write('<clipPath id="$clip"><rect x="${r.left}" y="${r.top}" '
+            'width="${r.width}" height="${r.height}" rx="${s.radius}"/>'
+            '</clipPath><g clip-path="url(#$clip)">');
         out.write('<g transform="translate(${r.center.dx} ${r.center.dy}) '
             'scale($sx $sy) translate(${-r.center.dx} ${-r.center.dy})">'
             '<image x="${r.left}" y="${r.top}" width="${r.width}" '
             'height="${r.height}" preserveAspectRatio="none" '
-            'xlink:href="data:$mime;base64,$data"/></g>');
+            'xlink:href="data:$mime;base64,$data"/></g></g>');
       }
       if (s.width > 0) {
         out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
-            'height="${r.height}" fill="none" $border/>');
+            'height="${r.height}" rx="${s.radius}" fill="none" $border/>');
       }
     } else if (s.type == 'text') {
       final base = s.textPainter
@@ -168,7 +172,14 @@ Future<void> exportSvg(Doc d) async {
       for (var i = 0; i < lines.length; i++) {
         final safe =
             const HtmlEscape(HtmlEscapeMode.element).convert(lines[i]);
-        out.write('<text x="${r.left}" y="${r.top + base + i * step}" '
+        final x = [r.left, r.center.dx, r.right][s.textAlign];
+        final edge = s.outline > 0
+            ? 'stroke="${_hex(s.stroke)}" stroke-width="${s.outline * 2}" '
+                'stroke-linejoin="round" paint-order="stroke"'
+            : '';
+        out.write('<text x="$x" y="${r.top + base + i * step}" '
+            'text-anchor="${['start', 'middle', 'end'][s.textAlign]}" '
+            'letter-spacing="${s.spacing}" $edge '
             'font-family="${s.font.isEmpty ? 'Roboto, sans-serif' : "'${s.font}'"}" '
             'font-style="${s.italic ? 'italic' : 'normal'}" '
             'font-weight="${s.bold ? 'bold' : 'normal'}" '
@@ -176,7 +187,7 @@ Future<void> exportSvg(Doc d) async {
       }
     } else if (s.type == 'rect') {
       out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
-          'height="${r.height}" $paint/>');
+          'height="${r.height}" rx="${s.radius}" $paint/>');
     } else if (s.type == 'oval') {
       out.write('<ellipse cx="${r.center.dx}" cy="${r.center.dy}" '
           'rx="${r.width / 2}" ry="${r.height / 2}" $paint/>');
