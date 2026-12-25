@@ -1,4 +1,4 @@
-// EXPORT FILE V11
+// EXPORT FILE V12
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -104,7 +104,27 @@ Future<String> _fontStyles(Doc d) async {
   return css.isEmpty ? '' : '<style>$css</style>';
 }
 
+/// Curved text, photo text and filtered photos go into the SVG as pictures.
+Future<(ui.Rect, String)> _bake(Shape s) async {
+  final area = s.box.inflate(s.outline + s.width + s.size * 0.2);
+  final k = math.min(2.0, 2048 / math.max(area.width, area.height));
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)
+    ..scale(k)
+    ..translate(-area.left, -area.top);
+  ArtPainter(const [], -1).drawShape(canvas, s.copy(angle: 0, opacity: 1));
+  final image = await recorder.endRecording().toImage(
+      math.max(1, (area.width * k).ceil()),
+      math.max(1, (area.height * k).ceil()));
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return (area, base64Encode(data!.buffer.asUint8List()));
+}
+
 Future<void> exportSvg(Doc d) async {
+  final baked = <Shape, (ui.Rect, String)>{};
+  for (final s in _everyShape(d.shapes)) {
+    if (!s.hidden && s.needsBake) baked[s] = await _bake(s);
+  }
   final out = StringBuffer()
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
         'xmlns:xlink="http://www.w3.org/1999/xlink" '
@@ -144,7 +164,13 @@ Future<void> exportSvg(Doc d) async {
       fill = 'fill="url(#$name)"';
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
-    if (s.type == 'clip') {
+    final flat = baked[s];
+    if (flat != null) {
+      final (a, data) = flat;
+      out.write('<image x="${a.left}" y="${a.top}" width="${a.width}" '
+          'height="${a.height}" preserveAspectRatio="none" '
+          'xlink:href="data:image/png;base64,$data"/>');
+    } else if (s.type == 'clip') {
       final name = 'm${gradient++}';
       final m = s.mapping;
       out.write('<g transform="matrix(${m[0]} 0 0 ${m[5]} ${m[12]} ${m[13]})">'

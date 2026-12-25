@@ -1,0 +1,366 @@
+// EXTRAS FILE V1: curved text, photo filters, background remove, ruler
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'editor.dart';
+
+// ---------- curved text ----------
+
+/// Where the letter column at [x] goes (from points[0]), and its tilt.
+(Offset, double) _place(Shape s, double x, Size z) {
+  if (s.guide.length > 1) {
+    final g = s.guide;
+    var total = 0.0;
+    for (var i = 1; i < g.length; i++) {
+      total += (g[i] - g[i - 1]).distance;
+    }
+    var d = x - z.width / 2 + total * (0.5 + s.slide);
+    if ((g.first - g.last).distance < 2 && total > 0) d %= total;
+    var i = 1;
+    var step = (g[1] - g[0]).distance;
+    while (i < g.length - 1 && d > step) {
+      d -= step;
+      i++;
+      step = (g[i] - g[i - 1]).distance;
+    }
+    final v = g[i] - g[i - 1];
+    return (g[i - 1] + v * (d / math.max(1e-6, step)), v.direction);
+  }
+  final sweep = s.curve * math.pi / 180;
+  if (sweep.abs() < 0.01) return (Offset(x, z.height / 2), 0);
+  final r = z.width / sweep;
+  final a = (x - z.width / 2) / r;
+  return (
+    Offset(z.width / 2 + r * math.sin(a), z.height / 2 + r * (1 - math.cos(a))),
+    a
+  );
+}
+
+double _anchor(Shape s, TextPainter t) => s.guide.length > 1
+    ? t.computeDistanceToActualBaseline(TextBaseline.alphabetic)
+    : t.height / 2;
+
+Rect bentBounds(Shape s) {
+  final t = s.textPainter;
+  final up = _anchor(s, t);
+  Rect? all;
+  for (var i = 0; i <= 60; i++) {
+    final (p, a) = _place(s, t.width * i / 60, t.size);
+    final n = Offset(-math.sin(a), math.cos(a));
+    final r = Rect.fromPoints(p - n * up, p + n * (t.height - up));
+    all = all == null ? r : all.expandToInclude(r);
+  }
+  return all!;
+}
+
+/// Draws the whole line once, then bends it in thin strips.
+/// This keeps Bangla joined letters correct.
+void paintBent(Canvas canvas, Shape s) {
+  final t = s.textPainter;
+  final up = _anchor(s, t);
+  final recorder = ui.PictureRecorder();
+  final local = Canvas(recorder);
+  if (s.outline > 0) s.outlinePainter.paint(local, Offset.zero);
+  s.fillPainter(Offset.zero & t.size).paint(local, Offset.zero);
+  final art = recorder.endRecording();
+  final edge = s.outline + s.size * 0.2; // room for tails of letters
+  final full = t.width + edge * 2;
+  final count = (full / 3).ceil().clamp(1, 500);
+  final strip = full / count;
+  for (var i = 0; i < count; i++) {
+    final x = -edge + strip * (i + 0.5);
+    final (p, a) = _place(s, x, t.size);
+    canvas.save();
+    canvas.translate(s.points[0].dx + p.dx, s.points[0].dy + p.dy);
+    canvas.rotate(a);
+    canvas.translate(-x, -up);
+    canvas.clipRect(
+        Rect.fromLTRB(x - strip / 2 - 0.6, -edge, x + strip / 2 + 0.6,
+            t.height + edge),
+        doAntiAlias: false);
+    canvas.drawPicture(art);
+    canvas.restore();
+  }
+}
+
+// ---------- photo filters ----------
+
+const filterNames = [
+  'Normal', 'B & W', 'Sepia', 'Vivid', 'Warm', 'Cool', 'Invert'
+];
+
+List<double> _mix(List<double> a, List<double> b) => [
+      for (var r = 0; r < 4; r++)
+        for (var c = 0; c < 5; c++)
+          a[r * 5] * b[c] +
+              a[r * 5 + 1] * b[5 + c] +
+              a[r * 5 + 2] * b[10 + c] +
+              a[r * 5 + 3] * b[15 + c] +
+              (c == 4 ? a[r * 5 + 4] : 0)
+    ];
+
+List<double> _tone(double k, double r, [double? g, double? b]) => [
+      k, 0, 0, 0, r, //
+      0, k, 0, 0, g ?? r, //
+      0, 0, k, 0, b ?? r, //
+      0, 0, 0, 1, 0
+    ];
+
+List<double> _saturate(double v) {
+  final r = 0.2126 * (1 - v), g = 0.7152 * (1 - v), b = 0.0722 * (1 - v);
+  return [
+    r + v, g, b, 0, 0, //
+    r, g + v, b, 0, 0, //
+    r, g, b + v, 0, 0, //
+    0, 0, 0, 1, 0
+  ];
+}
+
+ColorFilter? photoFilter(Shape s) {
+  if (s.filter == 0 && s.bright == 0 && s.contrast == 0 && s.satur == 0) {
+    return null;
+  }
+  var m = _tone(1, 0);
+  if (s.filter == 1) m = _saturate(0);
+  if (s.filter == 2) {
+    m = [
+      .393, .769, .189, 0, 0, .349, .686, .168, 0, 0, //
+      .272, .534, .131, 0, 0, 0, 0, 0, 1, 0
+    ];
+  }
+  if (s.filter == 3) m = _mix(_tone(1.1, -13), _saturate(1.5));
+  if (s.filter == 4) m = _tone(1, 25, 8, -20);
+  if (s.filter == 5) m = _tone(1, -20, 0, 25);
+  if (s.filter == 6) m = _tone(-1, 255);
+  final k = 1 + s.contrast;
+  m = _mix(_saturate(1 + s.satur), m);
+  m = _mix(_tone(k, 128 * (1 - k) + s.bright * 100), m);
+  return ColorFilter.matrix(m);
+}
+
+// ---------- background remove ----------
+
+Uint8List _erase((Uint8List, int, int, double, List<int>) job) {
+  final (source, w, h, tolerance, taps) = job;
+  final out = Uint8List.fromList(source);
+  final gone = Uint8List(w * h);
+  final limit = tolerance * tolerance * 3;
+  void fill(Iterable<int> seeds) {
+    for (final seed in seeds) {
+      if (gone[seed] == 1) continue;
+      final r = source[seed * 4],
+          g = source[seed * 4 + 1],
+          b = source[seed * 4 + 2];
+      final todo = <int>[seed];
+      gone[seed] = 1;
+      while (todo.isNotEmpty) {
+        final i = todo.removeLast();
+        out.fillRange(i * 4, i * 4 + 4, 0);
+        final x = i % w;
+        for (final n in [
+          if (x > 0) i - 1,
+          if (x < w - 1) i + 1,
+          if (i >= w) i - w,
+          if (i < w * (h - 1)) i + w
+        ]) {
+          if (gone[n] == 1) continue;
+          final dr = source[n * 4] - r,
+              dg = source[n * 4 + 1] - g,
+              db = source[n * 4 + 2] - b;
+          if (dr * dr + dg * dg + db * db <= limit) {
+            gone[n] = 1;
+            todo.add(n);
+          }
+        }
+      }
+    }
+  }
+
+  // start from the middle of each side and the four corners, then taps
+  fill([
+    0, w - 1, w * (h - 1), w * h - 1, //
+    w ~/ 2, w * (h - 1) + w ~/ 2, w * (h ~/ 2), w * (h ~/ 2) + w - 1
+  ]);
+  fill(taps);
+  // soften the edge
+  for (var i = w; i < w * (h - 1); i++) {
+    if (gone[i] == 0 &&
+        (gone[i - 1] + gone[i + 1] + gone[i - w] + gone[i + w]) > 0) {
+      for (var c = 0; c < 4; c++) {
+        out[i * 4 + c] = out[i * 4 + c] * 2 ~/ 3;
+      }
+    }
+  }
+  return out;
+}
+
+class CutScreen extends StatefulWidget {
+  const CutScreen(this.image, {super.key});
+  final ui.Image image;
+
+  @override
+  State<CutScreen> createState() => _CutScreenState();
+}
+
+class _CutScreenState extends State<CutScreen> {
+  Uint8List? source;
+  ui.Image? result;
+  double tolerance = 30;
+  final taps = <int>[];
+  bool busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.image.toByteData().then((d) {
+      source = d!.buffer.asUint8List();
+      run();
+    });
+  }
+
+  Future<void> run() async {
+    if (!mounted || source == null) return;
+    setState(() => busy = true);
+    final w = widget.image.width, h = widget.image.height;
+    final pixels =
+        await compute(_erase, (source!, w, h, tolerance, [...taps]));
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+        pixels, w, h, ui.PixelFormat.rgba8888, done.complete);
+    final image = await done.future;
+    if (mounted) {
+      setState(() {
+        result = image;
+        busy = false;
+      });
+    }
+  }
+
+  Future<void> finish() async {
+    final png = await result!.toByteData(format: ui.ImageByteFormat.png);
+    if (mounted) {
+      Navigator.pop(context, base64Encode(png!.buffer.asUint8List()));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.image.width, h = widget.image.height;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Remove background'), actions: [
+        IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: busy
+                ? null
+                : () {
+                    taps.clear();
+                    run();
+                  }),
+        IconButton(
+            icon: const Icon(Icons.check), onPressed: busy ? null : finish),
+      ]),
+      body: SafeArea(
+        child: Column(children: [
+          if (busy) const LinearProgressIndicator(),
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: w / h,
+                child: LayoutBuilder(
+                  builder: (c, box) => GestureDetector(
+                    onTapUp: (e) {
+                      if (busy) return;
+                      final x = (e.localPosition.dx / box.maxWidth * w)
+                          .floor()
+                          .clamp(0, w - 1);
+                      final y = (e.localPosition.dy / box.maxHeight * h)
+                          .floor()
+                          .clamp(0, h - 1);
+                      taps.add(y * w + x);
+                      run();
+                    },
+                    child: ColoredBox(
+                        color: const Color(0xFF777777),
+                        child: RawImage(image: result, fit: BoxFit.fill)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Text('বাকি থাকা ব্যাকগ্রাউন্ডে ট্যাপ করুন'),
+          Slider(
+              min: 5,
+              max: 100,
+              value: tolerance,
+              onChanged: (v) => setState(() => tolerance = v),
+              onChangeEnd: (_) => run()),
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------- ruler ----------
+
+void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
+  const thick = 20.0;
+  final back = Paint()..color = const Color(0xEE1C1C20);
+  final line = Paint()..color = Colors.white54;
+  final mark = Paint()..color = const Color(0x66FF7A3D);
+  var step = 10.0;
+  for (final s in const [10.0, 20, 50, 100, 200, 500, 1000, 2000]) {
+    step = s.toDouble();
+    if (step * zoom >= 48) break;
+  }
+  for (final flat in const [true, false]) {
+    final length = flat ? size.width : size.height;
+    final shift = flat ? pan.dx : pan.dy;
+    canvas.save();
+    if (!flat) {
+      // the left ruler is the top ruler mirrored over the diagonal
+      canvas.transform(Float64List.fromList(
+          [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+    }
+    canvas.drawRect(Rect.fromLTWH(0, 0, length, thick), back);
+    if (pick != null) {
+      canvas.drawRect(
+          Rect.fromLTRB((flat ? pick.left : pick.top) * zoom + shift, 0,
+              (flat ? pick.right : pick.bottom) * zoom + shift, thick),
+          mark);
+    }
+    final small = step / 5;
+    for (var i = (-shift / zoom / small).floor();
+        i * small * zoom + shift < length;
+        i++) {
+      final at = i * small * zoom + shift;
+      canvas.drawLine(
+          Offset(at, i % 5 == 0 ? 8 : 15), Offset(at, thick), line);
+    }
+    canvas.restore();
+    for (var i = (-shift / zoom / step).floor();
+        i * step * zoom + shift < length;
+        i++) {
+      final at = i * step * zoom + shift;
+      final label = TextPainter(
+          text: TextSpan(
+              text: '${(i * step).round()}',
+              style: const TextStyle(fontSize: 8, color: Colors.white)),
+          textDirection: TextDirection.ltr)
+        ..layout();
+      canvas.save();
+      if (flat) {
+        canvas.translate(at + 2, 0);
+      } else {
+        canvas.translate(0, at - 2);
+        canvas.rotate(-math.pi / 2);
+      }
+      label.paint(canvas, Offset.zero);
+      canvas.restore();
+    }
+  }
+  canvas.drawRect(const Rect.fromLTWH(0, 0, thick, thick), back);
+}

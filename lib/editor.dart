@@ -1,4 +1,4 @@
-// EDITOR FILE V13
+// EDITOR FILE V14
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'export.dart';
+import 'extras.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -157,7 +158,22 @@ class Shape {
       this.lineHeight = 0,
       this.textAlign = 0,
       this.radius = 0,
+      this.curve = 0,
+      this.guide = const [],
+      this.slide = 0,
+      this.filter = 0,
+      this.bright = 0,
+      this.contrast = 0,
+      this.satur = 0,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
+  final double curve, slide, bright, contrast, satur;
+  final List<Offset> guide; // text on path, measured from points[0]
+  final int filter;
+  bool get bent => type == 'text' && (curve != 0 || guide.length > 1);
+  bool get needsBake =>
+      bent ||
+      (type == 'text' && picture != null) ||
+      (type == 'image' && photoFilter(this) != null);
   final Rect crop; // visible part of a photo, 0..1
   // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
   final double outline, spacing, lineHeight;
@@ -206,6 +222,15 @@ class Shape {
           double? lineHeight,
           int? textAlign,
           double? radius,
+          double? curve,
+          List<Offset>? guide,
+          double? slide,
+          int? filter,
+          double? bright,
+          double? contrast,
+          double? satur,
+          Picture? picture,
+          bool noPicture = false,
           Rect? crop}) =>
       Shape(type, points ?? this.points, color ?? this.color,
           stroke: stroke ?? this.stroke,
@@ -223,7 +248,14 @@ class Shape {
           kids: kids,
           op: op,
           source: source,
-          picture: picture,
+          picture: noPicture ? null : (picture ?? this.picture),
+          curve: curve ?? this.curve,
+          guide: guide ?? this.guide,
+          slide: slide ?? this.slide,
+          filter: filter ?? this.filter,
+          bright: bright ?? this.bright,
+          contrast: contrast ?? this.contrast,
+          satur: satur ?? this.satur,
           font: font ?? this.font,
           italic: italic ?? this.italic,
           shadow: shadow ?? this.shadow,
@@ -271,8 +303,28 @@ class Shape {
     ..strokeWidth = outline * 2
     ..color = stroke);
 
-  TextPainter get paintedText =>
-      _layout(color2 == null ? null : (Paint()..shader = shader));
+  /// The letters filled with a photo, a gradient or one colour.
+  TextPainter fillPainter(Rect area) {
+    final image = picture?.image;
+    if (image != null) {
+      final k = math.max(area.width / image.width, area.height / image.height);
+      final x = area.center.dx - image.width * k / 2;
+      final y = area.center.dy - image.height * k / 2;
+      return _layout(Paint()
+        ..colorFilter = photoFilter(this)
+        ..shader = ImageShader(
+            image,
+            TileMode.clamp,
+            TileMode.clamp,
+            Float64List.fromList(
+                [k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1, 0, x, y, 0, 1])));
+    }
+    return _layout(color2 == null
+        ? null
+        : (Paint()
+          ..shader =
+              LinearGradient(colors: [color, color2!]).createShader(area)));
+  }
 
   late final Path path = _buildPath();
 
@@ -310,6 +362,7 @@ class Shape {
       return base.transform(mapping);
     }
     final p = Path();
+    if (bent) return p..addRect(bentBounds(this).shift(points[0]));
     if (type == 'text') return p..addRect(points[0] & textPainter.size);
     if (type == 'rect' || type == 'image') {
       return p
@@ -362,6 +415,7 @@ class Shape {
           size: newSize,
           outline: outline * k,
           spacing: spacing * k,
+          guide: [for (final g in guide) g * k],
           points: [anchor + (points[0] - anchor) * k]);
     } else {
       next = copy(points: [
@@ -470,6 +524,13 @@ class Shape {
         'lh': lineHeight,
         'al': textAlign,
         'rd': radius,
+        'cv': curve,
+        'sl': slide,
+        'fi': filter,
+        'br': bright,
+        'ct': contrast,
+        'st': satur,
+        'gd': [for (final g in guide) ...[g.dx, g.dy]],
         if (picture != null) 'img': picture!.data,
         if (crop != const Rect.fromLTRB(0, 0, 1, 1))
           'cr': [crop.left, crop.top, crop.right, crop.bottom],
@@ -510,6 +571,17 @@ class Shape {
       textAlign: j['al'] ?? 0,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
+      curve: (j['cv'] as num?)?.toDouble() ?? 0,
+      slide: (j['sl'] as num?)?.toDouble() ?? 0,
+      filter: j['fi'] ?? 0,
+      bright: (j['br'] as num?)?.toDouble() ?? 0,
+      contrast: (j['ct'] as num?)?.toDouble() ?? 0,
+      satur: (j['st'] as num?)?.toDouble() ?? 0,
+      guide: [
+        for (var i = 0; i < ((j['gd'] as List?)?.length ?? 0); i += 2)
+          Offset((j['gd'][i] as num).toDouble(),
+              (j['gd'][i + 1] as num).toDouble())
+      ],
       kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k, pictures)],
       crop: j['cr'] == null
           ? const Rect.fromLTRB(0, 0, 1, 1)
@@ -634,6 +706,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   bool closing = false;
   bool guideX = false;
   bool guideY = false;
+  bool ruler = false;
 
   Offset toCanvas(Offset screen) => (screen - pan) / zoom;
 
@@ -2014,6 +2087,115 @@ class _CanvasScreenState extends State<CanvasScreen> {
     );
   }
 
+  Future<void> photoFill() async {
+    final i = picked.first;
+    final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85);
+    if (file == null) return;
+    final picture = await Picture.load(base64Encode(await file.readAsBytes()));
+    if (!mounted) return;
+    if (picture.image == null) return message('This photo could not be opened');
+    picked = {i};
+    edit((s) => s.copy(picture: picture));
+  }
+
+  Future<void> removeBackground() async {
+    final image = shapes[picked.first].picture?.image;
+    if (image == null) return;
+    final data = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => CutScreen(image)));
+    if (data == null) return;
+    final picture = await Picture.load(data);
+    if (mounted) edit((s) => s.copy(picture: picture));
+  }
+
+  void textOnPath() {
+    final a = picked.firstWhere((i) => shapes[i].type == 'text');
+    final b = picked.firstWhere((i) => i != a);
+    final line = shapes[b];
+    if (line.type == 'text' || line.type == 'image') {
+      return message('Pick one text and one line or shape');
+    }
+    final metrics = line.worldPath.computeMetrics().toList();
+    if (metrics.isEmpty) return;
+    final m = metrics.first;
+    final text = shapes[a];
+    final at = line.box.center - text.textPainter.size.center(Offset.zero);
+    final next = [...shapes];
+    next[a] = text.copy(points: [
+      at
+    ], angle: 0, curve: 0, slide: line.type == 'oval' ? 0.25 : 0, guide: [
+      for (var i = 0; i <= 200; i++)
+        m.getTangentForOffset(m.length * i / 200)!.position - at
+    ]);
+    next[b] = line.copy(hidden: true);
+    change(next);
+    setState(() => picked = {a});
+  }
+
+  Future<void> curveSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map(action));
+        setSheet(() {});
+      }
+
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (s.guide.isEmpty)
+            _slider('Curve', s.curve, -360, 360,
+                (v) => apply((x) => x.copy(curve: v.abs() < 8 ? 0 : v)))
+          else
+            _slider('Move', s.slide, -0.5, 0.5,
+                (v) => apply((x) => x.copy(slide: v))),
+          TextButton(
+              onPressed: () =>
+                  apply((x) => x.copy(curve: 0, slide: 0, guide: const [])),
+              child: const Text('Straight')),
+        ]),
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
+  Future<void> filterSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map(action));
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(16),
+        children: [
+          Wrap(spacing: 8, children: [
+            for (var i = 0; i < filterNames.length; i++)
+              ChoiceChip(
+                  label: Text(filterNames[i]),
+                  selected: s.filter == i,
+                  onSelected: (_) => apply((x) => x.copy(filter: i))),
+          ]),
+          _slider('Bright', s.bright, -1, 1,
+              (v) => apply((x) => x.copy(bright: v))),
+          _slider('Contrast', s.contrast, -0.8, 1,
+              (v) => apply((x) => x.copy(contrast: v))),
+          _slider('Color', s.satur, -1, 1,
+              (v) => apply((x) => x.copy(satur: v))),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
   Widget selectionBar() {
     final one = picked.length == 1 ? shapes[picked.first] : null;
     return SizedBox(
@@ -2027,6 +2209,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
           action(Icons.library_add_check_outlined, 'Multi',
               () => setState(() => many = !many),
               active: many),
+          if (picked.length == 2 &&
+              picked.where((i) => shapes[i].type == 'text').length == 1)
+            action(Icons.route, 'On path', textOnPath),
+          if (one?.type == 'image' || (one?.picture != null))
+            action(Icons.auto_fix_high, 'Filter', filterSheet),
+          if (one?.type == 'image')
+            action(Icons.content_cut, 'Remove BG', removeBackground),
           if (picked.length > 1)
             action(Icons.join_full, 'Combine', combineSheet),
           if (picked.length > 1)
@@ -2042,6 +2231,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
             action(Icons.edit_note, 'Edit text', editText),
             action(Icons.font_download_outlined, 'Font', fontSheet),
             action(Icons.text_format, 'Style', textStyleSheet),
+            action(Icons.looks, 'Curve', curveSheet),
+            action(Icons.wallpaper, 'Photo fill', photoFill),
+            if (one?.picture != null)
+              action(Icons.hide_image_outlined, 'No photo',
+                  () => edit((s) => s.copy(noPicture: true))),
           ],
           if (one?.type == 'rect' || one?.type == 'image')
             action(Icons.rounded_corner, 'Corner', cornerSheet),
@@ -2208,6 +2402,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
               onPressed: () => setState(() => fit(viewSize!)),
               child: Text('${(zoom * 100).round()}%')),
           IconButton(
+              icon: Icon(Icons.straighten, color: ruler ? _orange : null),
+              onPressed: () => setState(() => ruler = !ruler)),
+          IconButton(
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
           PopupMenuButton<String>(
             icon: const Icon(Icons.ios_share),
@@ -2369,6 +2566,10 @@ class _EditorPainter extends CustomPainter {
       }
     }
     canvas.restore();
+    if (state.ruler) {
+      paintRuler(canvas, size, z, state.pan,
+          state.picked.isEmpty ? null : state.frame.$1);
+    }
   }
 
   @override
@@ -2438,8 +2639,12 @@ class ArtPainter extends CustomPainter {
       } else if (s.type == 'image') {
         drawPhoto(canvas, s);
       } else if (s.type == 'text') {
-        if (s.outline > 0) s.outlinePainter.paint(canvas, s.points[0]);
-        s.paintedText.paint(canvas, s.points[0]);
+        if (s.bent) {
+          paintBent(canvas, s);
+        } else {
+          if (s.outline > 0) s.outlinePainter.paint(canvas, s.points[0]);
+          s.fillPainter(s.box).paint(canvas, s.points[0]);
+        }
       } else {
         if (!s.isLine) {
           final paint = Paint()..color = s.color;
@@ -2490,7 +2695,9 @@ class ArtPainter extends CustomPainter {
             s.crop.right * image.width,
             s.crop.bottom * image.height),
         r,
-        Paint()..filterQuality = FilterQuality.medium);
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..colorFilter = photoFilter(s));
     canvas.restore();
     canvas.restore();
     if (s.width > 0) {
