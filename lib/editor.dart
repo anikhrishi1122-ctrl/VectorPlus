@@ -1,5 +1,7 @@
-// EDITOR FILE
+// EDITOR FILE V2
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _orange = Color(0xFFFF7A3D);
 
@@ -19,19 +21,67 @@ class Shape {
     }
     return p;
   }
+
+  Map<String, dynamic> toJson() => {
+        't': type,
+        'c': color.toARGB32(),
+        'p': [for (final q in points) ...[q.dx, q.dy]],
+      };
+
+  static Shape fromJson(dynamic j) {
+    final n = (j['p'] as List).map((v) => (v as num).toDouble()).toList();
+    return Shape(
+      j['t'],
+      [for (var i = 0; i < n.length; i += 2) Offset(n[i], n[i + 1])],
+      Color(j['c']),
+    );
+  }
+}
+
+class Doc {
+  Doc(this.id, this.w, this.h, this.time, this.shapes);
+  final String id;
+  final double w, h;
+  final int time;
+  final List<Shape> shapes;
+}
+
+Future<List<Doc>> loadDocs() async {
+  final prefs = await SharedPreferences.getInstance();
+  final docs = <Doc>[];
+  for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
+    final j = jsonDecode(prefs.getString(key)!);
+    docs.add(Doc(
+      key.substring(4),
+      (j['w'] as num).toDouble(),
+      (j['h'] as num).toDouble(),
+      j['time'],
+      (j['s'] as List).map(Shape.fromJson).toList(),
+    ));
+  }
+  docs.sort((a, b) => b.time.compareTo(a.time));
+  return docs;
+}
+
+Future<void> deleteDoc(String id) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove('doc_$id');
 }
 
 class CanvasScreen extends StatefulWidget {
-  const CanvasScreen(this.width, this.height, {super.key});
+  const CanvasScreen(this.width, this.height, {this.doc, super.key});
   final double width;
   final double height;
+  final Doc? doc;
 
   @override
   State<CanvasScreen> createState() => _CanvasScreenState();
 }
 
 class _CanvasScreenState extends State<CanvasScreen> {
-  List<Shape> shapes = [];
+  late final String id =
+      widget.doc?.id ?? '${DateTime.now().millisecondsSinceEpoch}';
+  late List<Shape> shapes = widget.doc?.shapes ?? [];
   List<Shape> before = [];
   final undoList = <List<Shape>>[];
   final redoList = <List<Shape>>[];
@@ -40,6 +90,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
   int selected = -1;
   int? pointer;
   Offset start = Offset.zero;
+
+  Future<void> save() async {
+    final data = jsonEncode({
+      'w': widget.width,
+      'h': widget.height,
+      'time': DateTime.now().millisecondsSinceEpoch,
+      's': [for (final s in shapes) s.toJson()],
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('doc_$id', data);
+  }
 
   void down(PointerDownEvent e) {
     if (pointer != null || tool == 'hand') return;
@@ -86,6 +147,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (!identical(shapes, before)) {
         undoList.add(before);
         redoList.clear();
+        save();
       }
     });
   }
@@ -96,6 +158,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       redoList.clear();
       shapes = next;
     });
+    save();
   }
 
   void history(List<List<Shape>> from, List<List<Shape>> to) {
@@ -105,6 +168,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       shapes = from.removeLast();
       selected = -1;
     });
+    save();
   }
 
   void pickColor(Color c) {
