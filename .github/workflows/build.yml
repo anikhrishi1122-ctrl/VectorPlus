@@ -27,7 +27,7 @@ jobs:
         run: sed -i 's/android:label="vector_plus"/android:label="VectorPlus"/' android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release--target-platform android-arm64
 
       - uses: actions/upload-artifact@v7
         with:
