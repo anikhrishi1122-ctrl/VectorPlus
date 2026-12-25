@@ -1,6 +1,7 @@
-// EDITOR FILE V7
+// EDITOR FILE V8
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'export.dart';
@@ -22,6 +23,24 @@ Rect _bounds(Iterable<Offset> points) {
       xs.reduce(math.max), ys.reduce(math.max));
 }
 
+Path _transform(Path p, double a, double b, double c, double d, double x,
+        double y) =>
+    p.transform(Float64List.fromList(
+        [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, x, y, 0, 1]));
+
+/// Pathfinder: 0 = unite, 1 = minus front, 2 = intersect, 3 = exclude.
+Path combinePaths(List<Shape> kids, int op) {
+  const ops = [
+    PathOperation.union,
+    PathOperation.difference,
+    PathOperation.intersect,
+    PathOperation.xor,
+  ];
+  return kids
+      .map((k) => k.worldPath)
+      .reduce((a, b) => Path.combine(ops[op], a, b));
+}
+
 List<Offset> _corners(Rect r) =>
     [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
 
@@ -38,7 +57,14 @@ class Shape {
       this.group = 0,
       this.hidden = false,
       this.locked = false,
-      this.bold = false});
+      this.bold = false,
+      this.kids = const [],
+      this.op = 0,
+      this.source = Rect.zero});
+  // only for type 'combo': the original shapes and how they are combined
+  final List<Shape> kids;
+  final int op;
+  final Rect source;
   final String type, text;
   final List<Offset> points;
   final Color color, stroke;
@@ -75,7 +101,10 @@ class Shape {
           hidden: hidden ?? this.hidden,
           locked: locked ?? this.locked,
           bold: bold ?? this.bold,
-          text: text ?? this.text);
+          text: text ?? this.text,
+          kids: kids,
+          op: op,
+          source: source);
 
   bool get isLine =>
       type == 'pencil' || type == 'line' || (type == 'pen' && !closed);
@@ -100,7 +129,32 @@ class Shape {
   TextPainter get paintedText =>
       _layout(color2 == null ? null : (Paint()..shader = shader));
 
-  Path get path {
+  late final Path path = _buildPath();
+
+  Path get worldPath {
+    final c = box.center;
+    final cos = math.cos(angle), sin = math.sin(angle);
+    return _transform(path, cos, sin, -sin, cos,
+        c.dx - cos * c.dx + sin * c.dy, c.dy - sin * c.dx - cos * c.dy);
+  }
+
+  /// How much a combined shape was resized after it was made.
+  Offset get comboScale => Offset(
+      (points[1].dx - points[0].dx) / math.max(1e-6, source.width),
+      (points[1].dy - points[0].dy) / math.max(1e-6, source.height));
+
+  Path _buildPath() {
+    if (type == 'combo') {
+      final k = comboScale;
+      return _transform(
+          combinePaths(kids, op),
+          k.dx,
+          0,
+          0,
+          k.dy,
+          points[0].dx - source.left * k.dx,
+          points[0].dy - source.top * k.dy);
+    }
     final p = Path();
     if (type == 'text') return p..addRect(points[0] & textPainter.size);
     if (type == 'rect') return p..addRect(Rect.fromPoints(points[0], points[1]));
@@ -175,8 +229,30 @@ class Shape {
     return copy(points: points.map(mirror).toList(), angle: -angle);
   }
 
+  /// Break a combined shape back into its parts.
+  List<Shape> release() {
+    final k = comboScale;
+    final middle = (points[0] + points[1]) / 2;
+    return [
+      for (var kid in kids)
+        () {
+          final from = kid.box.center - source.center;
+          final to = middle + Offset(from.dx * k.dx, from.dy * k.dy);
+          if (k.dx < 0) kid = kid.flip(kid.box.center, true);
+          if (k.dy < 0) kid = kid.flip(kid.box.center, false);
+          final sized = kid.stretch(kid.box.center, k.dx.abs(), k.dy.abs());
+          return sized
+              .shift(to - sized.box.center)
+              .spin(middle, angle)
+              .copy(group: 0);
+        }()
+    ];
+  }
+
+  bool get hasNodes => type != 'text' && type != 'pencil' && type != 'combo';
+
   int nodeAt(Offset world, double slack) {
-    if (type == 'text' || type == 'pencil') return -1;
+    if (!hasNodes) return -1;
     final p = turn(world, box.center, -angle);
     for (var i = 0; i < points.length; i++) {
       if (type == 'pen' && i % 3 != 0) continue;
@@ -223,6 +299,11 @@ class Shape {
         'h': hidden,
         'l': locked,
         'b': bold,
+        if (type == 'combo') ...{
+          'ch': [for (final k in kids) k.toJson()],
+          'op': op,
+          'sf': [source.left, source.top, source.right, source.bottom],
+        },
         'p': [for (final q in points) ...[q.dx, q.dy]],
       };
 
@@ -245,6 +326,15 @@ class Shape {
       hidden: j['h'] ?? false,
       locked: j['l'] ?? false,
       bold: j['b'] ?? false,
+      kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k)],
+      op: j['op'] ?? 0,
+      source: j['sf'] == null
+          ? Rect.zero
+          : Rect.fromLTRB(
+              (j['sf'][0] as num).toDouble(),
+              (j['sf'][1] as num).toDouble(),
+              (j['sf'][2] as num).toDouble(),
+              (j['sf'][3] as num).toDouble()),
     );
   }
 }
@@ -311,6 +401,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Set<int> picked = {};
   bool many = false;
   bool nodeMode = false;
+  bool shift = false; // keep ratio / straight
+  bool alt = false; // from center / drag a copy
+  Set<int> dragSet = {};
 
   // style for new shapes
   Color fill = Colors.blue;
@@ -498,6 +591,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (!picked.contains(i)) picked = found;
       drag = 'move';
     }
+    dragSet = {...picked};
   }
 
   void penDown() {
@@ -531,6 +625,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void cancelDrag() {
     setState(() {
       shapes = before;
+      if (drag == 'move') picked = dragSet;
       if (drag == 'pen') penIndex = penBefore;
       drag = '';
       guideX = guideY = false;
@@ -592,8 +687,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void moveShapes(Offset d) {
-    if (picked.any((i) => before[i].locked)) return;
-    final r = picked
+    if (dragSet.any((i) => before[i].locked)) return;
+    if (shift) {
+      d = d.dx.abs() > d.dy.abs() ? Offset(d.dx, 0) : Offset(0, d.dy);
+    }
+    final r = dragSet
         .map((i) => before[i].visual)
         .reduce((a, b) => a.expandToInclude(b));
     final center = r.center + d;
@@ -603,8 +701,24 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (guideX) d = Offset(widget.width / 2 - r.center.dx, d.dy);
     if (guideY) d = Offset(d.dx, widget.height / 2 - r.center.dy);
     shapes = [...before];
-    for (final i in picked) {
-      shapes[i] = before[i].shift(d);
+    if (alt) {
+      // leave the original and drag a copy
+      final added = <int>{};
+      var g = before.fold(0, (int top, s) => math.max(top, s.group)) + 1;
+      final groups = <int, int>{};
+      for (final i in dragSet.toList()..sort()) {
+        final s = before[i];
+        added.add(shapes.length);
+        shapes.add(s.shift(d).copy(
+            group:
+                s.group == 0 ? 0 : groups.putIfAbsent(s.group, () => g++)));
+      }
+      picked = added;
+    } else {
+      picked = {...dragSet};
+      for (final i in dragSet) {
+        shapes[i] = before[i].shift(d);
+      }
     }
   }
 
@@ -624,12 +738,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     final corners = _corners(r);
     final corner = corners[handle];
-    final anchor = corners[(handle + 2) % 4];
+    final anchor = alt ? r.center : corners[(handle + 2) % 4];
     final local = turn(p, r.center, -a);
     double factor(double now, double was) =>
         was.abs() < 1 ? 1 : math.max(0.05, now / was);
     var sx = factor(local.dx - anchor.dx, corner.dx - anchor.dx);
     var sy = factor(local.dy - anchor.dy, corner.dy - anchor.dy);
+    if (shift) sx = sy = math.max(sx, sy);
     shapes = [...list];
     if (!single) {
       final f = math.max(0.05,
@@ -653,7 +768,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
             .reduce((x, y) => x.expandToInclude(y));
     final c = r.center;
     var turnBy = (p - c).direction - (start - c).direction;
-    if (picked.length == 1) {
+    if (shift) {
+      const step = math.pi / 12;
+      final from = picked.length == 1 ? list[picked.first].angle : 0.0;
+      turnBy = ((from + turnBy) / step).round() * step - from;
+    } else if (picked.length == 1) {
       // snap to every 45 degrees
       const step = math.pi / 4;
       final total = list[picked.first].angle + turnBy;
@@ -681,7 +800,21 @@ class _CanvasScreenState extends State<CanvasScreen> {
       ];
 
   Shape make(Offset p) {
-    final r = Rect.fromPoints(start, p);
+    var d = p - start;
+    if (shift && tool == 'line') {
+      const step = math.pi / 4;
+      d = Offset.fromDirection(
+          (d.direction / step).round() * step, d.distance);
+    } else if (shift && tool != 'pencil') {
+      // same width and height (equal sides for the triangle)
+      final side = math.max(d.dx.abs(), d.dy.abs());
+      final tall = tool == 'triangle' ? side * math.sqrt(3) / 2 : side;
+      d = Offset(d.dx < 0 ? -side : side, d.dy < 0 ? -tall : tall);
+    }
+    final centered = alt && tool != 'pencil';
+    final from = centered ? start - d : start;
+    final to = start + d;
+    final r = Rect.fromPoints(from, to);
     final (type, points) = switch (tool) {
       'triangle' => (
           'poly',
@@ -689,7 +822,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ),
       'polygon' => ('poly', ring(r, 6)),
       'star' => ('poly', ring(r, 10, 0.45)),
-      _ => (tool, [start, p]),
+      _ => (tool, [from, to]),
     };
     return Shape(type, points, fill,
         stroke: tool == 'pencil' || tool == 'line' ? fill : stroke,
@@ -882,6 +1015,76 @@ class _CanvasScreenState extends State<CanvasScreen> {
         () => picked = {for (var i = 0; i < moving.length; i++) at + i});
   }
 
+  void message(String text) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void combine(int op) {
+    final chosen = picked.toList()..sort();
+    final parts = [for (final i in chosen) shapes[i]];
+    if (parts.any((s) => s.type == 'text' || s.isLine || s.locked)) {
+      message('Text, lines and locked shapes cannot be combined');
+      return;
+    }
+    final r = combinePaths(parts, op).getBounds();
+    if (r.isEmpty) {
+      message('Nothing is left. Let the shapes overlap first');
+      return;
+    }
+    final style = op == 1 ? parts.first : parts.last;
+    final made = Shape('combo', [r.topLeft, r.bottomRight], style.color,
+        stroke: style.stroke,
+        width: style.width,
+        color2: style.color2,
+        opacity: style.opacity,
+        kids: parts,
+        op: op,
+        source: r);
+    final rest = [
+      for (var i = 0; i < shapes.length; i++)
+        if (!picked.contains(i)) shapes[i]
+    ];
+    final at = chosen.last - chosen.length + 1;
+    rest.insert(at, made);
+    change(rest);
+    setState(() {
+      picked = {at};
+      many = false;
+    });
+  }
+
+  void separate() {
+    final i = picked.first;
+    final parts = shapes[i].release();
+    change([...shapes]..replaceRange(i, i + 1, parts));
+    setState(
+        () => picked = {for (var j = 0; j < parts.length; j++) i + j});
+  }
+
+  void combineSheet() {
+    sheet((c, _) {
+      Widget button(IconData icon, String label, int op) =>
+          action(icon, label, () {
+            Navigator.pop(c);
+            combine(op);
+          });
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            button(Icons.join_full, 'Unite', 0),
+            button(Icons.join_left, 'Cut front', 1),
+            button(Icons.join_inner, 'Overlap', 2),
+            button(Icons.flip_to_front, 'Exclude', 3),
+          ],
+        ),
+      );
+    });
+  }
+
   void flip(bool horizontal) {
     final c = frame.$1.center;
     edit((s) => s.flip(c, horizontal));
@@ -924,9 +1127,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ));
   }
 
-  Future<void> colorSheet() async {
+  Future<void> colorSheet([int open = 0]) async {
     final old = shapes;
-    var part = 0; // 0 = fill, 1 = border, 2 = gradient end
+    var part = open; // 0 = fill, 1 = border, 2 = gradient end
     await sheet((c, setSheet) {
       final s = picked.isEmpty ? null : shapes[picked.first];
       final lineOnly = s?.isLine ?? false;
@@ -1133,7 +1336,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               title: Text(
                 shapes[i].type == 'text'
                     ? shapes[i].text
-                    : '${shapes[i].type} ${i + 1}'
+                    : '${shapes[i].type == 'combo' ? 'shape' : shapes[i].type} '
+                        '${i + 1}'
                         '${shapes[i].group != 0 ? '  (group)' : ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1218,12 +1422,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
       child: ListView(
         scrollDirection: Axis.horizontal,
         children: [
-          action(Icons.delete_outline, 'Delete', deletePicked),
-          action(Icons.copy, 'Copy', duplicate),
           action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
           action(Icons.library_add_check_outlined, 'Multi',
               () => setState(() => many = !many),
               active: many),
+          if (picked.length > 1)
+            action(Icons.join_full, 'Combine', combineSheet),
+          if (one?.type == 'combo')
+            action(Icons.call_split, 'Separate', separate),
           if (picked.length > 1)
             action(isGroup ? Icons.link_off : Icons.link,
                 isGroup ? 'Ungroup' : 'Group', toggleGroup),
@@ -1233,7 +1439,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 () => edit((s) => s.copy(bold: !s.bold)),
                 active: one!.bold),
           ],
-          if (one != null && one.type != 'text' && one.type != 'pencil')
+          if (one != null && one.hasNodes)
             action(Icons.control_point, 'Points',
                 () => setState(() => nodeMode = !nodeMode),
                 active: nodeMode),
@@ -1244,7 +1450,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Widget toolBar() {
     final shape = _shapeTools[shapeTool]!;
-    final color = picked.isEmpty ? fill : shapes[picked.first].color;
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
@@ -1258,20 +1463,126 @@ class _CanvasScreenState extends State<CanvasScreen> {
             active: tool == 'pen'),
         action(Icons.title, 'Text', () => choose('text'),
             active: tool == 'text'),
-        InkWell(
-          onTap: colorSheet,
-          child: SizedBox(
-            width: 56,
-            height: 56,
-            child: Center(
-              child: CircleAvatar(
-                radius: 17,
-                backgroundColor: Colors.white,
-                child: CircleAvatar(radius: 14, backgroundColor: color),
+      ],
+    );
+  }
+
+  /// Fill, border and border size, always visible at the top.
+  Widget styleBar() {
+    final s = picked.isEmpty ? null : shapes[picked.first];
+    final width = s?.width ?? lineWidth;
+
+    void setWidth(double v) {
+      final next = v.clamp(0, 60).toDouble();
+      setState(() => lineWidth = next);
+      edit((x) => x.copy(width: next));
+    }
+
+    Widget swatch(String label, Color color, bool ring, int part) => InkWell(
+          onTap: () => colorSheet(part),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(children: [
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: ring ? null : color,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                      color: ring ? color : Colors.white38,
+                      width: ring ? 6 : 1),
+                ),
               ),
+              const SizedBox(width: 6),
+              Text(label, style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
+        );
+
+    return Container(
+      height: 48,
+      color: _panel,
+      child: Row(
+        children: [
+          swatch('Fill', s?.color ?? fill, false, 0),
+          swatch('Border', s?.stroke ?? stroke, true, 1),
+          const Spacer(),
+          IconButton(
+              icon: const Icon(Icons.remove),
+              onPressed: () => setWidth(width - 1)),
+          Text('${width.round()} px'),
+          IconButton(
+              icon: const Icon(Icons.add),
+              onPressed: () => setWidth(width + 1)),
+        ],
+      ),
+    );
+  }
+
+  Widget floating(List<Widget> children) => Material(
+        color: _panel,
+        borderRadius: BorderRadius.circular(14),
+        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+      );
+
+  Widget key(String label, bool on, VoidCallback toggle) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: SizedBox(
+          width: 64,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: on ? _orange : _panel,
+              foregroundColor: on ? Colors.black : Colors.white,
+              padding: EdgeInsets.zero,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
             ),
+            onPressed: () => setState(toggle),
+            child: Text(label),
           ),
         ),
+      );
+
+  /// Shift and Alt on the left, quick actions and undo on the right.
+  Widget floatingButtons() {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            key('Shift', shift, () => shift = !shift),
+            key('Alt', alt, () => alt = !alt),
+          ],
+        ),
+        const Spacer(),
+        if (picked.isNotEmpty)
+          floating([
+            IconButton(
+                icon: const Icon(Icons.check, color: Colors.greenAccent),
+                onPressed: () => setState(() {
+                      picked = {};
+                      nodeMode = false;
+                      many = false;
+                    })),
+            IconButton(
+                icon: const Icon(Icons.copy, color: Colors.lightBlueAccent),
+                onPressed: duplicate),
+            IconButton(
+                icon:
+                    const Icon(Icons.delete_outline, color: Colors.redAccent),
+                onPressed: deletePicked),
+          ]),
+        const SizedBox(width: 6),
+        floating([
+          IconButton(
+              icon: const Icon(Icons.undo),
+              onPressed: () => history(undoList, redoList)),
+          IconButton(
+              icon: const Icon(Icons.redo),
+              onPressed: () => history(redoList, undoList)),
+        ]),
       ],
     );
   }
@@ -1286,12 +1597,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         title: Text('${widget.width.toInt()} × ${widget.height.toInt()}',
             style: const TextStyle(fontSize: 16)),
         actions: [
-          IconButton(
-              icon: const Icon(Icons.undo),
-              onPressed: () => history(undoList, redoList)),
-          IconButton(
-              icon: const Icon(Icons.redo),
-              onPressed: () => history(redoList, undoList)),
+          TextButton(
+              onPressed: () => setState(() => fit(viewSize!)),
+              child: Text('${(zoom * 100).round()}%')),
           IconButton(
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
           PopupMenuButton<String>(
@@ -1301,17 +1609,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   Doc(id, widget.width, widget.height, 0, [...shapes]);
               if (v == 'png') exportPng(doc);
               if (v == 'svg') exportSvg(doc);
-              if (v == 'fit') setState(() => fit(viewSize!));
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'png', child: Text('Export PNG')),
               PopupMenuItem(value: 'svg', child: Text('Export SVG')),
-              PopupMenuItem(value: 'fit', child: Text('Fit to screen')),
             ],
           ),
         ],
       ),
-      body: LayoutBuilder(builder: (context, limits) {
+      body: Column(children: [
+        styleBar(),
+        Expanded(
+            child: LayoutBuilder(builder: (context, limits) {
         final size = limits.biggest;
         if (viewSize == null) {
           viewSize = size;
@@ -1340,9 +1649,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     onPressed: () => setState(() => penIndex = -1),
                     child: const Text('Done')),
               ),
+            Positioned(
+                left: 8, right: 8, bottom: 8, child: floatingButtons()),
           ],
         );
-      }),
+      })),
+      ]),
       bottomNavigationBar: ColoredBox(
         color: _panel,
         child: SafeArea(

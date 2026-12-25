@@ -1,4 +1,4 @@
-// EXPORT FILE V5
+// EXPORT FILE V6
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -35,6 +35,21 @@ String _curves(Shape s) {
     d.write(' C ${at(i - 1)} ${at(i + 1)} ${at(i)}');
   }
   if (s.closed) d.write(' C ${at(p.length - 1)} ${at(1)} ${at(0)} Z');
+  return d.toString();
+}
+
+/// The edge of a combined shape, written as many short lines.
+String _outline(Shape s) {
+  final d = StringBuffer();
+  for (final part in s.path.computeMetrics()) {
+    final steps = math.max(8, (part.length / 2).ceil());
+    for (var i = 0; i < steps; i++) {
+      final p = part.getTangentForOffset(part.length * i / steps)!.position;
+      d.write('${i == 0 ? 'M' : 'L'} ${p.dx.toStringAsFixed(2)} '
+          '${p.dy.toStringAsFixed(2)} ');
+    }
+    d.write('Z ');
+  }
   return d.toString();
 }
 
@@ -89,6 +104,8 @@ Future<void> exportSvg(Doc d) async {
           'rx="${r.width / 2}" ry="${r.height / 2}" $paint/>');
     } else if (s.type == 'pen') {
       out.write('<path d="${_curves(s)}" $paint/>');
+    } else if (s.type == 'combo') {
+      out.write('<path d="${_outline(s)}" fill-rule="evenodd" $paint/>');
     } else {
       final tag = s.type == 'poly' ? 'polygon' : 'polyline';
       final points = s.points.map((p) => '${p.dx},${p.dy}').join(' ');
