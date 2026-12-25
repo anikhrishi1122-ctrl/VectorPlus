@@ -1,8 +1,10 @@
-// EDITOR FILE V8
+// EDITOR FILE V9
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'export.dart';
 
@@ -44,6 +46,28 @@ Path combinePaths(List<Shape> kids, int op) {
 List<Offset> _corners(Rect r) =>
     [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
 
+/// A photo placed on the page.
+class Picture {
+  Picture._(this.data, this.image);
+  final String data; // the photo file as text (base64), used for saving
+  final ui.Image? image;
+
+  static final _cache = <String, Picture>{};
+
+  static Future<Picture> load(String data) async {
+    final old = _cache[data];
+    if (old != null) return old;
+    ui.Image? image;
+    try {
+      final codec = await ui.instantiateImageCodec(base64Decode(data));
+      image = (await codec.getNextFrame()).image;
+    } catch (_) {
+      image = null; // broken photo: show an empty box
+    }
+    return _cache[data] = Picture._(data, image);
+  }
+}
+
 class Shape {
   Shape(this.type, this.points, this.color,
       {this.stroke = Colors.black,
@@ -60,7 +84,9 @@ class Shape {
       this.bold = false,
       this.kids = const [],
       this.op = 0,
-      this.source = Rect.zero});
+      this.source = Rect.zero,
+      this.picture});
+  final Picture? picture; // only for type 'image'
   // only for type 'combo': the original shapes and how they are combined
   final List<Shape> kids;
   final int op;
@@ -104,7 +130,8 @@ class Shape {
           text: text ?? this.text,
           kids: kids,
           op: op,
-          source: source);
+          source: source,
+          picture: picture);
 
   bool get isLine =>
       type == 'pencil' || type == 'line' || (type == 'pen' && !closed);
@@ -157,7 +184,9 @@ class Shape {
     }
     final p = Path();
     if (type == 'text') return p..addRect(points[0] & textPainter.size);
-    if (type == 'rect') return p..addRect(Rect.fromPoints(points[0], points[1]));
+    if (type == 'rect' || type == 'image') {
+      return p..addRect(Rect.fromPoints(points[0], points[1]));
+    }
     if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
     p.moveTo(points[0].dx, points[0].dy);
     if (type == 'pen') {
@@ -249,7 +278,8 @@ class Shape {
     ];
   }
 
-  bool get hasNodes => type != 'text' && type != 'pencil' && type != 'combo';
+  bool get hasNodes =>
+      !const ['text', 'pencil', 'combo', 'image'].contains(type);
 
   int nodeAt(Offset world, double slack) {
     if (!hasNodes) return -1;
@@ -299,6 +329,7 @@ class Shape {
         'h': hidden,
         'l': locked,
         'b': bold,
+        if (picture != null) 'img': picture!.data,
         if (type == 'combo') ...{
           'ch': [for (final k in kids) k.toJson()],
           'op': op,
@@ -307,7 +338,7 @@ class Shape {
         'p': [for (final q in points) ...[q.dx, q.dy]],
       };
 
-  static Shape fromJson(dynamic j) {
+  static Shape fromJson(dynamic j, [Map<String, Picture>? pictures]) {
     final n = (j['p'] as List).map((v) => (v as num).toDouble()).toList();
     final pencil = j['t'] == 'pencil';
     return Shape(
@@ -326,6 +357,7 @@ class Shape {
       hidden: j['h'] ?? false,
       locked: j['l'] ?? false,
       bold: j['b'] ?? false,
+      picture: pictures?[j['img']],
       kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k)],
       op: j['op'] ?? 0,
       source: j['sf'] == null
@@ -352,12 +384,17 @@ Future<List<Doc>> loadDocs() async {
   final docs = <Doc>[];
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
     final j = jsonDecode(prefs.getString(key)!);
+    final pictures = <String, Picture>{};
+    for (final s in j['s'] as List) {
+      final data = s['img'] as String?;
+      if (data != null) pictures[data] = await Picture.load(data);
+    }
     docs.add(Doc(
       key.substring(4),
       (j['w'] as num).toDouble(),
       (j['h'] as num).toDouble(),
       j['time'],
-      (j['s'] as List).map(Shape.fromJson).toList(),
+      [for (final s in j['s'] as List) Shape.fromJson(s, pictures)],
     ));
   }
   docs.sort((a, b) => b.time.compareTo(a.time));
@@ -404,6 +441,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   bool shift = false; // keep ratio / straight
   bool alt = false; // from center / drag a copy
   Set<int> dragSet = {};
+  int picking = -1; // eyedropper: which part gets the colour
 
   // style for new shapes
   Color fill = Colors.blue;
@@ -544,6 +582,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     downAt = e.localPosition;
     start = toCanvas(downAt);
     drag = '';
+    if (picking != -1) return;
     setState(() {
       if (tool == 'select') {
         selectDown();
@@ -744,7 +783,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         was.abs() < 1 ? 1 : math.max(0.05, now / was);
     var sx = factor(local.dx - anchor.dx, corner.dx - anchor.dx);
     var sy = factor(local.dy - anchor.dy, corner.dy - anchor.dy);
-    if (shift) sx = sy = math.max(sx, sy);
+    if (shift || (single && list[picked.first].type == 'image')) {
+      sx = sy = math.max(sx, sy);
+    }
     shapes = [...list];
     if (!single) {
       final f = math.max(0.05,
@@ -846,6 +887,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (fingers.remove(e.pointer) == null) return;
     if (pinching) {
       if (fingers.isEmpty) pinching = false;
+      return;
+    }
+    if (picking != -1) {
+      pickColor(toCanvas(e.localPosition));
       return;
     }
     if (tool == 'text') {
@@ -1015,6 +1060,84 @@ class _CanvasScreenState extends State<CanvasScreen> {
         () => picked = {for (var i = 0; i < moving.length; i++) at + i});
   }
 
+  Future<void> addImage() async {
+    try {
+      final file = await ImagePicker().pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 85);
+      if (file == null) return;
+      final picture =
+          await Picture.load(base64Encode(await file.readAsBytes()));
+      if (!mounted) return;
+      final image = picture.image;
+      if (image == null) {
+        message('This photo could not be opened');
+        return;
+      }
+      // fit inside 80% of the page, in the middle
+      final k = math.min(widget.width * 0.8 / image.width,
+          widget.height * 0.8 / image.height);
+      final r = Rect.fromCenter(
+          center: Offset(widget.width / 2, widget.height / 2),
+          width: image.width * k,
+          height: image.height * k);
+      change([
+        ...shapes,
+        Shape('image', [r.topLeft, r.bottomRight], Colors.white,
+            width: 0, picture: picture)
+      ]);
+      setState(() {
+        tool = 'select';
+        nodeMode = false;
+        picked = {shapes.length - 1};
+      });
+    } catch (_) {
+      if (mounted) message('Could not add the photo');
+    }
+  }
+
+  void paintPart(int part, Color color) {
+    if (part == 1) {
+      stroke = color;
+      map((x) => x.copy(
+          stroke: color,
+          width: x.width == 0 ? math.max(6, lineWidth) : x.width));
+    } else if (part == 2) {
+      fill2 = color;
+      map((x) => x.copy(color2: color));
+    } else {
+      fill = color;
+      map((x) => x.isLine ? x.copy(stroke: color) : x.copy(color: color));
+    }
+  }
+
+  /// Eyedropper: read the colour of the page where the finger was.
+  Future<void> pickColor(Offset at) async {
+    final part = picking;
+    final page = Size(widget.width, widget.height);
+    if (!(Offset.zero & page).contains(at)) {
+      message('Tap inside the page');
+      return;
+    }
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..translate(-at.dx, -at.dy);
+    ArtPainter(shapes, -1).paint(canvas, page);
+    final dot = await recorder.endRecording().toImage(1, 1);
+    final data = await dot.toByteData();
+    dot.dispose();
+    if (data == null || !mounted) return;
+    final color = Color.fromARGB(
+        255, data.getUint8(0), data.getUint8(1), data.getUint8(2));
+    final old = shapes;
+    setState(() {
+      picking = -1;
+      paintPart(part, color);
+      commit(old);
+    });
+  }
+
   void message(String text) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(text)));
@@ -1023,8 +1146,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void combine(int op) {
     final chosen = picked.toList()..sort();
     final parts = [for (final i in chosen) shapes[i]];
-    if (parts.any((s) => s.type == 'text' || s.isLine || s.locked)) {
-      message('Text, lines and locked shapes cannot be combined');
+    if (parts.any((s) =>
+        s.type == 'text' || s.type == 'image' || s.isLine || s.locked)) {
+      message('Text, photos, lines and locked shapes cannot be combined');
       return;
     }
     final r = combinePaths(parts, op).getBounds();
@@ -1151,20 +1275,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setSheet(() {});
       }
 
-      void paint(Color color) {
-        if (part == 1) {
-          apply(
-              () => stroke = color,
-              (x) => x.copy(
-                  stroke: color,
-                  width: x.width == 0 ? math.max(6, lineWidth) : x.width));
-        } else if (part == 2) {
-          apply(() => fill2 = color, (x) => x.copy(color2: color));
-        } else {
-          apply(() => fill = color,
-              (x) => x.isLine ? x.copy(stroke: color) : x.copy(color: color));
-        }
-      }
+      void paint(Color color) => apply(() => paintPart(part, color), (x) => x);
 
       Widget slider(String label, double value, double max,
               ValueChanged<double> onChanged) =>
@@ -1196,6 +1307,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
             spacing: 10,
             runSpacing: 10,
             children: [
+              GestureDetector(
+                onTap: () {
+                  setState(() => picking = part);
+                  Navigator.pop(c);
+                },
+                child: const CircleAvatar(
+                    radius: 17,
+                    backgroundColor: Colors.white24,
+                    child: Icon(Icons.colorize, color: Colors.white)),
+              ),
               GestureDetector(
                 onTap: () {
                   if (part == 1) {
@@ -1383,6 +1504,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void choose(String name) {
     setState(() {
+      picking = -1;
       tool = name;
       penIndex = -1;
       nodeMode = false;
@@ -1463,6 +1585,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             active: tool == 'pen'),
         action(Icons.title, 'Text', () => choose('text'),
             active: tool == 'text'),
+        action(Icons.image_outlined, 'Photo', addImage),
       ],
     );
   }
@@ -1649,6 +1772,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     onPressed: () => setState(() => penIndex = -1),
                     child: const Text('Done')),
               ),
+            if (picking != -1)
+              Positioned(
+                top: 8,
+                left: 8,
+                child: FilledButton.icon(
+                    onPressed: () => setState(() => picking = -1),
+                    icon: const Icon(Icons.close),
+                    label: const Text('Tap a colour on the page')),
+              ),
             Positioned(
                 left: 8, right: 8, bottom: 8, child: floatingButtons()),
           ],
@@ -1777,7 +1909,9 @@ class ArtPainter extends CustomPainter {
         canvas.saveLayer(null,
             Paint()..color = Color.fromRGBO(0, 0, 0, s.opacity));
       }
-      if (s.type == 'text') {
+      if (s.type == 'image') {
+        drawPhoto(canvas, s);
+      } else if (s.type == 'text') {
         s.paintedText.paint(canvas, s.points[0]);
       } else {
         if (!s.isLine) {
@@ -1802,6 +1936,35 @@ class ArtPainter extends CustomPainter {
       }
       if (s.opacity < 1) canvas.restore();
       canvas.restore();
+    }
+  }
+
+  void drawPhoto(Canvas canvas, Shape s) {
+    final r = s.box;
+    final image = s.picture?.image;
+    if (image == null) {
+      canvas.drawRect(r, Paint()..color = Colors.black12);
+      return;
+    }
+    canvas.save();
+    // flipped photos have their corner points swapped
+    canvas.translate(r.center.dx, r.center.dy);
+    canvas.scale(s.points[1].dx < s.points[0].dx ? -1 : 1,
+        s.points[1].dy < s.points[0].dy ? -1 : 1);
+    canvas.translate(-r.center.dx, -r.center.dy);
+    canvas.drawImageRect(
+        image,
+        Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+        r,
+        Paint()..filterQuality = FilterQuality.medium);
+    canvas.restore();
+    if (s.width > 0) {
+      canvas.drawRect(
+          r,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = s.stroke
+            ..strokeWidth = s.width);
     }
   }
 

@@ -1,4 +1,4 @@
-// EXPORT FILE V6
+// EXPORT FILE V7
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -56,6 +56,7 @@ String _outline(Shape s) {
 Future<void> exportSvg(Doc d) async {
   final out = StringBuffer()
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" '
         'width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}">')
     ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
   var gradient = 0;
@@ -83,7 +84,23 @@ Future<void> exportSvg(Doc d) async {
       fill = 'fill="url(#$name)"';
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
-    if (s.type == 'text') {
+    if (s.type == 'image') {
+      final data = s.picture?.data;
+      if (data != null) {
+        final mime = data.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+        final sx = s.points[1].dx < s.points[0].dx ? -1 : 1;
+        final sy = s.points[1].dy < s.points[0].dy ? -1 : 1;
+        out.write('<g transform="translate(${r.center.dx} ${r.center.dy}) '
+            'scale($sx $sy) translate(${-r.center.dx} ${-r.center.dy})">'
+            '<image x="${r.left}" y="${r.top}" width="${r.width}" '
+            'height="${r.height}" preserveAspectRatio="none" '
+            'xlink:href="data:$mime;base64,$data"/></g>');
+      }
+      if (s.width > 0) {
+        out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
+            'height="${r.height}" fill="none" $border/>');
+      }
+    } else if (s.type == 'text') {
       final base = s.textPainter
           .computeDistanceToActualBaseline(TextBaseline.alphabetic);
       final lines = s.text.split('\n');
