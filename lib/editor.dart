@@ -1,18 +1,34 @@
-// EDITOR FILE V3
+// EDITOR FILE V4
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _orange = Color(0xFFFF7A3D);
 
 class Shape {
-  Shape(this.type, this.points, this.color);
-  final String type;
+  Shape(this.type, this.points, this.color,
+      {this.stroke = Colors.black, this.width = 3, this.text = ''});
+  final String type, text;
   final List<Offset> points;
-  final Color color;
+  final Color color, stroke;
+  final double width;
+
+  Shape copy({List<Offset>? points, Color? color, Color? stroke, double? width}) =>
+      Shape(type, points ?? this.points, color ?? this.color,
+          stroke: stroke ?? this.stroke,
+          width: width ?? this.width,
+          text: text);
+
+  TextPainter get textPainter => TextPainter(
+        text: TextSpan(
+            text: text, style: TextStyle(color: color, fontSize: 80)),
+        textDirection: TextDirection.ltr,
+      )..layout();
 
   Path get path {
     final p = Path();
+    if (type == 'text') return p..addRect(points[0] & textPainter.size);
     if (type == 'rect') return p..addRect(Rect.fromPoints(points[0], points[1]));
     if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
     p.moveTo(points[0].dx, points[0].dy);
@@ -25,15 +41,22 @@ class Shape {
   Map<String, dynamic> toJson() => {
         't': type,
         'c': color.toARGB32(),
+        'k': stroke.toARGB32(),
+        'w': width,
+        'x': text,
         'p': [for (final q in points) ...[q.dx, q.dy]],
       };
 
   static Shape fromJson(dynamic j) {
     final n = (j['p'] as List).map((v) => (v as num).toDouble()).toList();
+    final pencil = j['t'] == 'pencil';
     return Shape(
       j['t'],
       [for (var i = 0; i < n.length; i += 2) Offset(n[i], n[i + 1])],
       Color(j['c']),
+      stroke: Color(j['k'] ?? (pencil ? j['c'] : 0xFF000000)),
+      width: (j['w'] as num?)?.toDouble() ?? (pencil ? 8 : 3),
+      text: j['x'] ?? '',
     );
   }
 }
@@ -86,7 +109,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
   final undoList = <List<Shape>>[];
   final redoList = <List<Shape>>[];
   String tool = 'rect';
-  Color color = Colors.blue;
+  Color fill = Colors.blue;
+  Color stroke = Colors.black;
+  double lineWidth = 6;
+  bool editStroke = false;
   int selected = -1;
   int? pointer;
   Offset start = Offset.zero;
@@ -102,36 +128,40 @@ class _CanvasScreenState extends State<CanvasScreen> {
     await prefs.setString('doc_$id', data);
   }
 
+  Shape make(List<Offset> points) =>
+      Shape(tool, points, fill, stroke: stroke, width: lineWidth);
+
   void down(PointerDownEvent e) {
     if (pointer != null || tool == 'hand') return;
     pointer = e.pointer;
     before = shapes;
     start = e.localPosition;
+    if (tool == 'text') return;
     setState(() {
       if (tool == 'select') {
         selected = shapes.lastIndexWhere(
             (s) => s.path.getBounds().inflate(30).contains(start));
       } else {
         selected = -1;
-        shapes = [...shapes, Shape(tool, [start, start], color)];
+        shapes = [...shapes, make([start, start])];
       }
     });
   }
 
   void move(PointerMoveEvent e) {
-    if (e.pointer != pointer) return;
+    if (e.pointer != pointer || tool == 'text') return;
     final p = e.localPosition;
     setState(() {
       if (tool == 'select') {
         if (selected == -1 || p == start) return;
         final s = before[selected];
         shapes = [...before];
-        shapes[selected] = Shape(
-            s.type, s.points.map((q) => q + p - start).toList(), s.color);
+        shapes[selected] =
+            s.copy(points: s.points.map((q) => q + p - start).toList());
       } else {
         final points =
             tool == 'pencil' ? [...shapes.last.points, p] : [start, p];
-        shapes = [...before, Shape(tool, points, color)];
+        shapes = [...before, make(points)];
       }
     });
   }
@@ -139,6 +169,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void up(PointerEvent e) {
     if (e.pointer != pointer) return;
     pointer = null;
+    if (tool == 'text') {
+      addText(start);
+      return;
+    }
     setState(() {
       if (tool != 'select' &&
           shapes.last.path.getBounds().longestSide < 5) {
@@ -150,6 +184,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
         save();
       }
     });
+  }
+
+  Future<void> addText(Offset at) async {
+    var value = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Write text'),
+        content: TextField(autofocus: true, onChanged: (v) => value = v),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Add')),
+        ],
+      ),
+    );
+    if (ok == true && value.trim().isNotEmpty && mounted) {
+      change([...shapes, Shape('text', [at], fill, text: value)]);
+    }
   }
 
   void change(List<Shape> next) {
@@ -172,10 +225,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void pickColor(Color c) {
-    setState(() => color = c);
+    setState(() => editStroke ? stroke = c : fill = c);
     if (selected == -1) return;
     final next = [...shapes];
-    next[selected] = Shape(next[selected].type, next[selected].points, c);
+    next[selected] = editStroke
+        ? next[selected].copy(stroke: c)
+        : next[selected].copy(color: c);
     change(next);
   }
 
@@ -197,59 +252,43 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void showLayers() {
-    const names = {'rect': 'Rectangle', 'oval': 'Ellipse', 'pencil': 'Pencil'};
     showModalBottomSheet(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, setSheet) => SafeArea(
-          child: shapes.isEmpty
-              ? const SizedBox(
-                  height: 120, child: Center(child: Text('No layers yet')))
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (var i = shapes.length - 1; i >= 0; i--)
-                      ListTile(
-                        selected: i == selected,
-                        leading: Icon(Icons.square, color: shapes[i].color),
-                        title: Text('${names[shapes[i].type]} ${i + 1}'),
-                        onTap: () {
-                          setState(() {
-                            tool = 'select';
-                            selected = i;
-                          });
-                          setSheet(() {});
-                        },
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.arrow_upward),
-                              onPressed: () {
-                                reorder(i, 1);
-                                setSheet(() {});
-                              },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.arrow_downward),
-                              onPressed: () {
-                                reorder(i, -1);
-                                setSheet(() {});
-                              },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () {
-                                selected = i;
-                                deleteSelected();
-                                setSheet(() {});
-                              },
-                            ),
-                          ],
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              if (shapes.isEmpty) const ListTile(title: Text('No layers yet')),
+              for (var i = shapes.length - 1; i >= 0; i--)
+                ListTile(
+                  selected: i == selected,
+                  title: Text('${shapes[i].type} ${i + 1}'),
+                  onTap: () {
+                    setState(() {
+                      tool = 'select';
+                      selected = i;
+                    });
+                    setSheet(() {});
+                  },
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final step in [1, -1])
+                        IconButton(
+                          icon: Icon(step == 1
+                              ? Icons.arrow_upward
+                              : Icons.arrow_downward),
+                          onPressed: () {
+                            reorder(i, step);
+                            setSheet(() {});
+                          },
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
+            ],
+          ),
         ),
       ),
     );
@@ -268,6 +307,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text('${widget.width.toInt()} × ${widget.height.toInt()}'),
         actions: [
@@ -313,6 +353,38 @@ class _CanvasScreenState extends State<CanvasScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
+              children: [
+                for (final isStroke in [false, true])
+                  TextButton(
+                    onPressed: () => setState(() => editStroke = isStroke),
+                    child: Text(isStroke ? 'Stroke' : 'Fill',
+                        style: TextStyle(
+                            color: editStroke == isStroke
+                                ? _orange
+                                : Colors.grey)),
+                  ),
+                Expanded(
+                  child: Slider(
+                    max: 40,
+                    value: lineWidth,
+                    onChangeStart: (_) => before = shapes,
+                    onChanged: (v) => setState(() {
+                      lineWidth = v;
+                      if (selected == -1) return;
+                      shapes = [...shapes];
+                      shapes[selected] = shapes[selected].copy(width: v);
+                    }),
+                    onChangeEnd: (_) {
+                      if (identical(shapes, before)) return;
+                      undoList.add(before);
+                      redoList.clear();
+                      save();
+                    },
+                  ),
+                ),
+              ],
+            ),
+            Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 for (final c in [
@@ -327,7 +399,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     onTap: () => pickColor(c),
                     child: CircleAvatar(
                       radius: 18,
-                      backgroundColor: color == c ? _orange : Colors.grey,
+                      backgroundColor: (editStroke ? stroke : fill) == c
+                          ? _orange
+                          : Colors.grey,
                       child: CircleAvatar(radius: 14, backgroundColor: c),
                     ),
                   ),
@@ -341,6 +415,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 toolButton('rect', Icons.crop_square),
                 toolButton('oval', Icons.circle_outlined),
                 toolButton('pencil', Icons.edit),
+                toolButton('text', Icons.title),
                 IconButton(
                     icon: const Icon(Icons.layers_outlined),
                     onPressed: showLayers),
@@ -367,11 +442,18 @@ class ArtPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     for (final s in shapes) {
-      if (s.type == 'pencil') {
-        canvas.drawPath(s.path, line..color = s.color..strokeWidth = 8);
-      } else {
-        canvas.drawPath(s.path, Paint()..color = s.color);
-        canvas.drawPath(s.path, line..color = Colors.black..strokeWidth = 3);
+      if (s.type == 'text') {
+        s.textPainter.paint(canvas, s.points[0]);
+        continue;
+      }
+      final pencil = s.type == 'pencil';
+      if (!pencil) canvas.drawPath(s.path, Paint()..color = s.color);
+      if (pencil || s.width > 0) {
+        canvas.drawPath(
+            s.path,
+            line
+              ..color = s.stroke
+              ..strokeWidth = pencil ? math.max(s.width, 2) : s.width);
       }
     }
     if (selected >= 0 && selected < shapes.length) {
