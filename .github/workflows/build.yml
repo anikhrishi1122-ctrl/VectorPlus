@@ -41,8 +41,12 @@ jobs:
       - name: Create Android folder
         run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
 
-      - name: Set app name
-        run: sed -i 's/android:label="vector_plus"/android:label="VectorPlus"/' android/app/src/main/AndroidManifest.xml
+      - name: Set app name and icon
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="vector_plus"/android:label="VectorPlus"/' $MANIFEST
+          sed -i 's#@mipmap/ic_launcher#@drawable/app_icon#' $MANIFEST
+          cp app_icon.xml android/app/src/main/res/drawable/app_icon.xml
 
       - name: Build APK
         run: flutter build apk --release --target-platform android-arm64
