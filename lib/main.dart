@@ -1,6 +1,7 @@
-// VERSION 3
+// VERSION 4
 import 'package:flutter/material.dart';
 import 'editor.dart';
+import 'export.dart';
 
 const orange = Color(0xFFFF7A3D);
 const bg = Color(0xFF121214);
@@ -44,22 +45,25 @@ class _HomeScreenState extends State<HomeScreen> {
     refresh();
   }
 
-  Future<void> askDelete(Doc d) async {
-    final yes = await showDialog<bool>(
+  Future<void> showMenuFor(Doc d) async {
+    final choice = await showModalBottomSheet<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Delete this document?'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text('Delete')),
-        ],
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final item in ['Export PNG', 'Export SVG', 'Delete'])
+              ListTile(
+                title: Text(item),
+                onTap: () => Navigator.pop(c, item),
+              ),
+          ],
+        ),
       ),
     );
-    if (yes == true) {
+    if (choice == 'Export PNG') await exportPng(d);
+    if (choice == 'Export SVG') await exportSvg(d);
+    if (choice == 'Delete') {
       await deleteDoc(d.id);
       refresh();
     }
@@ -126,7 +130,7 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final d in docs)
           GestureDetector(
             onTap: () => openCanvas(d.w, d.h, d),
-            onLongPress: () => askDelete(d),
+            onLongPress: () => showMenuFor(d),
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(12),
