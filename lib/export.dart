@@ -1,4 +1,4 @@
-// EXPORT FILE V3
+// EXPORT FILE V4
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -27,6 +27,17 @@ Future<void> exportPng(Doc d) async {
 String _hex(ui.Color c) =>
     '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
+String _curves(Shape s) {
+  final p = s.points;
+  String at(int i) => '${p[i].dx} ${p[i].dy}';
+  final d = StringBuffer('M ${at(0)}');
+  for (var i = 3; i < p.length; i += 3) {
+    d.write(' C ${at(i - 1)} ${at(i + 1)} ${at(i)}');
+  }
+  if (s.closed) d.write(' C ${at(p.length - 1)} ${at(1)} ${at(0)} Z');
+  return d.toString();
+}
+
 Future<void> exportSvg(Doc d) async {
   final out = StringBuffer()
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
@@ -34,10 +45,12 @@ Future<void> exportSvg(Doc d) async {
     ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
   for (final s in d.shapes) {
     final r = s.box;
-    final border = s.width > 0
-        ? 'stroke="${_hex(s.stroke)}" stroke-width="${s.width}" '
-            'stroke-linejoin="round"'
+    final width = s.isLine ? math.max(s.width, 2) : s.width;
+    final border = width > 0
+        ? 'stroke="${_hex(s.stroke)}" stroke-width="$width" '
+            'stroke-linecap="round" stroke-linejoin="round"'
         : '';
+    final paint = 'fill="${s.isLine ? 'none' : _hex(s.color)}" $border';
     out.write('<g transform="rotate(${s.angle * 180 / math.pi} '
         '${r.center.dx} ${r.center.dy})">');
     if (s.type == 'text') {
@@ -48,16 +61,15 @@ Future<void> exportSvg(Doc d) async {
           'font-size="${s.size}" fill="${_hex(s.color)}">$safe</text>');
     } else if (s.type == 'rect') {
       out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
-          'height="${r.height}" fill="${_hex(s.color)}" $border/>');
+          'height="${r.height}" $paint/>');
     } else if (s.type == 'oval') {
       out.write('<ellipse cx="${r.center.dx}" cy="${r.center.dy}" '
-          'rx="${r.width / 2}" ry="${r.height / 2}" '
-          'fill="${_hex(s.color)}" $border/>');
+          'rx="${r.width / 2}" ry="${r.height / 2}" $paint/>');
+    } else if (s.type == 'pen') {
+      out.write('<path d="${_curves(s)}" $paint/>');
     } else {
       final points = s.points.map((p) => '${p.dx},${p.dy}').join(' ');
-      out.write('<polyline points="$points" fill="none" '
-          'stroke="${_hex(s.stroke)}" stroke-width="${math.max(s.width, 2)}" '
-          'stroke-linecap="round" stroke-linejoin="round"/>');
+      out.write('<polyline points="$points" $paint/>');
     }
     out.write('</g>');
   }
