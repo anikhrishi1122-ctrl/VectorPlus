@@ -1,9 +1,9 @@
-// EXPORT FILE V8
+// EXPORT FILE V9
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 
@@ -53,11 +53,63 @@ String _outline(Shape s) {
   return d.toString();
 }
 
+const _fontFiles = {
+  'HindSiliguri': ['HindSiliguri-Regular.ttf', 'HindSiliguri-Bold.ttf'],
+  'NotoSansBengali': ['NotoSansBengali-Regular.ttf'],
+  'Galada': ['Galada-Regular.ttf'],
+  'TiroBangla': ['TiroBangla-Regular.ttf', 'TiroBangla-Italic.ttf'],
+  'Mina': ['Mina-Regular.ttf', 'Mina-Bold.ttf'],
+  'Anton': ['Anton-Regular.ttf'],
+  'BebasNeue': ['BebasNeue-Regular.ttf'],
+  'Montserrat': ['Montserrat-Regular.ttf'],
+  'Oswald': ['Oswald-Regular.ttf'],
+  'Poppins': ['Poppins-Regular.ttf', 'Poppins-Bold.ttf'],
+  'ArchivoBlack': ['ArchivoBlack-Regular.ttf'],
+  'Bangers': ['Bangers-Regular.ttf'],
+  'LuckiestGuy': ['LuckiestGuy-Regular.ttf'],
+  'Pacifico': ['Pacifico-Regular.ttf'],
+};
+
+Iterable<Shape> _everyShape(List<Shape> list) sync* {
+  for (final s in list) {
+    yield s;
+    yield* _everyShape(s.kids);
+  }
+}
+
+/// Copies the used fonts into the SVG so it looks the same elsewhere.
+Future<String> _fontStyles(Doc d) async {
+  final used = {
+    for (final s in _everyShape(d.shapes))
+      if (s.type == 'text' && !s.hidden) s.font
+  };
+  final css = StringBuffer();
+  void face(String family, String data, String weight, String style) =>
+      css.write("@font-face{font-family:'$family';font-weight:$weight;"
+          'font-style:$style;'
+          'src:url(data:font/ttf;base64,$data);}');
+  for (final family in used) {
+    final mine = myFonts[family];
+    if (mine != null) face(family, mine, 'normal', 'normal');
+    for (final file in _fontFiles[family] ?? const <String>[]) {
+      final bytes = await rootBundle.load('fonts/$file');
+      face(
+          family,
+          base64Encode(bytes.buffer
+              .asUint8List(bytes.offsetInBytes, bytes.lengthInBytes)),
+          file.contains('-Bold') ? 'bold' : 'normal',
+          file.contains('-Italic') ? 'italic' : 'normal');
+    }
+  }
+  return css.isEmpty ? '' : '<style>$css</style>';
+}
+
 Future<void> exportSvg(Doc d) async {
   final out = StringBuffer()
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
         'xmlns:xlink="http://www.w3.org/1999/xlink" '
         'width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}">')
+    ..write(await _fontStyles(d))
     ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
   var gradient = 0;
   for (final s in d.shapes) {
@@ -117,7 +169,7 @@ Future<void> exportSvg(Doc d) async {
         final safe =
             const HtmlEscape(HtmlEscapeMode.element).convert(lines[i]);
         out.write('<text x="${r.left}" y="${r.top + base + i * step}" '
-            'font-family="${s.font.isEmpty ? 'Roboto, sans-serif' : s.font}" '
+            'font-family="${s.font.isEmpty ? 'Roboto, sans-serif' : "'${s.font}'"}" '
             'font-style="${s.italic ? 'italic' : 'normal'}" '
             'font-weight="${s.bold ? 'bold' : 'normal'}" '
             'font-size="${s.size}" $fill>$safe</text>');

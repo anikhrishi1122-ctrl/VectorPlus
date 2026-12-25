@@ -1,9 +1,11 @@
-// EDITOR FILE V10
+// EDITOR FILE V11
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'export.dart';
@@ -68,15 +70,65 @@ class Picture {
   }
 }
 
-/// Fonts that are already inside Android phones.
-const fonts = {
-  '': 'Normal',
-  'serif': 'Serif',
-  'monospace': 'Typewriter',
-  'sans-serif-condensed': 'Narrow',
-  'cursive': 'Handwriting',
-  'casual': 'Casual',
+/// family: (name shown, group). The files are added by build.yml.
+const builtInFonts = {
+  '': ('Normal', 'Phone'),
+  'serif': ('Serif', 'Phone'),
+  'monospace': ('Typewriter', 'Phone'),
+  'sans-serif-condensed': ('Narrow', 'Phone'),
+  'cursive': ('Handwriting', 'Phone'),
+  'casual': ('Casual', 'Phone'),
+  'HindSiliguri': ('Hind Siliguri', 'Bangla'),
+  'NotoSansBengali': ('Noto Sans Bengali', 'Bangla'),
+  'Galada': ('Galada', 'Bangla'),
+  'TiroBangla': ('Tiro Bangla', 'Bangla'),
+  'Mina': ('Mina', 'Bangla'),
+  'Anton': ('Anton', 'English'),
+  'BebasNeue': ('Bebas Neue', 'English'),
+  'Montserrat': ('Montserrat', 'English'),
+  'Oswald': ('Oswald', 'English'),
+  'Poppins': ('Poppins', 'English'),
+  'ArchivoBlack': ('Archivo Black', 'English'),
+  'Bangers': ('Bangers', 'English'),
+  'LuckiestGuy': ('Luckiest Guy', 'English'),
+  'Pacifico': ('Pacifico', 'English'),
 };
+
+/// Fonts the user added from phone storage: family -> file as base64.
+final myFonts = <String, String>{};
+bool _fontsLoaded = false;
+
+Future<void> _register(String family, Uint8List bytes) async {
+  final loader = FontLoader(family)
+    ..addFont(Future.value(ByteData.sublistView(bytes)));
+  await loader.load();
+}
+
+Future<void> loadMyFonts() async {
+  if (_fontsLoaded) return;
+  _fontsLoaded = true;
+  final prefs = await SharedPreferences.getInstance();
+  for (final key in prefs.getKeys().where((k) => k.startsWith('font_'))) {
+    try {
+      final family = key.substring(5);
+      final data = prefs.getString(key)!;
+      await _register(family, base64Decode(data));
+      myFonts[family] = data;
+    } catch (_) {
+      // a broken font file is skipped
+    }
+  }
+}
+
+/// Is this really a .ttf or .otf font file?
+bool _isFont(Uint8List b) {
+  if (b.length < 4) return false;
+  final head = String.fromCharCodes(b.take(4));
+  return head == 'OTTO' ||
+      head == 'true' ||
+      head == 'ttcf' ||
+      (b[0] == 0 && b[1] == 1 && b[2] == 0 && b[3] == 0);
+}
 
 class Shape {
   Shape(this.type, this.points, this.color,
@@ -176,6 +228,7 @@ class Shape {
                 fontWeight: bold ? FontWeight.bold : FontWeight.normal,
                 fontStyle: italic ? FontStyle.italic : FontStyle.normal,
                 fontFamily: font.isEmpty ? null : font,
+                fontVariations: [FontVariation('wght', bold ? 700 : 400)],
                 fontSize: size)),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -417,6 +470,7 @@ class Doc {
 }
 
 Future<List<Doc>> loadDocs() async {
+  await loadMyFonts();
   final prefs = await SharedPreferences.getInstance();
   final docs = <Doc>[];
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
@@ -1426,6 +1480,46 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
+  /// Pick .ttf / .otf files from the phone and keep them in the app.
+  Future<void> addFonts() async {
+    try {
+      final files = await openFiles();
+      if (files.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      var added = 0;
+      for (final file in files) {
+        final bytes = await file.readAsBytes();
+        if (!_isFont(bytes) || bytes.length > 6 * 1024 * 1024) continue;
+        final family = file.name
+            .replaceAll(RegExp(r'\.(ttf|otf|ttc)$', caseSensitive: false), '')
+            .replaceAll(RegExp(r'''[<>&"']'''), '');
+        if (family.isEmpty || builtInFonts.containsKey(family)) continue;
+        final data = base64Encode(bytes);
+        try {
+          await _register(family, bytes);
+        } catch (_) {
+          continue;
+        }
+        await prefs.setString('font_$family', data);
+        myFonts[family] = data;
+        added++;
+      }
+      if (mounted) {
+        message(added == 0
+            ? 'Choose a .ttf or .otf file (up to 6 MB)'
+            : '$added font added');
+      }
+    } catch (_) {
+      if (mounted) message('Could not open the file');
+    }
+  }
+
+  Future<void> removeFont(String family) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('font_$family');
+    myFonts.remove(family);
+  }
+
   Future<void> fontSheet() async {
     final old = shapes;
     await sheet((c, setSheet) {
@@ -1435,24 +1529,69 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setSheet(() {});
       }
 
+      Widget title(String text) => Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(text, style: const TextStyle(color: _orange)),
+          );
+
+      Widget row(String family, String name, String group,
+              [Widget? remove]) =>
+          ListTile(
+            dense: true,
+            title: Text(
+                group == 'Bangla' ? '$name  আমার বাংলা' : name,
+                style: TextStyle(
+                    fontSize: 22,
+                    fontFamily: family.isEmpty ? null : family)),
+            selected: s.font == family,
+            selectedColor: _orange,
+            trailing: remove,
+            onTap: () => apply((x) => x.copy(font: family)),
+          );
+
       return ListView(
         shrinkWrap: true,
         children: [
-          SwitchListTile(
-              title: const Text('Italic'),
-              value: s.italic,
-              onChanged: (v) => apply((x) => x.copy(italic: v))),
-          for (final f in fonts.entries)
-            ListTile(
-              title: Text(f.value,
-                  style: TextStyle(
-                      fontSize: 22,
-                      fontFamily: f.key.isEmpty ? null : f.key)),
-              trailing: s.font == f.key
-                  ? const Icon(Icons.check, color: _orange)
-                  : null,
-              onTap: () => apply((x) => x.copy(font: f.key)),
+          Row(children: [
+            Expanded(
+              child: SwitchListTile(
+                  title: const Text('Bold'),
+                  value: s.bold,
+                  onChanged: (v) => apply((x) => x.copy(bold: v))),
             ),
+            Expanded(
+              child: SwitchListTile(
+                  title: const Text('Italic'),
+                  value: s.italic,
+                  onChanged: (v) => apply((x) => x.copy(italic: v))),
+            ),
+          ]),
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('Add font from phone'),
+            onTap: () async {
+              await addFonts();
+              if (c.mounted) setSheet(() {});
+            },
+          ),
+          if (myFonts.isNotEmpty) title('My fonts'),
+          for (final family in myFonts.keys.toList())
+            row(
+              family,
+              family,
+              'My fonts',
+              IconButton(
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () async {
+                    await removeFont(family);
+                    if (c.mounted) setSheet(() {});
+                  }),
+            ),
+          for (final group in ['Bangla', 'English', 'Phone']) ...[
+            title(group),
+            for (final f in builtInFonts.entries)
+              if (f.value.$2 == group) row(f.key, f.value.$1, group),
+          ],
         ],
       );
     });
@@ -1670,9 +1809,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if (one?.type == 'text') ...[
             action(Icons.edit_note, 'Edit text', editText),
             action(Icons.font_download_outlined, 'Font', fontSheet),
-            action(Icons.format_bold, 'Bold',
-                () => edit((s) => s.copy(bold: !s.bold)),
-                active: one!.bold),
           ],
           if (one != null && one.hasNodes)
             action(Icons.control_point, 'Points',
