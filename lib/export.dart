@@ -1,4 +1,4 @@
-// EXPORT FILE V10
+// EXPORT FILE V11
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,9 +14,9 @@ Future<void> _share(Uint8List bytes, String name, String mime) async {
   ));
 }
 
-Future<void> exportPng(Doc d) async {
+Future<void> exportPng(Doc d, {bool transparent = false}) async {
   final recorder = ui.PictureRecorder();
-  ArtPainter(d.shapes, -1).paint(ui.Canvas(recorder), ui.Size(d.w, d.h));
+  ArtPainter(d.shapes, -1, background: !transparent).paint(ui.Canvas(recorder), ui.Size(d.w, d.h));
   final image =
       await recorder.endRecording().toImage(d.w.toInt(), d.h.toInt());
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -39,9 +39,9 @@ String _curves(Shape s) {
 }
 
 /// The edge of a combined shape, written as many short lines.
-String _outline(Shape s) {
+String _outline(ui.Path path) {
   final d = StringBuffer();
-  for (final part in s.path.computeMetrics()) {
+  for (final part in path.computeMetrics()) {
     final steps = math.max(8, (part.length / 2).ceil());
     for (var i = 0; i < steps; i++) {
       final p = part.getTangentForOffset(part.length * i / steps)!.position;
@@ -112,8 +112,8 @@ Future<void> exportSvg(Doc d) async {
     ..write(await _fontStyles(d))
     ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
   var gradient = 0;
-  for (final s in d.shapes) {
-    if (s.hidden) continue;
+  void write(Shape s) {
+    if (s.hidden) return;
     final r = s.box;
     final width = s.isLine ? math.max(s.width, 2) : s.width;
     final border = width > 0
@@ -144,9 +144,23 @@ Future<void> exportSvg(Doc d) async {
       fill = 'fill="url(#$name)"';
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
-    if (s.type == 'image') {
+    if (s.type == 'clip') {
+      final name = 'm${gradient++}';
+      final m = s.mapping;
+      out.write('<g transform="matrix(${m[0]} 0 0 ${m[5]} ${m[12]} ${m[13]})">'
+          '<clipPath id="$name">'
+          '<path d="${_outline(s.kids.last.worldPath)}"/></clipPath>'
+          '<g clip-path="url(#$name)">');
+      s.kids.take(s.kids.length - 1).forEach(write);
+      out.write('</g></g>');
+      if (s.width > 0) {
+        out.write('<path d="${_outline(s.path)}" fill="none" $border/>');
+      }
+    } else if (s.type == 'image') {
       final data = s.picture?.data;
-      if (data != null) {
+      final image = s.picture?.image;
+      if (data != null && image != null) {
+        final iw = image.width, ih = image.height;
         final mime = data.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
         final sx = s.points[1].dx < s.points[0].dx ? -1 : 1;
         final sy = s.points[1].dy < s.points[0].dy ? -1 : 1;
@@ -156,9 +170,12 @@ Future<void> exportSvg(Doc d) async {
             '</clipPath><g clip-path="url(#$clip)">');
         out.write('<g transform="translate(${r.center.dx} ${r.center.dy}) '
             'scale($sx $sy) translate(${-r.center.dx} ${-r.center.dy})">'
-            '<image x="${r.left}" y="${r.top}" width="${r.width}" '
+            '<svg x="${r.left}" y="${r.top}" width="${r.width}" '
             'height="${r.height}" preserveAspectRatio="none" '
-            'xlink:href="data:$mime;base64,$data"/></g></g>');
+            'viewBox="${s.crop.left * iw} ${s.crop.top * ih} '
+            '${s.crop.width * iw} ${s.crop.height * ih}">'
+            '<image width="$iw" height="$ih" preserveAspectRatio="none" '
+            'xlink:href="data:$mime;base64,$data"/></svg></g></g>');
       }
       if (s.width > 0) {
         out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
@@ -194,7 +211,7 @@ Future<void> exportSvg(Doc d) async {
     } else if (s.type == 'pen') {
       out.write('<path d="${_curves(s)}" $paint/>');
     } else if (s.type == 'combo') {
-      out.write('<path d="${_outline(s)}" fill-rule="evenodd" $paint/>');
+      out.write('<path d="${_outline(s.path)}" fill-rule="evenodd" $paint/>');
     } else {
       final tag = s.type == 'poly' ? 'polygon' : 'polyline';
       final points = s.points.map((p) => '${p.dx},${p.dy}').join(' ');
@@ -203,6 +220,8 @@ Future<void> exportSvg(Doc d) async {
     out.write('</g>');
     if (s.hasShadow) out.write('</g>');
   }
+
+  d.shapes.forEach(write);
   out.write('</svg>');
   await _share(utf8.encode(out.toString()), 'VectorPlus_${d.id}.svg',
       'image/svg+xml');

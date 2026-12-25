@@ -1,4 +1,4 @@
-// EDITOR FILE V12
+// EDITOR FILE V13
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -156,7 +156,9 @@ class Shape {
       this.spacing = 0,
       this.lineHeight = 0,
       this.textAlign = 0,
-      this.radius = 0});
+      this.radius = 0,
+      this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
+  final Rect crop; // visible part of a photo, 0..1
   // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
   final double outline, spacing, lineHeight;
   final int textAlign;
@@ -203,7 +205,8 @@ class Shape {
           double? spacing,
           double? lineHeight,
           int? textAlign,
-          double? radius}) =>
+          double? radius,
+          Rect? crop}) =>
       Shape(type, points ?? this.points, color ?? this.color,
           stroke: stroke ?? this.stroke,
           color2: noGradient ? null : (color2 ?? this.color2),
@@ -229,7 +232,8 @@ class Shape {
           spacing: spacing ?? this.spacing,
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
-          radius: radius ?? this.radius);
+          radius: radius ?? this.radius,
+          crop: crop ?? this.crop);
 
   bool get isLine =>
       type == 'pencil' || type == 'line' || (type == 'pen' && !closed);
@@ -284,17 +288,26 @@ class Shape {
       (points[1].dx - points[0].dx) / math.max(1e-6, source.width),
       (points[1].dy - points[0].dy) / math.max(1e-6, source.height));
 
+  /// Moves the parts of a combined or masked shape to where it is now.
+  Float64List get mapping {
+    final k = comboScale;
+    return Float64List.fromList([
+      k.dx, 0, 0, 0, //
+      0, k.dy, 0, 0, //
+      0, 0, 1, 0, //
+      points[0].dx - source.left * k.dx,
+      points[0].dy - source.top * k.dy, 0, 1
+    ]);
+  }
+
+  bool get isContainer => type == 'combo' || type == 'clip';
+
   Path _buildPath() {
-    if (type == 'combo') {
-      final k = comboScale;
-      return _transform(
-          combinePaths(kids, op),
-          k.dx,
-          0,
-          0,
-          k.dy,
-          points[0].dx - source.left * k.dx,
-          points[0].dy - source.top * k.dy);
+    if (isContainer) {
+      // for a clipping mask the last part is the mask
+      final base =
+          type == 'clip' ? kids.last.worldPath : combinePaths(kids, op);
+      return base.transform(mapping);
     }
     final p = Path();
     if (type == 'text') return p..addRect(points[0] & textPainter.size);
@@ -398,7 +411,7 @@ class Shape {
   }
 
   bool get hasNodes =>
-      !const ['text', 'pencil', 'combo', 'image'].contains(type);
+      !const ['text', 'pencil', 'combo', 'clip', 'image'].contains(type);
 
   int nodeAt(Offset world, double slack) {
     if (!hasNodes) return -1;
@@ -458,7 +471,9 @@ class Shape {
         'al': textAlign,
         'rd': radius,
         if (picture != null) 'img': picture!.data,
-        if (type == 'combo') ...{
+        if (crop != const Rect.fromLTRB(0, 0, 1, 1))
+          'cr': [crop.left, crop.top, crop.right, crop.bottom],
+        if (isContainer) ...{
           'ch': [for (final k in kids) k.toJson()],
           'op': op,
           'sf': [source.left, source.top, source.right, source.bottom],
@@ -495,7 +510,14 @@ class Shape {
       textAlign: j['al'] ?? 0,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
-      kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k)],
+      kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k, pictures)],
+      crop: j['cr'] == null
+          ? const Rect.fromLTRB(0, 0, 1, 1)
+          : Rect.fromLTRB(
+              (j['cr'][0] as num).toDouble(),
+              (j['cr'][1] as num).toDouble(),
+              (j['cr'][2] as num).toDouble(),
+              (j['cr'][3] as num).toDouble()),
       op: j['op'] ?? 0,
       source: j['sf'] == null
           ? Rect.zero
@@ -523,10 +545,15 @@ Future<List<Doc>> loadDocs() async {
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
     final j = jsonDecode(prefs.getString(key)!);
     final pictures = <String, Picture>{};
-    for (final s in j['s'] as List) {
-      final data = s['img'] as String?;
-      if (data != null) pictures[data] = await Picture.load(data);
+    Future<void> decode(List list) async {
+      for (final s in list) {
+        final data = s['img'] as String?;
+        if (data != null) pictures[data] = await Picture.load(data);
+        await decode(s['ch'] ?? []);
+      }
     }
+
+    await decode(j['s']);
     docs.add(Doc(
       key.substring(4),
       (j['w'] as num).toDouble(),
@@ -1285,7 +1312,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final chosen = picked.toList()..sort();
     final parts = [for (final i in chosen) shapes[i]];
     if (parts.any((s) =>
-        s.type == 'text' || s.type == 'image' || s.isLine || s.locked)) {
+        s.type == 'text' ||
+        s.type == 'image' ||
+        s.type == 'clip' ||
+        s.isLine ||
+        s.locked)) {
       message('Text, photos, lines and locked shapes cannot be combined');
       return;
     }
@@ -1316,6 +1347,62 @@ class _CanvasScreenState extends State<CanvasScreen> {
       picked = {at};
       many = false;
     });
+  }
+
+  /// The top closed shape becomes the mask, everything else goes inside.
+  void makeMask() {
+    final chosen = picked.toList()..sort();
+    final at = chosen.lastWhere((i) {
+      final s = shapes[i];
+      return s.type != 'image' && s.type != 'text' && !s.isLine;
+    }, orElse: () => -1);
+    if (at == -1 || chosen.any((i) => shapes[i].locked)) {
+      message('Select a photo and a shape (circle, star, box...)');
+      return;
+    }
+    final mask = shapes[at];
+    final r = mask.worldPath.getBounds();
+    final made = Shape('clip', [r.topLeft, r.bottomRight], Colors.white,
+        stroke: mask.stroke,
+        width: 0,
+        kids: [
+          for (final i in chosen)
+            if (i != at) shapes[i],
+          mask
+        ],
+        source: r);
+    final rest = [
+      for (var i = 0; i < shapes.length; i++)
+        if (!picked.contains(i)) shapes[i]
+    ];
+    final to = chosen.last - chosen.length + 1;
+    rest.insert(to, made);
+    change(rest);
+    setState(() {
+      picked = {to};
+      many = false;
+    });
+  }
+
+  Future<void> cropPhoto() async {
+    final i = picked.first;
+    final s = shapes[i];
+    final image = s.picture?.image;
+    if (image == null) return;
+    final next = await Navigator.push<Rect>(context,
+        MaterialPageRoute(builder: (_) => _CropScreen(image, s.crop)));
+    if (next == null || !mounted) return;
+    // keep the remaining part exactly where it was on the page
+    final a = s.points[0], size = s.points[1] - s.points[0];
+    Offset place(double u, double v) => Offset(
+        a.dx + (u - s.crop.left) / s.crop.width * size.dx,
+        a.dy + (v - s.crop.top) / s.crop.height * size.dy);
+    final cut = s.copy(
+        crop: next,
+        points: [place(next.left, next.top), place(next.right, next.bottom)]);
+    final fix =
+        turn(cut.box.center, s.box.center, s.angle) - cut.box.center;
+    edit((_) => cut.shift(fix));
   }
 
   void separate() {
@@ -1843,7 +1930,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
               title: Text(
                 shapes[i].type == 'text'
                     ? shapes[i].text
-                    : '${shapes[i].type == 'combo' ? 'shape' : shapes[i].type} '
+                    : '${shapes[i].type == 'combo'
+                        ? 'shape'
+                        : shapes[i].type == 'clip'
+                            ? 'mask'
+                            : shapes[i].type} '
                         '${i + 1}'
                         '${shapes[i].group != 0 ? '  (group)' : ''}',
                 maxLines: 1,
@@ -1938,8 +2029,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
               active: many),
           if (picked.length > 1)
             action(Icons.join_full, 'Combine', combineSheet),
-          if (one?.type == 'combo')
+          if (picked.length > 1)
+            action(Icons.filter_b_and_w, 'Mask', makeMask),
+          if (one != null && one.isContainer)
             action(Icons.call_split, 'Separate', separate),
+          if (one?.type == 'image')
+            action(Icons.crop, 'Crop', cropPhoto),
           if (picked.length > 1)
             action(isGroup ? Icons.link_off : Icons.link,
                 isGroup ? 'Ungroup' : 'Group', toggleGroup),
@@ -2120,10 +2215,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
               final doc =
                   Doc(id, widget.width, widget.height, 0, [...shapes]);
               if (v == 'png') exportPng(doc);
+              if (v == 'clear') exportPng(doc, transparent: true);
               if (v == 'svg') exportSvg(doc);
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'png', child: Text('Export PNG')),
+              PopupMenuItem(
+                  value: 'clear', child: Text('PNG, no background')),
               PopupMenuItem(value: 'svg', child: Text('Export SVG')),
             ],
           ),
@@ -2279,16 +2377,22 @@ class _EditorPainter extends CustomPainter {
 
 /// Draws only the artwork. Used by thumbnails and PNG export too.
 class ArtPainter extends CustomPainter {
-  ArtPainter(this.shapes, this.selected);
+  ArtPainter(this.shapes, this.selected, {this.background = true});
   final List<Shape> shapes;
   final int selected;
+  final bool background;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
-    for (final s in shapes) {
-      if (s.hidden) continue;
+    if (background) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    }
+    shapes.forEach((s) => drawWithShadow(canvas, s));
+  }
+
+  void drawWithShadow(Canvas canvas, Shape s) {
+    if (s.hidden) return;
       if (s.hasShadow) {
         final sigma = s.blur / 2;
         canvas.saveLayer(
@@ -2302,8 +2406,7 @@ class ArtPainter extends CustomPainter {
         drawShape(canvas, s);
         canvas.restore();
       }
-      drawShape(canvas, s);
-    }
+    drawShape(canvas, s);
   }
 
   void drawShape(Canvas canvas, Shape s) {
@@ -2316,7 +2419,23 @@ class ArtPainter extends CustomPainter {
         canvas.saveLayer(null,
             Paint()..color = Color.fromRGBO(0, 0, 0, s.opacity));
       }
-      if (s.type == 'image') {
+      if (s.type == 'clip') {
+        canvas.save();
+        canvas.transform(s.mapping);
+        canvas.clipPath(s.kids.last.worldPath);
+        for (var i = 0; i < s.kids.length - 1; i++) {
+          drawWithShadow(canvas, s.kids[i]);
+        }
+        canvas.restore();
+        if (s.width > 0) {
+          canvas.drawPath(
+              s.path,
+              Paint()
+                ..style = PaintingStyle.stroke
+                ..color = s.stroke
+                ..strokeWidth = s.width);
+        }
+      } else if (s.type == 'image') {
         drawPhoto(canvas, s);
       } else if (s.type == 'text') {
         if (s.outline > 0) s.outlinePainter.paint(canvas, s.points[0]);
@@ -2365,7 +2484,11 @@ class ArtPainter extends CustomPainter {
     canvas.clipRRect(rounded);
     canvas.drawImageRect(
         image,
-        Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+        Rect.fromLTRB(
+            s.crop.left * image.width,
+            s.crop.top * image.height,
+            s.crop.right * image.width,
+            s.crop.bottom * image.height),
         r,
         Paint()..filterQuality = FilterQuality.medium);
     canvas.restore();
@@ -2382,4 +2505,168 @@ class ArtPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(ArtPainter old) => true;
+}
+
+/// Full screen crop. Returns the part to keep, as fractions 0..1.
+class _CropScreen extends StatefulWidget {
+  const _CropScreen(this.image, this.start);
+  final ui.Image image;
+  final Rect start;
+
+  @override
+  State<_CropScreen> createState() => _CropScreenState();
+}
+
+class _CropScreenState extends State<_CropScreen> {
+  late Rect area = widget.start;
+  double? ratio; // width / height, null = free
+  int corner = -1; // -1 = move the whole box
+
+  /// The same ratio measured in fractions of the photo.
+  double? get shape => ratio == null
+      ? null
+      : ratio! * widget.image.height / widget.image.width;
+
+  void choose(double? value) {
+    setState(() {
+      ratio = value;
+      final k = shape;
+      if (k == null) return;
+      // the biggest box of this ratio, in the middle
+      final w = math.min(1.0, k);
+      final h = w / k;
+      area = Rect.fromCenter(
+          center: const Offset(0.5, 0.5), width: w, height: h);
+    });
+  }
+
+  void drag(Offset d) {
+    setState(() {
+      if (corner == -1) {
+        area = area.shift(Offset(
+            d.dx.clamp(-area.left, 1 - area.right).toDouble(),
+            d.dy.clamp(-area.top, 1 - area.bottom).toDouble()));
+        return;
+      }
+      final anchor = _corners(area)[(corner + 2) % 4];
+      final right = corner == 1 || corner == 2;
+      final down = corner >= 2;
+      final moved = _corners(area)[corner] + d;
+      final roomX = right ? 1 - anchor.dx : anchor.dx;
+      final roomY = down ? 1 - anchor.dy : anchor.dy;
+      var w = (right ? moved.dx - anchor.dx : anchor.dx - moved.dx)
+          .clamp(0.05, math.max(0.05, roomX))
+          .toDouble();
+      var h = (down ? moved.dy - anchor.dy : anchor.dy - moved.dy)
+          .clamp(0.05, math.max(0.05, roomY))
+          .toDouble();
+      final k = shape;
+      if (k != null) {
+        w = math.min(w, roomY * k);
+        h = w / k;
+      }
+      area = Rect.fromPoints(
+          anchor, anchor + Offset(right ? w : -w, down ? h : -h));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final image = widget.image;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Crop'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, area),
+              child: const Text('Done')),
+        ],
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: AspectRatio(
+            aspectRatio: image.width / image.height,
+            child: LayoutBuilder(builder: (context, limits) {
+              final size = limits.biggest;
+              Offset screen(Offset f) =>
+                  Offset(f.dx * size.width, f.dy * size.height);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanDown: (e) {
+                  final c = _corners(area);
+                  corner = -1;
+                  var best = 40.0;
+                  for (var i = 0; i < 4; i++) {
+                    final far = (screen(c[i]) - e.localPosition).distance;
+                    if (far < best) {
+                      best = far;
+                      corner = i;
+                    }
+                  }
+                },
+                onPanUpdate: (e) => drag(Offset(
+                    e.delta.dx / size.width, e.delta.dy / size.height)),
+                child: CustomPaint(
+                    size: size, painter: _CropPainter(image, area)),
+              );
+            }),
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            for (final (name, value) in const [
+              ('Free', null),
+              ('1:1', 1.0),
+              ('16:9', 16 / 9),
+              ('4:5', 4 / 5),
+              ('9:16', 9 / 16),
+            ])
+              ChoiceChip(
+                  label: Text(name),
+                  selected: ratio == value,
+                  onSelected: (_) => choose(value)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CropPainter extends CustomPainter {
+  _CropPainter(this.image, this.area);
+  final ui.Image image;
+  final Rect area;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final all = Offset.zero & size;
+    canvas.drawImageRect(
+        image,
+        Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+        all,
+        Paint());
+    final keep = Rect.fromLTRB(area.left * size.width, area.top * size.height,
+        area.right * size.width, area.bottom * size.height);
+    canvas.drawPath(
+        Path.combine(PathOperation.difference, Path()..addRect(all),
+            Path()..addRect(keep)),
+        Paint()..color = Colors.black54);
+    canvas.drawRect(
+        keep,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = _orange);
+    for (final p in _corners(keep)) {
+      canvas.drawCircle(p, 10, Paint()..color = _orange);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CropPainter old) => old.area != area;
 }
