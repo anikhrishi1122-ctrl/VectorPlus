@@ -1,0 +1,186 @@
+import 'package:flutter/material.dart';
+
+const _orange = Color(0xFFFF7A3D);
+
+class Shape {
+  Shape(this.type, this.points, this.color);
+  final String type;
+  final List<Offset> points;
+  final Color color;
+
+  Path get path {
+    final p = Path();
+    if (type == 'rect') return p..addRect(Rect.fromPoints(points[0], points[1]));
+    if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
+    p.moveTo(points[0].dx, points[0].dy);
+    for (final q in points) {
+      p.lineTo(q.dx, q.dy);
+    }
+    return p;
+  }
+}
+
+class CanvasScreen extends StatefulWidget {
+  const CanvasScreen(this.width, this.height, {super.key});
+  final double width;
+  final double height;
+
+  @override
+  State<CanvasScreen> createState() => _CanvasScreenState();
+}
+
+class _CanvasScreenState extends State<CanvasScreen> {
+  List<Shape> shapes = [];
+  List<Shape> before = [];
+  final undoList = <List<Shape>>[];
+  final redoList = <List<Shape>>[];
+  String tool = 'rect';
+  Color color = Colors.blue;
+  int selected = -1;
+  int? pointer;
+  Offset start = Offset.zero;
+
+  void down(PointerDownEvent e) {
+    if (pointer != null || tool == 'hand') return;
+    pointer = e.pointer;
+    before = shapes;
+    start = e.localPosition;
+    setState(() {
+      if (tool == 'select') {
+        selected = shapes.lastIndexWhere(
+            (s) => s.path.getBounds().inflate(30).contains(start));
+      } else {
+        selected = -1;
+        shapes = [...shapes, Shape(tool, [start, start], color)];
+      }
+    });
+  }
+
+  void move(PointerMoveEvent e) {
+    if (e.pointer != pointer) return;
+    final p = e.localPosition;
+    setState(() {
+      if (tool == 'select') {
+        if (selected == -1 || p == start) return;
+        final s = before[selected];
+        shapes = [...before];
+        shapes[selected] = Shape(
+            s.type, s.points.map((q) => q + p - start).toList(), s.color);
+      } else {
+        final points =
+            tool == 'pencil' ? [...shapes.last.points, p] : [start, p];
+        shapes = [...before, Shape(tool, points, color)];
+      }
+    });
+  }
+
+  void up(PointerEvent e) {
+    if (e.pointer != pointer) return;
+    pointer = null;
+    setState(() {
+      if (tool != 'select' &&
+          shapes.last.path.getBounds().longestSide < 5) {
+        shapes = before;
+      }
+      if (!identical(shapes, before)) {
+        undoList.add(before);
+        redoList.clear();
+      }
+    });
+  }
+
+  void change(List<Shape> next) {
+    setState(() {
+      undoList.add(shapes);
+      redoList.clear();
+      shapes = next;
+    });
+  }
+
+  void history(List<List<Shape>> from, List<List<Shape>> to) {
+    if (from.isEmpty || pointer != null) return;
+    setState(() {
+      to.add(shapes);
+      shapes = from.removeLast();
+      selected = -1;
+    });
+  }
+
+  void pickColor(Color c) {
+    setState(() => color = c);
+    if (selected == -1) return;
+    final next = [...shapes];
+    next[selected] = Shape(next[selected].type, next[selected].points, c);
+    change(next);
+  }
+
+  void deleteSelected() {
+    if (selected == -1) return;
+    final next = [...shapes]..removeAt(selected);
+    selected = -1;
+    change(next);
+  }
+
+  Widget toolButton(String name, IconData icon) {
+    return IconButton(
+      icon: Icon(icon, color: tool == name ? _orange : Colors.white),
+      onPressed: () => setState(() {
+        tool = name;
+        if (name != 'select') selected = -1;
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('${widget.width.toInt()} × ${widget.height.toInt()}'),
+        actions: [
+          IconButton(
+              icon: const Icon(Icons.undo),
+              onPressed: () => history(undoList, redoList)),
+          IconButton(
+              icon: const Icon(Icons.redo),
+              onPressed: () => history(redoList, undoList)),
+          IconButton(
+              icon: const Icon(Icons.delete_outline),
+              onPressed: deleteSelected),
+        ],
+      ),
+      body: InteractiveViewer(
+        panEnabled: tool == 'hand',
+        scaleEnabled: tool == 'hand',
+        minScale: 0.2,
+        maxScale: 10,
+        boundaryMargin: const EdgeInsets.all(500),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: FittedBox(
+              child: SizedBox(
+                width: widget.width,
+                height: widget.height,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: down,
+                  onPointerMove: move,
+                  onPointerUp: up,
+                  onPointerCancel: up,
+                  child: CustomPaint(painter: ArtPainter(shapes, selected)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final c in [
+                  Colors.blue,
+                  Colors.red,
