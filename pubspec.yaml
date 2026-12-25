@@ -12,6 +12,58 @@ dependencies:
   shared_preferences: ^2.3.0
   share_plus: ^13.3.1
   image_picker: ^1.2.0
+  file_selector: ^1.0.3
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: HindSiliguri
+      fonts:
+        - asset: fonts/HindSiliguri-Regular.ttf
+        - asset: fonts/HindSiliguri-Bold.ttf
+          weight: 700
+    - family: NotoSansBengali
+      fonts:
+        - asset: fonts/NotoSansBengali-Regular.ttf
+    - family: Galada
+      fonts:
+        - asset: fonts/Galada-Regular.ttf
+    - family: TiroBangla
+      fonts:
+        - asset: fonts/TiroBangla-Regular.ttf
+        - asset: fonts/TiroBangla-Italic.ttf
+          style: italic
+    - family: Mina
+      fonts:
+        - asset: fonts/Mina-Regular.ttf
+        - asset: fonts/Mina-Bold.ttf
+          weight: 700
+    - family: Anton
+      fonts:
+        - asset: fonts/Anton-Regular.ttf
+    - family: BebasNeue
+      fonts:
+        - asset: fonts/BebasNeue-Regular.ttf
+    - family: Montserrat
+      fonts:
+        - asset: fonts/Montserrat-Regular.ttf
+    - family: Oswald
+      fonts:
+        - asset: fonts/Oswald-Regular.ttf
+    - family: Poppins
+      fonts:
+        - asset: fonts/Poppins-Regular.ttf
+        - asset: fonts/Poppins-Bold.ttf
+          weight: 700
+    - family: ArchivoBlack
+      fonts:
+        - asset: fonts/ArchivoBlack-Regular.ttf
+    - family: Bangers
+      fonts:
+        - asset: fonts/Bangers-Regular.ttf
+    - family: LuckiestGuy
+      fonts:
+        - asset: fonts/LuckiestGuy-Regular.ttf
+    - family: Pacifico
+      fonts:
+        - asset: fonts/Pacifico-Regular.ttf
