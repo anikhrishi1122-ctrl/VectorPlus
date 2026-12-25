@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,6 +22,21 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+
+      - name: Use the same app signature every time
+        run: |
+          if [ ! -f app-key.b64 ]; then
+            keytool -genkeypair -keystore new.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            base64 new.keystore > app-key.b64
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add app-key.b64
+            git commit -m "Add app signing key"
+            git push
+          fi
+          KEY_DIR="${ANDROID_USER_HOME:-$HOME/.android}"
+          mkdir -p "$KEY_DIR"
+          base64 -d app-key.b64 > "$KEY_DIR/debug.keystore"
 
       - name: Create Android folder
         run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
