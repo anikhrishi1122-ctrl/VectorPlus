@@ -1,4 +1,4 @@
-// EDITOR FILE V4
+// EDITOR FILE V5
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -6,23 +6,42 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _orange = Color(0xFFFF7A3D);
 
+Offset turn(Offset p, Offset c, double a) {
+  final d = p - c;
+  return c +
+      Offset(d.dx * math.cos(a) - d.dy * math.sin(a),
+          d.dx * math.sin(a) + d.dy * math.cos(a));
+}
+
 class Shape {
   Shape(this.type, this.points, this.color,
-      {this.stroke = Colors.black, this.width = 3, this.text = ''});
+      {this.stroke = Colors.black,
+      this.width = 3,
+      this.text = '',
+      this.angle = 0,
+      this.size = 80});
   final String type, text;
   final List<Offset> points;
   final Color color, stroke;
-  final double width;
+  final double width, angle, size;
 
-  Shape copy({List<Offset>? points, Color? color, Color? stroke, double? width}) =>
+  Shape copy(
+          {List<Offset>? points,
+          Color? color,
+          Color? stroke,
+          double? width,
+          double? angle,
+          double? size}) =>
       Shape(type, points ?? this.points, color ?? this.color,
           stroke: stroke ?? this.stroke,
           width: width ?? this.width,
+          angle: angle ?? this.angle,
+          size: size ?? this.size,
           text: text);
 
   TextPainter get textPainter => TextPainter(
         text: TextSpan(
-            text: text, style: TextStyle(color: color, fontSize: 80)),
+            text: text, style: TextStyle(color: color, fontSize: size)),
         textDirection: TextDirection.ltr,
       )..layout();
 
@@ -38,12 +57,47 @@ class Shape {
     return p;
   }
 
+  Rect get box => path.getBounds();
+
+  Rect get visual {
+    final r = box;
+    final c = [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]
+        .map((p) => turn(p, r.center, angle))
+        .toList();
+    final xs = c.map((p) => p.dx);
+    final ys = c.map((p) => p.dy);
+    return Rect.fromLTRB(xs.reduce(math.min), ys.reduce(math.min),
+        xs.reduce(math.max), ys.reduce(math.max));
+  }
+
+  bool hit(Offset p) =>
+      box.inflate(30).contains(turn(p, box.center, -angle));
+
+  Shape shift(Offset d) =>
+      copy(points: points.map((p) => p + d).toList());
+
+  Shape scale(double sx, double sy) {
+    final c = box.center;
+    if (type == 'text') {
+      if (sx != sy) return this;
+      final next = copy(size: math.max(10, size * sx));
+      final s = next.textPainter.size;
+      return next.copy(points: [c - Offset(s.width / 2, s.height / 2)]);
+    }
+    return copy(points: [
+      for (final p in points)
+        c + Offset((p.dx - c.dx) * sx, (p.dy - c.dy) * sy)
+    ]);
+  }
+
   Map<String, dynamic> toJson() => {
         't': type,
         'c': color.toARGB32(),
         'k': stroke.toARGB32(),
         'w': width,
         'x': text,
+        'a': angle,
+        'f': size,
         'p': [for (final q in points) ...[q.dx, q.dy]],
       };
 
@@ -57,6 +111,8 @@ class Shape {
       stroke: Color(j['k'] ?? (pencil ? j['c'] : 0xFF000000)),
       width: (j['w'] as num?)?.toDouble() ?? (pencil ? 8 : 3),
       text: j['x'] ?? '',
+      angle: (j['a'] as num?)?.toDouble() ?? 0,
+      size: (j['f'] as num?)?.toDouble() ?? 80,
     );
   }
 }
@@ -139,8 +195,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (tool == 'text') return;
     setState(() {
       if (tool == 'select') {
-        selected = shapes.lastIndexWhere(
-            (s) => s.path.getBounds().inflate(30).contains(start));
+        selected = shapes.lastIndexWhere((s) => s.hit(start));
       } else {
         selected = -1;
         shapes = [...shapes, make([start, start])];
@@ -154,10 +209,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     setState(() {
       if (tool == 'select') {
         if (selected == -1 || p == start) return;
-        final s = before[selected];
         shapes = [...before];
-        shapes[selected] =
-            s.copy(points: s.points.map((q) => q + p - start).toList());
+        shapes[selected] = before[selected].shift(p - start);
       } else {
         final points =
             tool == 'pencil' ? [...shapes.last.points, p] : [start, p];
@@ -174,8 +227,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return;
     }
     setState(() {
-      if (tool != 'select' &&
-          shapes.last.path.getBounds().longestSide < 5) {
+      if (tool != 'select' && shapes.last.box.longestSide < 5) {
         shapes = before;
       }
       if (!identical(shapes, before)) {
@@ -224,14 +276,46 @@ class _CanvasScreenState extends State<CanvasScreen> {
     save();
   }
 
+  void edit(Shape Function(Shape) action) {
+    if (selected == -1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Select a shape first')));
+      return;
+    }
+    final next = [...shapes];
+    next[selected] = action(next[selected]);
+    change(next);
+  }
+
+  void duplicate() {
+    if (selected == -1) return;
+    final next = [...shapes, shapes[selected].shift(const Offset(40, 40))];
+    setState(() {
+      tool = 'select';
+      selected = next.length - 1;
+    });
+    change(next);
+  }
+
+  void align(String side) {
+    edit((s) {
+      final r = s.visual;
+      final w = widget.width, h = widget.height;
+      return s.shift(switch (side) {
+        'Left' => Offset(-r.left, 0),
+        'Center' => Offset(w / 2 - r.center.dx, 0),
+        'Right' => Offset(w - r.right, 0),
+        'Top' => Offset(0, -r.top),
+        'Middle' => Offset(0, h / 2 - r.center.dy),
+        _ => Offset(0, h - r.bottom),
+      });
+    });
+  }
+
   void pickColor(Color c) {
     setState(() => editStroke ? stroke = c : fill = c);
     if (selected == -1) return;
-    final next = [...shapes];
-    next[selected] = editStroke
-        ? next[selected].copy(stroke: c)
-        : next[selected].copy(color: c);
-    change(next);
+    edit((s) => editStroke ? s.copy(stroke: c) : s.copy(color: c));
   }
 
   void deleteSelected() {
@@ -294,6 +378,40 @@ class _CanvasScreenState extends State<CanvasScreen> {
     );
   }
 
+  Widget arrangeBar() {
+    const step = math.pi / 12;
+    final actions = <String, VoidCallback>{
+      'Copy': duplicate,
+      'Bigger': () => edit((s) => s.scale(1.1, 1.1)),
+      'Smaller': () => edit((s) => s.scale(0.9, 0.9)),
+      'Wider': () => edit((s) => s.scale(1.1, 1)),
+      'Narrower': () => edit((s) => s.scale(0.9, 1)),
+      'Taller': () => edit((s) => s.scale(1, 1.1)),
+      'Shorter': () => edit((s) => s.scale(1, 0.9)),
+      'Rotate ⟲': () => edit((s) => s.copy(angle: s.angle - step)),
+      'Rotate ⟳': () => edit((s) => s.copy(angle: s.angle + step)),
+      for (final side in [
+        'Left',
+        'Center',
+        'Right',
+        'Top',
+        'Middle',
+        'Bottom'
+      ])
+        side: () => align(side),
+    };
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final a in actions.entries)
+            TextButton(onPressed: a.value, child: Text(a.key)),
+        ],
+      ),
+    );
+  }
+
   Widget toolButton(String name, IconData icon) {
     return IconButton(
       icon: Icon(icon, color: tool == name ? _orange : Colors.white),
@@ -352,6 +470,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            arrangeBar(),
             Row(
               children: [
                 for (final isStroke in [false, true])
@@ -441,24 +560,31 @@ class ArtPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    for (final s in shapes) {
+    for (var i = 0; i < shapes.length; i++) {
+      final s = shapes[i];
+      final c = s.box.center;
+      canvas.save();
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(s.angle);
+      canvas.translate(-c.dx, -c.dy);
       if (s.type == 'text') {
         s.textPainter.paint(canvas, s.points[0]);
-        continue;
+      } else {
+        final pencil = s.type == 'pencil';
+        if (!pencil) canvas.drawPath(s.path, Paint()..color = s.color);
+        if (pencil || s.width > 0) {
+          canvas.drawPath(
+              s.path,
+              line
+                ..color = s.stroke
+                ..strokeWidth = pencil ? math.max(s.width, 2) : s.width);
+        }
       }
-      final pencil = s.type == 'pencil';
-      if (!pencil) canvas.drawPath(s.path, Paint()..color = s.color);
-      if (pencil || s.width > 0) {
-        canvas.drawPath(
-            s.path,
-            line
-              ..color = s.stroke
-              ..strokeWidth = pencil ? math.max(s.width, 2) : s.width);
+      if (i == selected) {
+        canvas.drawRect(s.box.inflate(10),
+            line..color = _orange..strokeWidth = 6);
       }
-    }
-    if (selected >= 0 && selected < shapes.length) {
-      canvas.drawRect(shapes[selected].path.getBounds().inflate(10),
-          line..color = _orange..strokeWidth = 6);
+      canvas.restore();
     }
   }
 
