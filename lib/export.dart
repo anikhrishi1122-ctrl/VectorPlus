@@ -1,4 +1,4 @@
-// EXPORT FILE V2
+// EXPORT FILE V3
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -33,18 +33,19 @@ Future<void> exportSvg(Doc d) async {
         'width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}">')
     ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
   for (final s in d.shapes) {
-    final r = s.path.getBounds();
+    final r = s.box;
     final border = s.width > 0
         ? 'stroke="${_hex(s.stroke)}" stroke-width="${s.width}" '
             'stroke-linejoin="round"'
         : '';
+    out.write('<g transform="rotate(${s.angle * 180 / math.pi} '
+        '${r.center.dx} ${r.center.dy})">');
     if (s.type == 'text') {
       final base = s.textPainter
           .computeDistanceToActualBaseline(TextBaseline.alphabetic);
-      final safe =
-          const HtmlEscape(HtmlEscapeMode.element).convert(s.text);
-      out.write('<text x="${r.left}" y="${r.top + base}" font-size="80" '
-          'fill="${_hex(s.color)}">$safe</text>');
+      final safe = const HtmlEscape(HtmlEscapeMode.element).convert(s.text);
+      out.write('<text x="${r.left}" y="${r.top + base}" '
+          'font-size="${s.size}" fill="${_hex(s.color)}">$safe</text>');
     } else if (s.type == 'rect') {
       out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
           'height="${r.height}" fill="${_hex(s.color)}" $border/>');
@@ -58,6 +59,7 @@ Future<void> exportSvg(Doc d) async {
           'stroke="${_hex(s.stroke)}" stroke-width="${math.max(s.width, 2)}" '
           'stroke-linecap="round" stroke-linejoin="round"/>');
     }
+    out.write('</g>');
   }
   out.write('</svg>');
   await _share(utf8.encode(out.toString()), 'VectorPlus_${d.id}.svg',
