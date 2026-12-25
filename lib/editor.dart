@@ -1,126 +1,249 @@
+// EDITOR FILE
 import 'package:flutter/material.dart';
-import 'editor.dart';
 
-const orange = Color(0xFFFF7A3D);
-const bg = Color(0xFF121214);
-const card = Color(0xFF1E1E22);
+const _orange = Color(0xFFFF7A3D);
 
-void main() => runApp(MaterialApp(
-      title: 'VectorPlus',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-            seedColor: orange, brightness: Brightness.dark),
-        scaffoldBackgroundColor: bg,
-      ),
-      home: const HomeScreen(),
-    ));
+class Shape {
+  Shape(this.type, this.points, this.color);
+  final String type;
+  final List<Offset> points;
+  final Color color;
 
-void openPage(BuildContext context, Widget page) {
-  Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  Path get path {
+    final p = Path();
+    if (type == 'rect') return p..addRect(Rect.fromPoints(points[0], points[1]));
+    if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
+    p.moveTo(points[0].dx, points[0].dy);
+    for (final q in points) {
+      p.lineTo(q.dx, q.dy);
+    }
+    return p;
+  }
 }
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+class CanvasScreen extends StatefulWidget {
+  const CanvasScreen(this.width, this.height, {super.key});
+  final double width;
+  final double height;
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<CanvasScreen> createState() => _CanvasScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  int tab = 0;
+class _CanvasScreenState extends State<CanvasScreen> {
+  List<Shape> shapes = [];
+  List<Shape> before = [];
+  final undoList = <List<Shape>>[];
+  final redoList = <List<Shape>>[];
+  String tool = 'rect';
+  Color color = Colors.blue;
+  int selected = -1;
+  int? pointer;
+  Offset start = Offset.zero;
+
+  void down(PointerDownEvent e) {
+    if (pointer != null || tool == 'hand') return;
+    pointer = e.pointer;
+    before = shapes;
+    start = e.localPosition;
+    setState(() {
+      if (tool == 'select') {
+        selected = shapes.lastIndexWhere(
+            (s) => s.path.getBounds().inflate(30).contains(start));
+      } else {
+        selected = -1;
+        shapes = [...shapes, Shape(tool, [start, start], color)];
+      }
+    });
+  }
+
+  void move(PointerMoveEvent e) {
+    if (e.pointer != pointer) return;
+    final p = e.localPosition;
+    setState(() {
+      if (tool == 'select') {
+        if (selected == -1 || p == start) return;
+        final s = before[selected];
+        shapes = [...before];
+        shapes[selected] = Shape(
+            s.type, s.points.map((q) => q + p - start).toList(), s.color);
+      } else {
+        final points =
+            tool == 'pencil' ? [...shapes.last.points, p] : [start, p];
+        shapes = [...before, Shape(tool, points, color)];
+      }
+    });
+  }
+
+  void up(PointerEvent e) {
+    if (e.pointer != pointer) return;
+    pointer = null;
+    setState(() {
+      if (tool != 'select' &&
+          shapes.last.path.getBounds().longestSide < 5) {
+        shapes = before;
+      }
+      if (!identical(shapes, before)) {
+        undoList.add(before);
+        redoList.clear();
+      }
+    });
+  }
+
+  void change(List<Shape> next) {
+    setState(() {
+      undoList.add(shapes);
+      redoList.clear();
+      shapes = next;
+    });
+  }
+
+  void history(List<List<Shape>> from, List<List<Shape>> to) {
+    if (from.isEmpty || pointer != null) return;
+    setState(() {
+      to.add(shapes);
+      shapes = from.removeLast();
+      selected = -1;
+    });
+  }
+
+  void pickColor(Color c) {
+    setState(() => color = c);
+    if (selected == -1) return;
+    final next = [...shapes];
+    next[selected] = Shape(next[selected].type, next[selected].points, c);
+    change(next);
+  }
+
+  void deleteSelected() {
+    if (selected == -1) return;
+    final next = [...shapes]..removeAt(selected);
+    selected = -1;
+    change(next);
+  }
+
+  Widget toolButton(String name, IconData icon) {
+    return IconButton(
+      icon: Icon(icon, color: tool == name ? _orange : Colors.white),
+      onPressed: () => setState(() {
+        tool = name;
+        if (name != 'select') selected = -1;
+      }),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: bg,
-        title: const Text('VectorPlus'),
+        title: Text('${widget.width.toInt()} × ${widget.height.toInt()}'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => openPage(
-              context,
-              Scaffold(
-                appBar: AppBar(title: const Text('Settings')),
-                body: const ListTile(
-                    title: Text('Default unit'), subtitle: Text('Pixels (px)')),
+              icon: const Icon(Icons.undo),
+              onPressed: () => history(undoList, redoList)),
+          IconButton(
+              icon: const Icon(Icons.redo),
+              onPressed: () => history(redoList, undoList)),
+          IconButton(
+              icon: const Icon(Icons.delete_outline),
+              onPressed: deleteSelected),
+        ],
+      ),
+      body: InteractiveViewer(
+        panEnabled: tool == 'hand',
+        scaleEnabled: tool == 'hand',
+        minScale: 0.2,
+        maxScale: 10,
+        boundaryMargin: const EdgeInsets.all(500),
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: FittedBox(
+              child: SizedBox(
+                width: widget.width,
+                height: widget.height,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: down,
+                  onPointerMove: move,
+                  onPointerUp: up,
+                  onPointerCancel: up,
+                  child: CustomPaint(painter: ArtPainter(shapes, selected)),
+                ),
               ),
             ),
           ),
-        ],
+        ),
       ),
-      body: tab == 0
-          ? ListView(
-              padding: const EdgeInsets.all(16),
+      bottomNavigationBar: SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: orange,
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 18),
-                  ),
-                  onPressed: () =>
-                      openPage(context, const CanvasScreen(1080, 1080)),
-                  icon: const Icon(Icons.add),
-                  label: const Text('New document'),
-                ),
-                const SizedBox(height: 28),
-                const Text('QUICK START'),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 170,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      sizeCard('Square', 1080, 1080),
-                      sizeCard('Story', 1080, 1920),
-                      sizeCard('Landscape', 1920, 1080),
-                    ],
-                  ),
-                ),
-              ],
-            )
-          : const Center(child: Text('No saved documents yet')),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.folder), label: 'My Document'),
-        ],
-      ),
-    );
-  }
-
-  Widget sizeCard(String name, double w, double h) {
-    return Card(
-      color: card,
-      margin: const EdgeInsets.only(right: 12),
-      child: InkWell(
-        onTap: () => openPage(context, CanvasScreen(w, h)),
-        child: SizedBox(
-          width: 140,
-          child: Column(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: w / h,
-                      child: const ColoredBox(color: Colors.white),
+                for (final c in [
+                  Colors.blue,
+                  Colors.red,
+                  Colors.green,
+                  Colors.yellow,
+                  Colors.black,
+                  Colors.white,
+                ])
+                  GestureDetector(
+                    onTap: () => pickColor(c),
+                    child: CircleAvatar(
+                      radius: 18,
+                      backgroundColor: color == c ? _orange : Colors.grey,
+                      child: CircleAvatar(radius: 14, backgroundColor: c),
                     ),
                   ),
-                ),
-              ),
-              Text(name),
-              Text('${w.toInt()} × ${h.toInt()} px'),
-              const SizedBox(height: 12),
-            ],
-          ),
+              ],
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                toolButton('hand', Icons.pan_tool_outlined),
+                toolButton('select', Icons.near_me),
+                toolButton('rect', Icons.crop_square),
+                toolButton('oval', Icons.circle_outlined),
+                toolButton('pencil', Icons.edit),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
+}
+
+class ArtPainter extends CustomPainter {
+  ArtPainter(this.shapes, this.selected);
+  final List<Shape> shapes;
+  final int selected;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    for (final s in shapes) {
+      if (s.type == 'pencil') {
+        canvas.drawPath(s.path, line..color = s.color..strokeWidth = 8);
+      } else {
+        canvas.drawPath(s.path, Paint()..color = s.color);
+        canvas.drawPath(s.path, line..color = Colors.black..strokeWidth = 3);
+      }
+    }
+    if (selected >= 0 && selected < shapes.length) {
+      canvas.drawRect(shapes[selected].path.getBounds().inflate(10),
+          line..color = _orange..strokeWidth = 6);
+    }
+  }
+
+  @override
+  bool shouldRepaint(ArtPainter old) => true;
 }
