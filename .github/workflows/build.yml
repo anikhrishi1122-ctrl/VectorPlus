@@ -38,6 +38,31 @@ jobs:
           mkdir -p "$KEY_DIR"
           base64 -d app-key.b64 > "$KEY_DIR/debug.keystore"
 
+      - name: Download fonts
+        run: |
+          mkdir -p fonts
+          get() {
+            curl -fsSL --retry 5 --retry-all-errors -o "fonts/$2" "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/$1"
+          }
+          get ofl/hindsiliguri/HindSiliguri-Regular.ttf HindSiliguri-Regular.ttf
+          get ofl/hindsiliguri/HindSiliguri-Bold.ttf HindSiliguri-Bold.ttf
+          get ofl/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf NotoSansBengali-Regular.ttf
+          get ofl/galada/Galada-Regular.ttf Galada-Regular.ttf
+          get ofl/tirobangla/TiroBangla-Regular.ttf TiroBangla-Regular.ttf
+          get ofl/tirobangla/TiroBangla-Italic.ttf TiroBangla-Italic.ttf
+          get ofl/mina/Mina-Regular.ttf Mina-Regular.ttf
+          get ofl/mina/Mina-Bold.ttf Mina-Bold.ttf
+          get ofl/anton/Anton-Regular.ttf Anton-Regular.ttf
+          get ofl/bebasneue/BebasNeue-Regular.ttf BebasNeue-Regular.ttf
+          get ofl/montserrat/Montserrat%5Bwght%5D.ttf Montserrat-Regular.ttf
+          get ofl/oswald/Oswald%5Bwght%5D.ttf Oswald-Regular.ttf
+          get ofl/poppins/Poppins-Regular.ttf Poppins-Regular.ttf
+          get ofl/poppins/Poppins-Bold.ttf Poppins-Bold.ttf
+          get ofl/archivoblack/ArchivoBlack-Regular.ttf ArchivoBlack-Regular.ttf
+          get ofl/bangers/Bangers-Regular.ttf Bangers-Regular.ttf
+          get apache/luckiestguy/LuckiestGuy-Regular.ttf LuckiestGuy-Regular.ttf
+          get ofl/pacifico/Pacifico-Regular.ttf Pacifico-Regular.ttf
+
       - name: Create Android folder
         run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
 
@@ -53,7 +78,10 @@ jobs:
           echo 'allprojects { tasks.configureEach { if (name.startsWith("lint")) enabled = false } }' >> android/build.gradle.kts
 
       - name: Build APK
-        run: flutter build apk --release --target-platform android-arm64
+        # try again later if a download server says "too many requests"
+        run: |
+          build() { flutter build apk --release --target-platform android-arm64; }
+          build || { sleep 120; build; } || { sleep 300; build; }
 
       - uses: actions/upload-artifact@v7
         with:
