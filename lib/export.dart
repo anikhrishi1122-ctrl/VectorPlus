@@ -1,4 +1,4 @@
-// EXPORT FILE V7
+// EXPORT FILE V8
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -70,6 +70,14 @@ Future<void> exportSvg(Doc d) async {
             'stroke-linecap="round" stroke-linejoin="round"'
         : '';
     var fill = 'fill="${_hex(s.color)}" fill-opacity="${s.color.a}"';
+    if (s.hasShadow) {
+      final name = 's${gradient++}';
+      out.write('<filter id="$name" filterUnits="userSpaceOnUse" '
+          'x="${-d.w}" y="${-d.h}" width="${d.w * 3}" height="${d.h * 3}">'
+          '<feDropShadow dx="${s.shadow}" dy="${s.shadow}" '
+          'stdDeviation="${s.blur / 2}" flood-opacity="0.45"/></filter>'
+          '<g filter="url(#$name)">');
+    }
     out.write('<g opacity="${s.opacity}" '
         'transform="rotate(${s.angle * 180 / math.pi} '
         '${r.center.dx} ${r.center.dy})">');
@@ -109,7 +117,8 @@ Future<void> exportSvg(Doc d) async {
         final safe =
             const HtmlEscape(HtmlEscapeMode.element).convert(lines[i]);
         out.write('<text x="${r.left}" y="${r.top + base + i * step}" '
-            'font-family="Roboto, sans-serif" '
+            'font-family="${s.font.isEmpty ? 'Roboto, sans-serif' : s.font}" '
+            'font-style="${s.italic ? 'italic' : 'normal'}" '
             'font-weight="${s.bold ? 'bold' : 'normal'}" '
             'font-size="${s.size}" $fill>$safe</text>');
       }
@@ -129,6 +138,7 @@ Future<void> exportSvg(Doc d) async {
       out.write('<$tag points="$points" $paint/>');
     }
     out.write('</g>');
+    if (s.hasShadow) out.write('</g>');
   }
   out.write('</svg>');
   await _share(utf8.encode(out.toString()), 'VectorPlus_${d.id}.svg',

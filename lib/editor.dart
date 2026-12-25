@@ -1,4 +1,4 @@
-// EDITOR FILE V9
+// EDITOR FILE V10
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -68,6 +68,16 @@ class Picture {
   }
 }
 
+/// Fonts that are already inside Android phones.
+const fonts = {
+  '': 'Normal',
+  'serif': 'Serif',
+  'monospace': 'Typewriter',
+  'sans-serif-condensed': 'Narrow',
+  'cursive': 'Handwriting',
+  'casual': 'Casual',
+};
+
 class Shape {
   Shape(this.type, this.points, this.color,
       {this.stroke = Colors.black,
@@ -85,7 +95,16 @@ class Shape {
       this.kids = const [],
       this.op = 0,
       this.source = Rect.zero,
-      this.picture});
+      this.picture,
+      this.font = '',
+      this.italic = false,
+      this.shadow = 0,
+      this.blur = 0});
+  final String font;
+  final bool italic;
+  final double shadow, blur; // shadow distance and softness
+
+  bool get hasShadow => shadow > 0 || blur > 0;
   final Picture? picture; // only for type 'image'
   // only for type 'combo': the original shapes and how they are combined
   final List<Shape> kids;
@@ -114,7 +133,11 @@ class Shape {
           bool? closed,
           bool? hidden,
           bool? locked,
-          bool? bold}) =>
+          bool? bold,
+          String? font,
+          bool? italic,
+          double? shadow,
+          double? blur}) =>
       Shape(type, points ?? this.points, color ?? this.color,
           stroke: stroke ?? this.stroke,
           color2: noGradient ? null : (color2 ?? this.color2),
@@ -131,7 +154,11 @@ class Shape {
           kids: kids,
           op: op,
           source: source,
-          picture: picture);
+          picture: picture,
+          font: font ?? this.font,
+          italic: italic ?? this.italic,
+          shadow: shadow ?? this.shadow,
+          blur: blur ?? this.blur);
 
   bool get isLine =>
       type == 'pencil' || type == 'line' || (type == 'pen' && !closed);
@@ -147,6 +174,8 @@ class Shape {
                 color: foreground == null ? color : null,
                 foreground: foreground,
                 fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+                fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+                fontFamily: font.isEmpty ? null : font,
                 fontSize: size)),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -329,6 +358,10 @@ class Shape {
         'h': hidden,
         'l': locked,
         'b': bold,
+        'fn': font,
+        'i': italic,
+        'sh': shadow,
+        'bl': blur,
         if (picture != null) 'img': picture!.data,
         if (type == 'combo') ...{
           'ch': [for (final k in kids) k.toJson()],
@@ -357,6 +390,10 @@ class Shape {
       hidden: j['h'] ?? false,
       locked: j['l'] ?? false,
       bold: j['b'] ?? false,
+      font: j['fn'] ?? '',
+      italic: j['i'] ?? false,
+      shadow: (j['sh'] as num?)?.toDouble() ?? 0,
+      blur: (j['bl'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
       kids: [for (final k in j['ch'] ?? []) Shape.fromJson(k)],
       op: j['op'] ?? 0,
@@ -1162,6 +1199,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         width: style.width,
         color2: style.color2,
         opacity: style.opacity,
+        shadow: style.shadow,
+        blur: style.blur,
         kids: parts,
         op: op,
         source: r);
@@ -1387,6 +1426,77 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
+  Future<void> fontSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map((x) => x.type == 'text' ? action(x) : x));
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        children: [
+          SwitchListTile(
+              title: const Text('Italic'),
+              value: s.italic,
+              onChanged: (v) => apply((x) => x.copy(italic: v))),
+          for (final f in fonts.entries)
+            ListTile(
+              title: Text(f.value,
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontFamily: f.key.isEmpty ? null : f.key)),
+              trailing: s.font == f.key
+                  ? const Icon(Icons.check, color: _orange)
+                  : null,
+              onTap: () => apply((x) => x.copy(font: f.key)),
+            ),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
+  Future<void> shadowSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map(action));
+        setSheet(() {});
+      }
+
+      Widget slider(String label, double value,
+              ValueChanged<double> onChanged) =>
+          Row(children: [
+            SizedBox(width: 72, child: Text(label)),
+            Expanded(
+                child: Slider(
+                    max: 80,
+                    value: value.clamp(0, 80).toDouble(),
+                    onChanged: onChanged)),
+          ]);
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(16),
+        children: [
+          SwitchListTile(
+              title: const Text('Shadow'),
+              value: s.hasShadow,
+              onChanged: (v) => apply(
+                  (x) => x.copy(shadow: v ? 16 : 0, blur: v ? 16 : 0))),
+          slider('Distance', s.shadow,
+              (v) => apply((x) => x.copy(shadow: v))),
+          slider('Soft', s.blur, (v) => apply((x) => x.copy(blur: v))),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
   void arrangeSheet() {
     sheet((c, setSheet) {
       Widget button(IconData icon, String label, VoidCallback run) =>
@@ -1545,6 +1655,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         scrollDirection: Axis.horizontal,
         children: [
           action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
+          action(Icons.filter_drama_outlined, 'Shadow', shadowSheet,
+              active: shapes[picked.first].hasShadow),
           action(Icons.library_add_check_outlined, 'Multi',
               () => setState(() => many = !many),
               active: many),
@@ -1557,6 +1669,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 isGroup ? 'Ungroup' : 'Group', toggleGroup),
           if (one?.type == 'text') ...[
             action(Icons.edit_note, 'Edit text', editText),
+            action(Icons.font_download_outlined, 'Font', fontSheet),
             action(Icons.format_bold, 'Bold',
                 () => edit((s) => s.copy(bold: !s.bold)),
                 active: one!.bold),
@@ -1900,6 +2013,24 @@ class ArtPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     for (final s in shapes) {
       if (s.hidden) continue;
+      if (s.hasShadow) {
+        final sigma = s.blur / 2;
+        canvas.saveLayer(
+            null,
+            Paint()
+              ..colorFilter = const ColorFilter.mode(
+                  Color(0x73000000), BlendMode.srcIn)
+              ..imageFilter = ui.ImageFilter.blur(
+                  sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
+        canvas.translate(s.shadow, s.shadow);
+        drawShape(canvas, s);
+        canvas.restore();
+      }
+      drawShape(canvas, s);
+    }
+  }
+
+  void drawShape(Canvas canvas, Shape s) {
       final c = s.box.center;
       canvas.save();
       canvas.translate(c.dx, c.dy);
@@ -1936,7 +2067,6 @@ class ArtPainter extends CustomPainter {
       }
       if (s.opacity < 1) canvas.restore();
       canvas.restore();
-    }
   }
 
   void drawPhoto(Canvas canvas, Shape s) {
