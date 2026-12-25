@@ -1,4 +1,4 @@
-// VERSION 4
+// VERSION 5
 import 'package:flutter/material.dart';
 import 'editor.dart';
 import 'export.dart';
@@ -43,6 +43,42 @@ class _HomeScreenState extends State<HomeScreen> {
     await Navigator.push(context,
         MaterialPageRoute(builder: (_) => CanvasScreen(w, h, doc: doc)));
     refresh();
+  }
+
+  Future<void> customSize() async {
+    var w = '1080', h = '1080';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Custom size (px)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              initialValue: w,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Width'),
+              onChanged: (v) => w = v,
+            ),
+            TextFormField(
+              initialValue: h,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Height'),
+              onChanged: (v) => h = v,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Create')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    double size(String v) =>
+        (int.tryParse(v) ?? 1080).clamp(16, 4096).toDouble();
+    openCanvas(size(w), size(h));
   }
 
   Future<void> showMenuFor(Doc d) async {
@@ -95,7 +131,7 @@ class _HomeScreenState extends State<HomeScreen> {
             foregroundColor: Colors.black,
             padding: const EdgeInsets.symmetric(vertical: 18),
           ),
-          onPressed: () => openCanvas(1080, 1080),
+          onPressed: customSize,
           icon: const Icon(Icons.add),
           label: const Text('New document'),
         ),
