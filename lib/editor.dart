@@ -1,4 +1,4 @@
-// EDITOR FILE V14
+// EDITOR FILE V15
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -704,8 +704,71 @@ class _CanvasScreenState extends State<CanvasScreen> {
   int node = -1;
   int handle = -1;
   bool closing = false;
-  bool guideX = false;
-  bool guideY = false;
+  double? guideX, guideY; // where the moving shape is snapping
+  List<double> vGuides = [], hGuides = []; // lines pulled from the ruler
+  List<double> oldV = [], oldH = [];
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      final data = prefs.getString('guides_$id');
+      if (data == null || !mounted) return;
+      final j = jsonDecode(data);
+      List<double> read(List list) =>
+          [for (final v in list) (v as num).toDouble()];
+      setState(() {
+        vGuides = read(j[0]);
+        hGuides = read(j[1]);
+      });
+    });
+  }
+
+  Future<void> saveGuides() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('guides_$id', jsonEncode([vGuides, hGuides]));
+  }
+
+  bool guideDown() {
+    if (!ruler) return false;
+    oldV = [...vGuides];
+    oldH = [...hGuides];
+    if (downAt.dx < 20 || downAt.dy < 20) {
+      if (downAt.dx < 20 && downAt.dy < 20) return false;
+      final upright = downAt.dx < 20;
+      final list = upright ? vGuides : hGuides;
+      list.add(upright ? start.dx : start.dy);
+      node = list.length - 1;
+      drag = upright ? 'vguide' : 'hguide';
+      return true;
+    }
+    if (tool != 'select' || shapes.any((s) => s.hit(start, 10 / zoom))) {
+      return false;
+    }
+    final v = vGuides.indexWhere((g) => (g - start.dx).abs() < 12 / zoom);
+    final h = hGuides.indexWhere((g) => (g - start.dy).abs() < 12 / zoom);
+    if (v == -1 && h == -1) return false;
+    node = v != -1 ? v : h;
+    drag = v != -1 ? 'vguide' : 'hguide';
+    return true;
+  }
+
+  /// Nearest snap: how far to move, and the line that was met.
+  (double, double?) snapTo(List<double> mine, List<double> lines) {
+    var best = 8 / zoom;
+    var move = 0.0;
+    double? met;
+    for (final line in lines) {
+      for (final m in mine) {
+        if ((line - m).abs() < best) {
+          best = (line - m).abs();
+          move = line - m;
+          met = line;
+        }
+      }
+    }
+    return (move, met);
+  }
   bool ruler = false;
 
   Offset toCanvas(Offset screen) => (screen - pan) / zoom;
@@ -821,6 +884,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     start = toCanvas(downAt);
     drag = '';
     if (picking != -1) return;
+    var onGuide = false;
+    setState(() => onGuide = guideDown());
+    if (onGuide) return;
     setState(() {
       if (tool == 'select') {
         selectDown();
@@ -902,10 +968,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void cancelDrag() {
     setState(() {
       shapes = before;
+      if (drag.endsWith('guide')) {
+        vGuides = oldV;
+        hGuides = oldH;
+      }
       if (drag == 'move') picked = dragSet;
       if (drag == 'pen') penIndex = penBefore;
       drag = '';
-      guideX = guideY = false;
+      guideX = guideY = null;
     });
   }
 
@@ -922,6 +992,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final p = toCanvas(e.localPosition);
     setState(() {
       switch (drag) {
+        case 'vguide':
+          vGuides[node] = p.dx;
+        case 'hguide':
+          hGuides[node] = p.dy;
         case 'pan':
           pan += e.localPosition - old;
         case 'move':
@@ -971,12 +1045,36 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final r = dragSet
         .map((i) => before[i].visual)
         .reduce((a, b) => a.expandToInclude(b));
-    final center = r.center + d;
-    final snap = 8 / zoom;
-    guideX = (center.dx - widget.width / 2).abs() < snap;
-    guideY = (center.dy - widget.height / 2).abs() < snap;
-    if (guideX) d = Offset(widget.width / 2 - r.center.dx, d.dy);
-    if (guideY) d = Offset(d.dx, widget.height / 2 - r.center.dy);
+    final m = r.shift(d);
+    final others = [
+      for (var i = 0; i < before.length; i++)
+        if (!before[i].hidden && (alt || !dragSet.contains(i))) before[i].visual
+    ];
+    final (dx, x) = snapTo([
+      m.left,
+      m.center.dx,
+      m.right
+    ], [
+      0,
+      widget.width / 2,
+      widget.width,
+      if (ruler) ...vGuides,
+      for (final o in others) ...[o.left, o.center.dx, o.right]
+    ]);
+    final (dy, y) = snapTo([
+      m.top,
+      m.center.dy,
+      m.bottom
+    ], [
+      0,
+      widget.height / 2,
+      widget.height,
+      if (ruler) ...hGuides,
+      for (final o in others) ...[o.top, o.center.dy, o.bottom]
+    ]);
+    guideX = x;
+    guideY = y;
+    d += Offset(dx, dy);
     shapes = [...before];
     if (alt) {
       // leave the original and drag a copy
@@ -1131,12 +1229,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
       pickColor(toCanvas(e.localPosition));
       return;
     }
+    if (drag.endsWith('guide')) {
+      setState(() {
+        final upright = drag == 'vguide';
+        final at = upright ? e.localPosition.dx : e.localPosition.dy;
+        // dropped back on the ruler: remove the line
+        if (at < 20) (upright ? vGuides : hGuides).removeAt(node);
+        drag = '';
+      });
+      saveGuides();
+      return;
+    }
     if (tool == 'text') {
       if (!moved) addText(start);
       return;
     }
     setState(() {
-      guideX = guideY = false;
+      guideX = guideY = null;
       if (drag == 'pan' && !moved) {
         picked = {};
         nodeMode = false;
@@ -2112,6 +2221,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) edit((s) => s.copy(picture: picture));
   }
 
+  Future<void> erasePhoto() async {
+    final image = shapes[picked.first].picture?.image;
+    if (image == null) return;
+    final data = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => EraseScreen(image)));
+    if (data == null) return;
+    final picture = await Picture.load(data);
+    if (mounted) edit((s) => s.copy(picture: picture));
+  }
+
   void textOnPath() {
     final a = picked.firstWhere((i) => shapes[i].type == 'text');
     final b = picked.firstWhere((i) => i != a);
@@ -2216,6 +2335,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
             action(Icons.auto_fix_high, 'Filter', filterSheet),
           if (one?.type == 'image')
             action(Icons.content_cut, 'Remove BG', removeBackground),
+          if (one?.type == 'image')
+            action(Icons.cleaning_services, 'Eraser', erasePhoto),
           if (picked.length > 1)
             action(Icons.join_full, 'Combine', combineSheet),
           if (picked.length > 1)
@@ -2412,11 +2533,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
               final doc =
                   Doc(id, widget.width, widget.height, 0, [...shapes]);
               if (v == 'png') exportPng(doc);
+              if (v == 'x2') exportPng(doc, scale: 2);
+              if (v == 'x4') exportPng(doc, scale: 4);
               if (v == 'clear') exportPng(doc, transparent: true);
               if (v == 'svg') exportSvg(doc);
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'png', child: Text('Export PNG')),
+              PopupMenuItem(value: 'x2', child: Text('PNG, 2x size')),
+              PopupMenuItem(value: 'x4', child: Text('PNG, 4x size')),
               PopupMenuItem(
                   value: 'clear', child: Text('PNG, no background')),
               PopupMenuItem(value: 'svg', child: Text('Export SVG')),
@@ -2520,13 +2645,21 @@ class _EditorPainter extends CustomPainter {
     final solid = Paint()..color = _orange;
     final white = Paint()..color = Colors.white;
 
-    if (state.guideX) {
-      canvas.drawLine(Offset(page.width / 2, 0),
-          Offset(page.width / 2, page.height), line);
+    final guide = Paint()
+      ..color = Colors.cyan
+      ..strokeWidth = 1 / z;
+    for (final x in [if (state.ruler) ...state.vGuides]) {
+      canvas.drawLine(Offset(x, 0), Offset(x, page.height), guide);
     }
-    if (state.guideY) {
-      canvas.drawLine(Offset(0, page.height / 2),
-          Offset(page.width, page.height / 2), line);
+    for (final y in [if (state.ruler) ...state.hGuides]) {
+      canvas.drawLine(Offset(0, y), Offset(page.width, y), guide);
+    }
+    final gx = state.guideX, gy = state.guideY;
+    if (gx != null) {
+      canvas.drawLine(Offset(gx, 0), Offset(gx, page.height), line);
+    }
+    if (gy != null) {
+      canvas.drawLine(Offset(0, gy), Offset(page.width, gy), line);
     }
 
     void dot(Offset p) {

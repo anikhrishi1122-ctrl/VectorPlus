@@ -364,3 +364,136 @@ void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
   }
   canvas.drawRect(const Rect.fromLTWH(0, 0, thick, thick), back);
 }
+
+// ---------- eraser ----------
+
+class _Stroke {
+  _Stroke(this.restore, this.width, Offset at)
+      : path = Path()
+          ..moveTo(at.dx, at.dy)
+          ..lineTo(at.dx + 0.1, at.dy);
+  final bool restore;
+  final double width;
+  final Path path;
+}
+
+void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes) {
+  final bounds = Rect.fromLTWH(
+      0, 0, image.width.toDouble(), image.height.toDouble());
+  final original = ImageShader(image, TileMode.decal, TileMode.decal,
+      Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+  canvas.saveLayer(bounds, Paint());
+  canvas.drawImage(image, Offset.zero, Paint());
+  for (final s in strokes) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = s.width;
+    if (s.restore) {
+      paint.shader = original;
+    } else {
+      paint.blendMode = BlendMode.clear;
+    }
+    canvas.drawPath(s.path, paint);
+  }
+  canvas.restore();
+}
+
+class EraseScreen extends StatefulWidget {
+  const EraseScreen(this.image, {super.key});
+  final ui.Image image;
+
+  @override
+  State<EraseScreen> createState() => _EraseScreenState();
+}
+
+class _EraseScreenState extends State<EraseScreen> {
+  final strokes = <_Stroke>[];
+  bool restore = false;
+  double brush = 30; // on screen
+
+  Future<void> finish() async {
+    final recorder = ui.PictureRecorder();
+    _paintErased(Canvas(recorder), widget.image, strokes);
+    final image = await recorder
+        .endRecording()
+        .toImage(widget.image.width, widget.image.height);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (mounted) {
+      Navigator.pop(context, base64Encode(png!.buffer.asUint8List()));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.image.width, h = widget.image.height;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Eraser'), actions: [
+        IconButton(
+            icon: const Icon(Icons.undo),
+            onPressed: () => setState(() {
+                  if (strokes.isNotEmpty) strokes.removeLast();
+                })),
+        IconButton(icon: const Icon(Icons.check), onPressed: finish),
+      ]),
+      body: SafeArea(
+        child: Column(children: [
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: w / h,
+                child: LayoutBuilder(builder: (c, box) {
+                  final k = w / box.maxWidth;
+                  return GestureDetector(
+                    onPanDown: (e) => setState(() => strokes.add(
+                        _Stroke(restore, brush * k, e.localPosition * k))),
+                    onPanUpdate: (e) => setState(() {
+                      final p = e.localPosition * k;
+                      strokes.last.path.lineTo(p.dx, p.dy);
+                    }),
+                    child: ColoredBox(
+                      color: const Color(0xFF777777),
+                      child: CustomPaint(
+                          size: Size.infinite,
+                          painter: _ErasePainter(widget.image, strokes)),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('মুছুন')),
+              ButtonSegment(value: true, label: Text('ফিরিয়ে আনুন')),
+            ],
+            selected: {restore},
+            onSelectionChanged: (v) => setState(() => restore = v.first),
+          ),
+          Slider(
+              min: 5,
+              max: 100,
+              value: brush,
+              onChanged: (v) => setState(() => brush = v)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _ErasePainter extends CustomPainter {
+  _ErasePainter(this.image, this.strokes);
+  final ui.Image image;
+  final List<_Stroke> strokes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(size.width / image.width);
+    _paintErased(canvas, image, strokes);
+  }
+
+  @override
+  bool shouldRepaint(_ErasePainter old) => true;
+}

@@ -1,4 +1,7 @@
-// VERSION 6
+// VERSION 7
+import 'dart:convert';
+import 'package:file_selector/file_selector.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'editor.dart';
@@ -325,6 +328,52 @@ class SettingsScreen extends StatelessWidget {
     }
   }
 
+  static bool _ours(String key) =>
+      key.startsWith('doc_') ||
+      key.startsWith('font_') ||
+      key.startsWith('guides_');
+
+  Future<void> backup() async {
+    final prefs = await SharedPreferences.getInstance();
+    final data = {
+      for (final k in prefs.getKeys().where(_ours)) k: prefs.getString(k)
+    };
+    final day = DateTime.now().toIso8601String().substring(0, 10);
+    await SharePlus.instance.share(ShareParams(
+      files: [
+        XFile.fromData(utf8.encode(jsonEncode({'vectorplus': data})),
+            mimeType: 'application/json')
+      ],
+      fileNameOverrides: ['VectorPlus_backup_$day.json'],
+    ));
+  }
+
+  Future<void> restore(BuildContext context) async {
+    var note = 'Restored. Close the app and open it again.';
+    try {
+      final file = await openFile();
+      if (file == null) return;
+      final data = jsonDecode(utf8.decode(await file.readAsBytes()))
+          ['vectorplus'] as Map<String, dynamic>;
+      final prefs = await SharedPreferences.getInstance();
+      for (final entry in data.entries.where((e) => _ours(e.key))) {
+        var key = entry.key;
+        final old = prefs.getString(key);
+        // never write over newer work: keep the backup as a second copy
+        if (old != null && old != entry.value && key.startsWith('doc_')) {
+          key = '${key}_old';
+        }
+        await prefs.setString(key, entry.value as String);
+      }
+    } catch (_) {
+      note = 'This file is not a VectorPlus backup';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(note)));
+    }
+  }
+
   Future<void> deleteAll(BuildContext context) async {
     final yes = await showDialog<bool>(
       context: context,
@@ -356,6 +405,16 @@ class SettingsScreen extends StatelessWidget {
             leading: const Icon(Icons.straighten),
             title: const Text('Default new document size'),
             onTap: () => defaultSize(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.backup_outlined),
+            title: const Text('Backup all documents'),
+            onTap: backup,
+          ),
+          ListTile(
+            leading: const Icon(Icons.restore),
+            title: const Text('Restore from backup'),
+            onTap: () => restore(context),
           ),
           ListTile(
             leading: const Icon(Icons.delete_forever),

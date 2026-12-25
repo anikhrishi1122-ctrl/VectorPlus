@@ -1,4 +1,4 @@
-// EXPORT FILE V12
+// EXPORT FILE V13
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,11 +14,15 @@ Future<void> _share(Uint8List bytes, String name, String mime) async {
   ));
 }
 
-Future<void> exportPng(Doc d, {bool transparent = false}) async {
+Future<void> exportPng(Doc d,
+    {bool transparent = false, double scale = 1}) async {
+  // very large pictures can crash a phone, so stop at 8192 px
+  final k = math.min(scale, 8192 / math.max(d.w, d.h));
   final recorder = ui.PictureRecorder();
-  ArtPainter(d.shapes, -1, background: !transparent).paint(ui.Canvas(recorder), ui.Size(d.w, d.h));
+  ArtPainter(d.shapes, -1, background: !transparent)
+      .paint(ui.Canvas(recorder)..scale(k), ui.Size(d.w, d.h));
   final image =
-      await recorder.endRecording().toImage(d.w.toInt(), d.h.toInt());
+      await recorder.endRecording().toImage((d.w * k).toInt(), (d.h * k).toInt());
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   await _share(
       data!.buffer.asUint8List(), 'VectorPlus_${d.id}.png', 'image/png');
