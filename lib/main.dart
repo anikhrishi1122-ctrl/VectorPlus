@@ -1,10 +1,9 @@
-// VERSION 2
+// VERSION 3
 import 'package:flutter/material.dart';
 import 'editor.dart';
 
 const orange = Color(0xFFFF7A3D);
 const bg = Color(0xFF121214);
-const card = Color(0xFF1E1E22);
 
 void main() => runApp(MaterialApp(
       title: 'VectorPlus',
@@ -17,10 +16,6 @@ void main() => runApp(MaterialApp(
       home: const HomeScreen(),
     ));
 
-void openPage(BuildContext context, Widget page) {
-  Navigator.push(context, MaterialPageRoute(builder: (_) => page));
-}
-
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -30,59 +25,51 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int tab = 0;
+  List<Doc> docs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    final list = await loadDocs();
+    if (mounted) setState(() => docs = list);
+  }
+
+  Future<void> openCanvas(double w, double h, [Doc? doc]) async {
+    await Navigator.push(context,
+        MaterialPageRoute(builder: (_) => CanvasScreen(w, h, doc: doc)));
+    refresh();
+  }
+
+  Future<void> askDelete(Doc d) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete this document?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (yes == true) {
+      await deleteDoc(d.id);
+      refresh();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: bg,
-        title: const Text('VectorPlus'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => openPage(
-              context,
-              Scaffold(
-                appBar: AppBar(title: const Text('Settings')),
-                body: const ListTile(
-                    title: Text('Default unit'), subtitle: Text('Pixels (px)')),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: tab == 0
-          ? ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: orange,
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 18),
-                  ),
-                  onPressed: () =>
-                      openPage(context, const CanvasScreen(1080, 1080)),
-                  icon: const Icon(Icons.add),
-                  label: const Text('New document'),
-                ),
-                const SizedBox(height: 28),
-                const Text('QUICK START'),
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 170,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      sizeCard('Square', 1080, 1080),
-                      sizeCard('Story', 1080, 1920),
-                      sizeCard('Landscape', 1920, 1080),
-                    ],
-                  ),
-                ),
-              ],
-            )
-          : const Center(child: Text('No saved documents yet')),
+      appBar: AppBar(backgroundColor: bg, title: const Text('VectorPlus')),
+      body: tab == 0 ? home() : documents(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => tab = i),
@@ -94,34 +81,66 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget sizeCard(String name, double w, double h) {
-    return Card(
-      color: card,
-      margin: const EdgeInsets.only(right: 12),
-      child: InkWell(
-        onTap: () => openPage(context, CanvasScreen(w, h)),
-        child: SizedBox(
-          width: 140,
-          child: Column(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Center(
-                    child: AspectRatio(
-                      aspectRatio: w / h,
-                      child: const ColoredBox(color: Colors.white),
-                    ),
+  Widget home() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: orange,
+            foregroundColor: Colors.black,
+            padding: const EdgeInsets.symmetric(vertical: 18),
+          ),
+          onPressed: () => openCanvas(1080, 1080),
+          icon: const Icon(Icons.add),
+          label: const Text('New document'),
+        ),
+        const SizedBox(height: 28),
+        const Text('QUICK START'),
+        sizeTile('Square', 1080, 1080),
+        sizeTile('Story', 1080, 1920),
+        sizeTile('Landscape', 1920, 1080),
+      ],
+    );
+  }
+
+  Widget sizeTile(String name, double w, double h) {
+    return ListTile(
+      leading: const Icon(Icons.crop_original),
+      title: Text(name),
+      subtitle: Text('${w.toInt()} × ${h.toInt()} px'),
+      onTap: () => openCanvas(w, h),
+    );
+  }
+
+  Widget documents() {
+    if (docs.isEmpty) {
+      return const Center(child: Text('No saved documents yet'));
+    }
+    return GridView.count(
+      crossAxisCount: 2,
+      padding: const EdgeInsets.all(16),
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      children: [
+        for (final d in docs)
+          GestureDetector(
+            onTap: () => openCanvas(d.w, d.h, d),
+            onLongPress: () => askDelete(d),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: FittedBox(
+                  child: SizedBox(
+                    width: d.w,
+                    height: d.h,
+                    child: CustomPaint(painter: ArtPainter(d.shapes, -1)),
                   ),
                 ),
               ),
-              Text(name),
-              Text('${w.toInt()} × ${h.toInt()} px'),
-              const SizedBox(height: 12),
-            ],
+            ),
           ),
-        ),
-      ),
+      ],
     );
   }
 }
