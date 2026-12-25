@@ -1,4 +1,4 @@
-// EDITOR FILE V5
+// EDITOR FILE V6
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -19,11 +19,13 @@ class Shape {
       this.width = 3,
       this.text = '',
       this.angle = 0,
-      this.size = 80});
+      this.size = 80,
+      this.closed = false});
   final String type, text;
   final List<Offset> points;
   final Color color, stroke;
   final double width, angle, size;
+  final bool closed;
 
   Shape copy(
           {List<Offset>? points,
@@ -31,13 +33,17 @@ class Shape {
           Color? stroke,
           double? width,
           double? angle,
-          double? size}) =>
+          double? size,
+          bool? closed}) =>
       Shape(type, points ?? this.points, color ?? this.color,
           stroke: stroke ?? this.stroke,
           width: width ?? this.width,
           angle: angle ?? this.angle,
           size: size ?? this.size,
+          closed: closed ?? this.closed,
           text: text);
+
+  bool get isLine => type == 'pencil' || (type == 'pen' && !closed);
 
   TextPainter get textPainter => TextPainter(
         text: TextSpan(
@@ -51,6 +57,18 @@ class Shape {
     if (type == 'rect') return p..addRect(Rect.fromPoints(points[0], points[1]));
     if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
     p.moveTo(points[0].dx, points[0].dy);
+    if (type == 'pen') {
+      void curve(Offset a, Offset b, Offset end) =>
+          p.cubicTo(a.dx, a.dy, b.dx, b.dy, end.dx, end.dy);
+      for (var i = 3; i < points.length; i += 3) {
+        curve(points[i - 1], points[i + 1], points[i]);
+      }
+      if (closed) {
+        curve(points.last, points[1], points[0]);
+        p.close();
+      }
+      return p;
+    }
     for (final q in points) {
       p.lineTo(q.dx, q.dy);
     }
@@ -90,6 +108,39 @@ class Shape {
     ]);
   }
 
+  int nodeAt(Offset world) {
+    if (type == 'text' || type == 'pencil') return -1;
+    final p = turn(world, box.center, -angle);
+    for (var i = 0; i < points.length; i++) {
+      if (type == 'pen' && i % 3 != 0) continue;
+      if ((points[i] - p).distance < 45) return i;
+    }
+    for (var i = 0; i < points.length; i++) {
+      if ((points[i] - p).distance < 45) return i;
+    }
+    return -1;
+  }
+
+  Shape moveNode(int i, Offset world) {
+    final local = turn(world, box.center, -angle);
+    final list = [...points];
+    if (type != 'pen') {
+      list[i] = local;
+    } else if (i % 3 == 0) {
+      final d = local - list[i];
+      for (var j = i; j < i + 3; j++) {
+        list[j] += d;
+      }
+    } else {
+      final anchor = list[i - i % 3];
+      list[i] = local;
+      list[i % 3 == 1 ? i + 1 : i - 1] = anchor * 2 - local;
+    }
+    final next = copy(points: list);
+    final k = box.center - next.box.center;
+    return next.shift(k - turn(k, Offset.zero, angle));
+  }
+
   Map<String, dynamic> toJson() => {
         't': type,
         'c': color.toARGB32(),
@@ -98,6 +149,7 @@ class Shape {
         'x': text,
         'a': angle,
         'f': size,
+        'z': closed,
         'p': [for (final q in points) ...[q.dx, q.dy]],
       };
 
@@ -113,6 +165,7 @@ class Shape {
       text: j['x'] ?? '',
       angle: (j['a'] as num?)?.toDouble() ?? 0,
       size: (j['f'] as num?)?.toDouble() ?? 80,
+      closed: j['z'] ?? false,
     );
   }
 }
@@ -169,7 +222,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Color stroke = Colors.black;
   double lineWidth = 6;
   bool editStroke = false;
+  bool closing = false;
   int selected = -1;
+  int penIndex = -1;
+  int node = -1;
   int? pointer;
   Offset start = Offset.zero;
 
@@ -196,11 +252,36 @@ class _CanvasScreenState extends State<CanvasScreen> {
     setState(() {
       if (tool == 'select') {
         selected = shapes.lastIndexWhere((s) => s.hit(start));
+      } else if (tool == 'node') {
+        node = selected == -1 ? -1 : shapes[selected].nodeAt(start);
+        if (node == -1) {
+          selected = shapes.lastIndexWhere((s) => s.hit(start));
+        }
+      } else if (tool == 'pen') {
+        penDown();
       } else {
         selected = -1;
         shapes = [...shapes, make([start, start])];
       }
     });
+  }
+
+  void penDown() {
+    closing = false;
+    final point = [start, start, start];
+    if (penIndex == -1) {
+      shapes = [...shapes, make(point)];
+      penIndex = shapes.length - 1;
+    } else {
+      final s = shapes[penIndex];
+      if (s.points.length >= 9 && (s.points[0] - start).distance < 45) {
+        closing = true;
+        return;
+      }
+      shapes = [...shapes];
+      shapes[penIndex] = s.copy(points: [...s.points, ...point]);
+    }
+    selected = penIndex;
   }
 
   void move(PointerMoveEvent e) {
@@ -211,6 +292,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
         if (selected == -1 || p == start) return;
         shapes = [...before];
         shapes[selected] = before[selected].shift(p - start);
+      } else if (tool == 'node') {
+        if (node == -1) return;
+        shapes = [...before];
+        shapes[selected] = before[selected].moveNode(node, p);
+      } else if (tool == 'pen') {
+        if (closing || (p - start).distance < 15) return;
+        final s = shapes[penIndex];
+        final list = [...s.points];
+        list[list.length - 2] = start * 2 - p;
+        list[list.length - 1] = p;
+        shapes = [...shapes];
+        shapes[penIndex] = s.copy(points: list);
       } else {
         final points =
             tool == 'pencil' ? [...shapes.last.points, p] : [start, p];
@@ -227,7 +320,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return;
     }
     setState(() {
-      if (tool != 'select' && shapes.last.box.longestSide < 5) {
+      if (tool == 'pen' && closing) {
+        shapes = [...shapes];
+        shapes[penIndex] = shapes[penIndex].copy(closed: true);
+        penIndex = -1;
+      } else if (['rect', 'oval', 'pencil'].contains(tool) &&
+          shapes.last.box.longestSide < 5) {
         shapes = before;
       }
       if (!identical(shapes, before)) {
@@ -262,6 +360,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       undoList.add(shapes);
       redoList.clear();
       shapes = next;
+      penIndex = -1;
     });
     save();
   }
@@ -272,6 +371,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       to.add(shapes);
       shapes = from.removeLast();
       selected = -1;
+      penIndex = -1;
     });
     save();
   }
@@ -315,7 +415,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void pickColor(Color c) {
     setState(() => editStroke ? stroke = c : fill = c);
     if (selected == -1) return;
+    final drawing = penIndex;
     edit((s) => editStroke ? s.copy(stroke: c) : s.copy(color: c));
+    penIndex = drawing;
   }
 
   void deleteSelected() {
@@ -352,6 +454,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     setState(() {
                       tool = 'select';
                       selected = i;
+                      penIndex = -1;
                     });
                     setSheet(() {});
                   },
@@ -413,12 +516,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Widget toolButton(String name, IconData icon) {
-    return IconButton(
-      icon: Icon(icon, color: tool == name ? _orange : Colors.white),
-      onPressed: () => setState(() {
-        tool = name;
-        if (name != 'select') selected = -1;
-      }),
+    return Expanded(
+      child: IconButton(
+        icon: Icon(icon, color: tool == name ? _orange : Colors.white),
+        onPressed: () => setState(() {
+          tool = name;
+          penIndex = -1;
+          if (name != 'select' && name != 'node') selected = -1;
+        }),
+      ),
     );
   }
 
@@ -459,7 +565,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   onPointerMove: move,
                   onPointerUp: up,
                   onPointerCancel: up,
-                  child: CustomPaint(painter: ArtPainter(shapes, selected)),
+                  child: CustomPaint(
+                    painter: ArtPainter(shapes, selected,
+                        nodes: tool == 'node' || tool == 'pen'),
+                  ),
                 ),
               ),
             ),
@@ -527,17 +636,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ],
             ),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 toolButton('hand', Icons.pan_tool_outlined),
                 toolButton('select', Icons.near_me),
+                toolButton('node', Icons.control_point),
                 toolButton('rect', Icons.crop_square),
                 toolButton('oval', Icons.circle_outlined),
                 toolButton('pencil', Icons.edit),
+                toolButton('pen', Icons.gesture),
                 toolButton('text', Icons.title),
-                IconButton(
-                    icon: const Icon(Icons.layers_outlined),
-                    onPressed: showLayers),
+                Expanded(
+                  child: IconButton(
+                      icon: const Icon(Icons.layers_outlined),
+                      onPressed: showLayers),
+                ),
               ],
             ),
           ],
@@ -548,9 +660,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
 }
 
 class ArtPainter extends CustomPainter {
-  ArtPainter(this.shapes, this.selected);
+  ArtPainter(this.shapes, this.selected, {this.nodes = false});
   final List<Shape> shapes;
   final int selected;
+  final bool nodes;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -570,21 +683,43 @@ class ArtPainter extends CustomPainter {
       if (s.type == 'text') {
         s.textPainter.paint(canvas, s.points[0]);
       } else {
-        final pencil = s.type == 'pencil';
-        if (!pencil) canvas.drawPath(s.path, Paint()..color = s.color);
-        if (pencil || s.width > 0) {
+        if (!s.isLine) canvas.drawPath(s.path, Paint()..color = s.color);
+        if (s.isLine || s.width > 0) {
           canvas.drawPath(
               s.path,
               line
                 ..color = s.stroke
-                ..strokeWidth = pencil ? math.max(s.width, 2) : s.width);
+                ..strokeWidth = s.isLine ? math.max(s.width, 2) : s.width);
         }
       }
       if (i == selected) {
-        canvas.drawRect(s.box.inflate(10),
-            line..color = _orange..strokeWidth = 6);
+        if (nodes && s.type != 'text' && s.type != 'pencil') {
+          drawNodes(canvas, s);
+        } else {
+          canvas.drawRect(s.box.inflate(10),
+              line..color = _orange..strokeWidth = 6);
+        }
       }
       canvas.restore();
+    }
+  }
+
+  void drawNodes(Canvas canvas, Shape s) {
+    final dot = Paint()..color = _orange;
+    final thin = Paint()
+      ..color = _orange
+      ..strokeWidth = 3;
+    for (var i = 0; i < s.points.length; i++) {
+      final p = s.points[i];
+      if (s.type == 'pen' && i % 3 != 0) {
+        final anchor = s.points[i - i % 3];
+        if (p == anchor) continue;
+        canvas.drawLine(anchor, p, thin);
+        canvas.drawCircle(p, 12, dot);
+      } else {
+        canvas.drawRect(
+            Rect.fromCenter(center: p, width: 30, height: 30), dot);
+      }
     }
   }
 
