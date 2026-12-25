@@ -1,4 +1,4 @@
-// EXPORT FILE V4
+// EXPORT FILE V5
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -43,22 +43,44 @@ Future<void> exportSvg(Doc d) async {
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
         'width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}">')
     ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
+  var gradient = 0;
   for (final s in d.shapes) {
+    if (s.hidden) continue;
     final r = s.box;
     final width = s.isLine ? math.max(s.width, 2) : s.width;
     final border = width > 0
-        ? 'stroke="${_hex(s.stroke)}" stroke-width="$width" '
+        ? 'stroke="${_hex(s.stroke)}" stroke-opacity="${s.stroke.a}" '
+            'stroke-width="$width" '
             'stroke-linecap="round" stroke-linejoin="round"'
         : '';
-    final paint = 'fill="${s.isLine ? 'none' : _hex(s.color)}" $border';
-    out.write('<g transform="rotate(${s.angle * 180 / math.pi} '
+    var fill = 'fill="${_hex(s.color)}" fill-opacity="${s.color.a}"';
+    out.write('<g opacity="${s.opacity}" '
+        'transform="rotate(${s.angle * 180 / math.pi} '
         '${r.center.dx} ${r.center.dy})">');
+    final second = s.color2;
+    if (second != null && !s.isLine) {
+      final name = 'g${gradient++}';
+      out.write('<linearGradient id="$name">'
+          '<stop offset="0" stop-color="${_hex(s.color)}" '
+          'stop-opacity="${s.color.a}"/>'
+          '<stop offset="1" stop-color="${_hex(second)}" '
+          'stop-opacity="${second.a}"/></linearGradient>');
+      fill = 'fill="url(#$name)"';
+    }
+    final paint = '${s.isLine ? 'fill="none"' : fill} $border';
     if (s.type == 'text') {
       final base = s.textPainter
           .computeDistanceToActualBaseline(TextBaseline.alphabetic);
-      final safe = const HtmlEscape(HtmlEscapeMode.element).convert(s.text);
-      out.write('<text x="${r.left}" y="${r.top + base}" '
-          'font-size="${s.size}" fill="${_hex(s.color)}">$safe</text>');
+      final lines = s.text.split('\n');
+      final step = r.height / lines.length;
+      for (var i = 0; i < lines.length; i++) {
+        final safe =
+            const HtmlEscape(HtmlEscapeMode.element).convert(lines[i]);
+        out.write('<text x="${r.left}" y="${r.top + base + i * step}" '
+            'font-family="Roboto, sans-serif" '
+            'font-weight="${s.bold ? 'bold' : 'normal'}" '
+            'font-size="${s.size}" $fill>$safe</text>');
+      }
     } else if (s.type == 'rect') {
       out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
           'height="${r.height}" $paint/>');
@@ -68,8 +90,9 @@ Future<void> exportSvg(Doc d) async {
     } else if (s.type == 'pen') {
       out.write('<path d="${_curves(s)}" $paint/>');
     } else {
+      final tag = s.type == 'poly' ? 'polygon' : 'polyline';
       final points = s.points.map((p) => '${p.dx},${p.dy}').join(' ');
-      out.write('<polyline points="$points" $paint/>');
+      out.write('<$tag points="$points" $paint/>');
     }
     out.write('</g>');
   }
