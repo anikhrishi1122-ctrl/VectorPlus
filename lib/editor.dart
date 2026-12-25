@@ -1,4 +1,4 @@
-// EDITOR FILE V2
+// EDITOR FILE V3
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -186,6 +186,75 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(next);
   }
 
+  void reorder(int i, int step) {
+    final j = i + step;
+    if (j < 0 || j >= shapes.length) return;
+    final next = [...shapes];
+    next[i] = shapes[j];
+    next[j] = shapes[i];
+    selected = j;
+    change(next);
+  }
+
+  void showLayers() {
+    const names = {'rect': 'Rectangle', 'oval': 'Ellipse', 'pencil': 'Pencil'};
+    showModalBottomSheet(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) => SafeArea(
+          child: shapes.isEmpty
+              ? const SizedBox(
+                  height: 120, child: Center(child: Text('No layers yet')))
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (var i = shapes.length - 1; i >= 0; i--)
+                      ListTile(
+                        selected: i == selected,
+                        leading: Icon(Icons.square, color: shapes[i].color),
+                        title: Text('${names[shapes[i].type]} ${i + 1}'),
+                        onTap: () {
+                          setState(() {
+                            tool = 'select';
+                            selected = i;
+                          });
+                          setSheet(() {});
+                        },
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.arrow_upward),
+                              onPressed: () {
+                                reorder(i, 1);
+                                setSheet(() {});
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.arrow_downward),
+                              onPressed: () {
+                                reorder(i, -1);
+                                setSheet(() {});
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () {
+                                selected = i;
+                                deleteSelected();
+                                setSheet(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+
   Widget toolButton(String name, IconData icon) {
     return IconButton(
       icon: Icon(icon, color: tool == name ? _orange : Colors.white),
@@ -272,6 +341,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 toolButton('rect', Icons.crop_square),
                 toolButton('oval', Icons.circle_outlined),
                 toolButton('pencil', Icons.edit),
+                IconButton(
+                    icon: const Icon(Icons.layers_outlined),
+                    onPressed: showLayers),
               ],
             ),
           ],
