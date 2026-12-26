@@ -1,4 +1,4 @@
-// EDITOR FILE V34
+// EDITOR FILE V35
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -629,16 +629,31 @@ class Shape {
   int nodeAt(Offset world, double slack, [int chosen = -1]) {
     if (!hasNodes) return -1;
     final p = turn(world, box.center, -angle);
+    // the nearest one wins, not the first one in the list
+    var best = -1;
+    var near = slack;
     for (var i = 0; i < points.length; i++) {
       if (type == 'pen' && i % 3 != 0) continue;
-      if ((points[i] - p).distance < slack) return i;
+      final away = (points[i] - p).distance;
+      if (away < near) {
+        near = away;
+        best = i;
+      }
     }
+    if (type != 'pen') return best;
     for (var i = 0; i < points.length; i++) {
-      if (breaks.isNotEmpty && i ~/ 3 != chosen) continue;
-      if ((points[i] - p).distance < slack) return i;
+      if (i % 3 == 0 || (breaks.isNotEmpty && i ~/ 3 != chosen)) continue;
+      final away = (points[i] - p).distance;
+      if (away < near) {
+        near = away;
+        best = i;
+      }
     }
-    return -1;
+    return best;
   }
+
+  /// Where a point is on the page.
+  Offset nodePlace(int i) => turn(points[i], box.center, angle);
 
   Shape moveNode(int i, Offset world) {
     final local = turn(world, box.center, -angle);
@@ -912,6 +927,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Offset onGrid(Offset p) => Offset(
       (p.dx / cell).round() * cell, (p.dy / cell).round() * cell);
   Set<int> picked = {};
+  final kept = <Shape, (double, ui.Picture)>{};
+  Offset grab = Offset.zero; // from the finger to the point being dragged
   bool many = false;
   bool nodeMode = false;
   int chosenPoint = -1; // the anchor last touched in point editing
@@ -1336,8 +1353,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void selectDown() {
     if (picked.isNotEmpty) {
       if (nodeMode) {
-        node = shapes[picked.first].nodeAt(start, 22 / zoom, chosenPoint);
+        node = shapes[picked.first].nodeAt(start, 28 / zoom, chosenPoint);
         if (node != -1) {
+          grab = shapes[picked.first].nodePlace(node) - start;
           chosenPoint =
               shapes[picked.first].type == 'pen' ? node ~/ 3 : node;
           drag = 'node';
@@ -1374,7 +1392,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       picked = {i};
       makeEditable(i);
       nodeMode = shapes[i].hasNodes;
-      node = nodeMode ? shapes[i].nodeAt(start, 22 / zoom) : -1;
+      node = nodeMode ? shapes[i].nodeAt(start, 28 / zoom) : -1;
+      if (node != -1) grab = shapes[i].nodePlace(node) - start;
       drag = node != -1 ? 'node' : 'move';
       chosenPoint = node == -1
           ? -1
@@ -1468,7 +1487,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           dragCorner(p);
         case 'node':
           shapes = [...before];
-          shapes[picked.first] = before[picked.first].moveNode(node, p);
+          shapes[picked.first] =
+              before[picked.first].moveNode(node, p + grab);
         case 'pen':
           if (closing) return;
           final s = shapes[penIndex];
@@ -1816,9 +1836,36 @@ class _CanvasScreenState extends State<CanvasScreen> {
       message('আগে Photo fill / Pattern সরিয়ে নিন');
       return;
     }
+    final screen = Navigator.of(context, rootNavigator: true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: Center(
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                CircularProgressIndicator(color: _orange),
+                SizedBox(height: 12),
+                Text('Outline হচ্ছে…'),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+    var waiting = true;
+    void done() {
+      if (waiting) screen.pop();
+      waiting = false;
+    }
+
     try {
       final made =
           await outlineText(text, text.group == 0 ? newGroup() : text.group);
+      done();
       if (!mounted) return;
       final i = shapes.indexOf(text); // it may have changed meanwhile
       if (i == -1) return;
@@ -1838,6 +1885,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ? 'Outline হয়েছে (Glow/3D বাদ)। আসল লেখা Layers-এ লুকানো আছে'
           : 'Outline হয়েছে। আসল লেখা Layers-এ লুকানো আছে');
     } catch (_) {
+      done();
       if (mounted) message('এই লেখা Outline করা গেল না');
     }
   }
@@ -2657,20 +2705,38 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// A small grid of buttons; tapping one closes it.
-  void menu(List<(IconData, String, VoidCallback, bool)> items) {
+  void menu(String title, List<(IconData, String, VoidCallback, bool)> items) {
     sheet((c, _) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            runSpacing: 4,
-            children: [
-              for (final (icon, label, run, on) in items)
-                action(icon, label, () {
-                  Navigator.pop(c);
-                  run();
-                }, active: on, width: 76),
-            ],
-          ),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: LayoutBuilder(builder: (c, limits) {
+            // four even columns, two when there are only two choices
+            final columns = items.length < 4 ? items.length : 4;
+            final wide = (limits.maxWidth - 8 * (columns - 1)) / columns;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.bold)),
+                ),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final (icon, label, run, on) in items)
+                    Material(
+                      color: on
+                          ? _orange.withValues(alpha: 0.18)
+                          : Colors.white10,
+                      borderRadius: BorderRadius.circular(12),
+                      child: action(icon, label, () {
+                        Navigator.pop(c);
+                        run();
+                      }, active: on, width: wide.floorToDouble()),
+                    ),
+                ]),
+              ],
+            );
+          }),
         ));
   }
 
@@ -2686,13 +2752,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
       });
     }
 
-    menu([
+    menu('Selection', [
       (Icons.near_me, 'Select', () => use(false), !direct),
       (Icons.near_me_outlined, 'Direct', () => use(true), direct),
     ]);
   }
 
-  void drawMenu() => menu([
+  void drawMenu() => menu('Draw', [
         (Icons.edit, 'Pencil', () => choose('pencil'), tool == 'pencil'),
         (Icons.gesture, 'Pen', () => choose('pen'), tool == 'pen'),
         (Icons.brush, 'Brush', () => choose('brush'), tool == 'brush'),
@@ -2804,7 +2870,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(next);
   }
 
-  void addMenu() => menu([
+  void addMenu() => menu('Add', [
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.emoji_emotions_outlined, 'Sticker', addSticker, false),
         (Icons.file_open_outlined, 'SVG file', bringSvg, false),
@@ -2834,13 +2900,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
       message('আগে Multi বোতাম চেপে আরেকটি শেপ বাছুন');
       return;
     }
-    menu(items);
+    menu('Combine', items);
   }
 
   void editMenu() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
-    menu([
+    menu('Edit', [
       if (one?.type == 'text') ...[
         (Icons.edit_note, 'Edit text', editText, false),
         (Icons.font_download_outlined, 'Font', fontSheet, false),
@@ -2891,7 +2957,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void effectMenu() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
-    menu([
+    menu('Effect', [
       (Icons.filter_drama_outlined, 'Shadow', shadowSheet, first.hasShadow),
       (Icons.auto_awesome, 'Effects', effectSheet, false),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
@@ -3738,9 +3804,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
               selected: picked.contains(i),
               selectedColor: _orange,
               contentPadding: const EdgeInsets.only(left: 12, right: 4),
-              leading: ReorderableDragStartListener(
-                  index: shapes.length - 1 - i,
-                  child: const Icon(Icons.drag_handle)),
+              horizontalTitleGap: 8,
+              leading: Row(mainAxisSize: MainAxisSize.min, children: [
+                ReorderableDragStartListener(
+                    index: shapes.length - 1 - i,
+                    child: const Icon(Icons.drag_handle)),
+                const SizedBox(width: 4),
+                SizedBox(
+                    width: 32,
+                    height: 32,
+                    child: CustomPaint(painter: _ThumbPainter(shapes[i]))),
+              ]),
               title: Text(
                 shapes[i].type == 'text'
                     ? shapes[i].text
@@ -4356,8 +4430,17 @@ class _EditorPainter extends CustomPainter {
     canvas.translate(state.pan.dx, state.pan.dy);
     canvas.scale(z);
     canvas.save();
-    ArtPainter(state.shapes, -1).paint(canvas, page);
+    ArtPainter(state.shapes, -1, kept: state.kept).paint(canvas, page);
     canvas.restore();
+    // forget drawings of shapes that are gone, to save memory
+    if (state.kept.isNotEmpty) {
+      final alive = state.shapes.toSet();
+      state.kept.removeWhere((shape, drawing) {
+        if (alive.contains(shape)) return false;
+        drawing.$2.dispose();
+        return true;
+      });
+    }
 
     if (state.tool == 'builder') {
       for (final x in state.touched) {
@@ -4428,8 +4511,8 @@ class _EditorPainter extends CustomPainter {
         if (many) {
           if (i % 3 != 0 && i ~/ 3 != state.chosenPoint) continue;
           if (i % 3 == 0) {
-            canvas.drawCircle(at(i), 4 / z, white);
-            canvas.drawCircle(at(i), 4 / z, line);
+            canvas.drawCircle(at(i), 5 / z, white);
+            canvas.drawCircle(at(i), 5 / z, line);
             continue;
           }
         }
@@ -4437,7 +4520,7 @@ class _EditorPainter extends CustomPainter {
           final anchor = i - i % 3;
           if (s.points[i] == s.points[anchor]) continue;
           canvas.drawLine(at(anchor), at(i), line);
-          canvas.drawCircle(at(i), 5 / z, solid);
+          canvas.drawCircle(at(i), 6 / z, solid);
         } else {
           dot(at(i));
         }
@@ -4482,9 +4565,37 @@ class _EditorPainter extends CustomPainter {
   bool shouldRepaint(_EditorPainter old) => true;
 }
 
+/// One layer, made to fit a small square.
+class _ThumbPainter extends CustomPainter {
+  _ThumbPainter(this.shape);
+  final Shape shape;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRRect(RRect.fromRectAndRadius(
+        Offset.zero & size, const Radius.circular(6)));
+    canvas.drawRect(
+        Offset.zero & size, Paint()..color = const Color(0xFFBDBDBD));
+    final r = shape.visual.inflate(shape.width + shape.outline + 1);
+    if (r.longestSide <= 0) return;
+    final k = (size.shortestSide - 4) / r.longestSide;
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(k);
+    canvas.translate(-r.center.dx, -r.center.dy);
+    ArtPainter(const [], -1).drawShape(canvas, shape);
+  }
+
+  @override
+  bool shouldRepaint(_ThumbPainter old) => old.shape != shape;
+}
+
 /// Draws only the artwork. Used by thumbnails and PNG export too.
 class ArtPainter extends CustomPainter {
-  ArtPainter(this.shapes, this.selected, {this.background = true});
+  ArtPainter(this.shapes, this.selected, {this.background = true, this.kept});
+
+  /// Editor only: finished drawings of heavy shapes, so that they are not
+  /// built again on every finger movement. A changed shape is a new object.
+  final Map<Shape, (double, ui.Picture)>? kept;
   final List<Shape> shapes;
   final int selected;
   final bool background;
@@ -4530,19 +4641,44 @@ class ArtPainter extends CustomPainter {
         canvas.saveLayer(null,
             Paint()..color = Color.fromRGBO(0, 0, 0, s.opacity));
       }
-      if (s.deco.warp != 0) {
-        final pad = s.width * 2 +
-            s.outline +
-            s.fx.spread +
-            (s.type == 'text' ? s.size * 0.2 : 2) +
-            (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0);
-        paintWarped(canvas, s.deco, s.box, s.box.inflate(pad),
-            (c) => drawContent(c, s));
+      final heavy = s.type == 'text' ||
+          s.deco.warp != 0 ||
+          (s.type != 'clip' && (s.profile > 0 || s.dash > 0));
+      final store = kept;
+      if (store == null || !heavy) {
+        drawBody(canvas, s);
       } else {
-        drawContent(canvas, s);
+        // sharp enough for this zoom; redone only when zoomed much further
+        final m = canvas.getTransform();
+        final now = math.max(0.05, math.sqrt(m[0] * m[0] + m[1] * m[1]));
+        final level = math
+            .pow(1.5, (math.log(now) / math.log(1.5)).ceil())
+            .toDouble();
+        var have = store[s];
+        if (have == null || have.$1 != level) {
+          have?.$2.dispose();
+          final recorder = ui.PictureRecorder();
+          drawBody(Canvas(recorder)..scale(level), s);
+          have = store[s] = (level, recorder.endRecording());
+        }
+        canvas.save();
+        canvas.scale(1 / have.$1);
+        canvas.drawPicture(have.$2);
+        canvas.restore();
       }
       if (s.opacity < 1) canvas.restore();
       canvas.restore();
+  }
+
+  void drawBody(Canvas canvas, Shape s) {
+    if (s.deco.warp == 0) return drawContent(canvas, s);
+    final pad = s.width * 2 +
+        s.outline +
+        s.fx.spread +
+        (s.type == 'text' ? s.size * 0.2 : 2) +
+        (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0);
+    paintWarped(canvas, s.deco, s.box, s.box.inflate(pad),
+        (c) => drawContent(c, s));
   }
 
   void drawContent(Canvas canvas, Shape s) {

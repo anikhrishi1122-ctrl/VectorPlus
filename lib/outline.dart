@@ -1,9 +1,10 @@
-// OUTLINE FILE V1: turn a text into editable curves.
+// OUTLINE FILE V2: turn a text into editable curves.
 // The text is first drawn exactly as the app shows it (so joined Bangla
 // letters stay correct), then the edges of that drawing become curves.
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'editor.dart';
 import 'textfx.dart';
@@ -321,6 +322,44 @@ List<_Anchor> _smooth(List<Offset> raw) {
   ];
 }
 
+// ---------- all letters ----------
+
+/// Gives, from left to right, each letter's outer edge and its curves
+/// (outer edge first, then the holes).
+(List<List<Offset>>, List<List<List<_Anchor>>>) _trace(
+    (Uint8List, int, int) job) {
+  final (rgba, width, height) = job;
+  final loops = [
+    for (final loop in _edges(rgba, width, height))
+      if (_area(loop).abs() > 10) (loop, _area(loop))
+  ]..sort((a, b) => a.$2.abs().compareTo(b.$2.abs()));
+  final outers = [
+    for (final l in loops)
+      if (l.$2 > 0) l
+  ];
+  final holes = <int, List<List<Offset>>>{};
+  for (final (loop, size) in loops) {
+    if (size > 0) continue;
+    // the smallest outer edge around the hole owns it
+    final owner = outers.indexWhere(
+        (o) => o.$2 > size.abs() && _inside(loop.first, o.$1));
+    if (owner != -1) (holes[owner] ??= []).add(loop);
+  }
+  final left = [for (final o in outers) o.$1.map((p) => p.dx).reduce(math.min)];
+  final order = [for (var i = 0; i < outers.length; i++) i]
+    ..sort((a, b) => left[a].compareTo(left[b]));
+  return (
+    [for (final i in order) outers[i].$1],
+    [
+      for (final i in order)
+        [
+          _smooth(outers[i].$1),
+          for (final h in holes[i] ?? const <List<Offset>>[]) _smooth(h)
+        ]
+    ]
+  );
+}
+
 // ---------- text to shapes ----------
 
 /// Returns the new shapes, back layer first. Empty when nothing was found.
@@ -365,22 +404,8 @@ Future<List<Shape>> outlineText(Shape s, int group) async {
   if (data == null) return [];
   final rgba = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
 
-  final loops = [
-    for (final loop in _edges(rgba, width, height))
-      if (_area(loop).abs() > 10) (loop, _area(loop))
-  ]..sort((a, b) => a.$2.abs().compareTo(b.$2.abs()));
-  final outers = [
-    for (final l in loops)
-      if (l.$2 > 0) l
-  ];
-  final holes = <int, List<List<Offset>>>{};
-  for (final (loop, size) in loops) {
-    if (size > 0) continue;
-    // the smallest outer edge around the hole owns it
-    final owner = outers.indexWhere(
-        (o) => o.$2 > size.abs() && _inside(loop.first, o.$1));
-    if (owner != -1) (holes[owner] ??= []).add(loop);
-  }
+  // the slow part runs in the background, so the screen stays alive
+  final (outers, rings) = await compute(_trace, (rgba, width, height));
 
   /// The colour of the drawing next to this edge (for coloured words).
   int colourAt(List<Offset> loop) {
@@ -409,17 +434,15 @@ Future<List<Shape>> outlineText(Shape s, int group) async {
 
   // drawing pixels back to page places
   Offset place(Offset p) => area.topLeft + (p - const Offset(0.5, 0.5)) / k;
-  List<_Anchor> ring(List<Offset> loop) => [
-        for (final a in _smooth(loop))
-          (p: place(a.p), i: place(a.i), o: place(a.o))
-      ];
-  final left = [for (final o in outers) o.$1.map((p) => p.dx).reduce(math.min)];
-  final order = [for (var i = 0; i < outers.length; i++) i]
-    ..sort((a, b) => left[a].compareTo(left[b]));
   var pieces = [
-    for (final i in order)
-      _Piece([ring(outers[i].$1), for (final h in holes[i] ?? const <List<Offset>>[]) ring(h)],
-          colourAt(outers[i].$1))
+    for (var i = 0; i < outers.length; i++)
+      _Piece([
+        for (final ring in rings[i])
+          [
+            for (final a in ring)
+              (p: place(a.p), i: place(a.i), o: place(a.o))
+          ]
+      ], colourAt(outers[i]))
   ];
   if (pieces.isEmpty) return [];
   // one gradient over the whole text needs one single shape
