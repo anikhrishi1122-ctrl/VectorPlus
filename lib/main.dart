@@ -1,4 +1,4 @@
-// VERSION 36
+// VERSION 38
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'backup.dart';
+import 'brand.dart';
 import 'editor.dart';
 import 'export.dart';
 import 'look.dart';
@@ -72,6 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int tab = 0;
   String? group; // which kind of template is shown, null = all
   List<Doc> docs = [];
+  List<Mine> mine = [];
 
   @override
   void initState() {
@@ -81,7 +83,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> refresh() async {
     final list = await loadDocs();
-    if (mounted) setState(() => docs = list);
+    final own = await loadMine();
+    if (mounted) {
+      setState(() {
+        docs = list;
+        mine = own;
+      });
+    }
   }
 
   Future<void> openCanvas(double w, double h, [Doc? doc]) async {
@@ -95,6 +103,27 @@ class _HomeScreenState extends State<HomeScreen> {
   void openTemplate(Template t) {
     final id = '${DateTime.now().millisecondsSinceEpoch}';
     openCanvas(t.w, t.h, Doc(id, t.w, t.h, 0, t.build()));
+  }
+
+  Future<void> deleteMine(Mine t) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('"${t.name}" মুছে ফেলবেন?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(t.key);
+    await refresh();
   }
 
   Future<void> customSize() async {
@@ -218,8 +247,8 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             for (final s in const [
               ('Square', 1080.0, 1080.0),
-              ('Story', 1080.0, 1920.0),
               ('Landscape', 1920.0, 1080.0),
+              ...readySizes,
             ])
               ActionChip(
                 label: Text(s.$1),
@@ -236,6 +265,7 @@ class _HomeScreenState extends State<HomeScreen> {
               (thumbGroup, thumbGroup),
               (logoGroup, logoGroup),
               (otherGroup, otherGroup),
+              ('mine', 'আমার টেমপ্লেট'),
             ])
               ChoiceChip(
                 label: Text(label),
@@ -245,6 +275,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         const SizedBox(height: 12),
+        if (group == 'mine' && mine.isEmpty)
+          const Text('এডিটরের ৩-ডট মেনুতে "Save as template" চাপলে এখানে আসবে'),
         GridView.count(
           crossAxisCount: look.columns,
           shrinkWrap: true,
@@ -252,6 +284,16 @@ class _HomeScreenState extends State<HomeScreen> {
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
           children: [
+            if (group == null || group == 'mine')
+              for (final t in mine)
+                tile(
+                    t.name,
+                    t.doc.w,
+                    t.doc.h,
+                    t.doc.shapes,
+                    () => openTemplate(Template(
+                        t.name, t.doc.w, t.doc.h, () => [...t.doc.shapes])),
+                    () => deleteMine(t)),
             for (final t in templates)
               if (group == null || t.group == group)
               tile(t.name, t.w, t.h, t.build(), () => openTemplate(t)),
@@ -429,6 +471,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       key.startsWith('doc_') ||
       key.startsWith('font_') ||
       key.startsWith('guides_') ||
+      key.startsWith('tpl_') ||
+      key == 'brand' ||
+      key == 'look' ||
       key == 'palette';
 
   Future<void> backup() async {
@@ -453,7 +498,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (_ours(e.key)) e.key: e.value as String
       };
       // one damaged design would stop My Document from opening
-      for (final e in items.entries.where((e) => e.key.startsWith('doc_'))) {
+      for (final e in items.entries.where(
+          (e) => e.key.startsWith('doc_') || e.key.startsWith('tpl_'))) {
         final doc = jsonDecode(e.value);
         for (final s in doc['s'] as List) {
           Shape.fromJson(s);
@@ -467,6 +513,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           prefs,
           planRestore(allSaved(prefs), items,
               DateTime.now().millisecondsSinceEpoch));
+      // settings from the backup take the place of the present ones
+      final saved = items['look'];
+      if (saved != null) {
+        await changeLook(() => look.read(saved));
+        if (mounted) setState(() {});
+      }
     } catch (_) {
       note = 'This file is not a full VectorPlus backup';
     }

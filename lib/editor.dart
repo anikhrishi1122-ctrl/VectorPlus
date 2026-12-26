@@ -1,4 +1,4 @@
-// EDITOR FILE V37
+// EDITOR FILE V38
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -17,7 +17,9 @@ import 'textfx.dart';
 import 'logo.dart';
 import 'versions.dart';
 import 'deco.dart';
+import 'brand.dart';
 import 'look.dart';
+import 'templates.dart';
 import 'outline.dart';
 
 Color get _orange => look.accent;
@@ -1765,6 +1767,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (!moved) addText(start);
       return;
     }
+    // a tap on an empty photo place asks for the photo
+    final askPhoto = tool == 'select' &&
+        !moved &&
+        !many &&
+        drag == 'move' &&
+        picked.length == 1 &&
+        shapes[picked.first].type == 'rect' &&
+        shapes[picked.first].name == photoSlot;
     setState(() {
       guideX = guideY = null;
       if (drag == 'pan' && !moved) {
@@ -1799,6 +1809,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         picked = {shapes.length - (mirror ? 2 : 1)};
       }
     });
+    if (askPhoto) putPhoto(picked.first);
   }
 
   // ---------------- actions ----------------
@@ -2448,16 +2459,60 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
+  /// A photo from the gallery; null when none was chosen.
+  Future<Picture?> choosePhoto() async {
+    final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85);
+    if (file == null) return null;
+    return Picture.load(base64Encode(await file.readAsBytes()));
+  }
+
+  /// Fills a photo place, or changes the photo of an image. The box stays
+  /// as it is and the middle of the photo is shown.
+  Future<void> putPhoto(int i) async {
+    final old = shapes[i];
+    try {
+      final picture = await choosePhoto();
+      final image = picture?.image;
+      if (!mounted || picture == null) return;
+      final at = shapes.indexOf(old);
+      if (at < 0) return;
+      if (image == null) {
+        message('This photo could not be opened');
+        return;
+      }
+      final r = Rect.fromPoints(old.points[0], old.points[1]);
+      final want = r.width / math.max(1, r.height);
+      final have = image.width / image.height;
+      final w = have > want ? want / have : 1.0;
+      final h = have > want ? 1.0 : have / want;
+      final crop = Rect.fromLTWH((1 - w) / 2, (1 - h) / 2, w, h);
+      final made = old.type == 'image'
+          ? old.copy(picture: picture, crop: crop)
+          : Shape('image', old.points, Colors.white,
+              stroke: old.stroke,
+              width: old.width,
+              radius: old.radius,
+              angle: old.angle,
+              opacity: old.opacity,
+              group: old.group,
+              shadow: old.shadow,
+              blur: old.blur,
+              picture: picture,
+              crop: crop);
+      change([...shapes]..[at] = made);
+    } catch (_) {
+      if (mounted) message('Could not add the photo');
+    }
+  }
+
   Future<void> addImage() async {
     try {
-      final file = await ImagePicker().pickImage(
-          source: ImageSource.gallery,
-          maxWidth: 1600,
-          maxHeight: 1600,
-          imageQuality: 85);
-      if (file == null) return;
-      final picture =
-          await Picture.load(base64Encode(await file.readAsBytes()));
+      final picture = await choosePhoto();
+      if (picture == null) return;
       if (!mounted) return;
       final image = picture.image;
       if (image == null) {
@@ -2895,9 +2950,198 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(next);
   }
 
+  Future<void> brandSheet() async {
+    final brand = await Brand.load();
+    final logo = await brand.logoShapes();
+    if (!mounted) return;
+    final chosen = [for (final i in picked.toList()..sort()) shapes[i]];
+    final text = picked.length == 1 && chosen.first.type == 'text'
+        ? chosen.first
+        : null;
+    sheet((c, setSheet) {
+      Future<void> keep(VoidCallback f) async {
+        f();
+        setSheet(() {});
+        await brand.save();
+      }
+
+      void close(VoidCallback f) {
+        Navigator.pop(c);
+        f();
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(16),
+        children: [
+          ListTile(
+            leading: const Icon(Icons.add_photo_alternate_outlined),
+            title: const Text('আমার লোগো বসাও'),
+            enabled: logo.isNotEmpty,
+            onTap: () => close(() => placeLogo(logo)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.save_outlined),
+            title: const Text('সিলেক্ট করা জিনিস লোগো হিসেবে রাখো'),
+            enabled: chosen.isNotEmpty,
+            onTap: () => close(() {
+              keep(() => brand.logo = [for (final s in chosen) s.toJson()]);
+              message('লোগো রাখা হয়েছে');
+            }),
+          ),
+          const Divider(),
+          const Text('আমার রং (চাপ দিলে বসবে, ধরে রাখলে মুছবে)'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final v in brand.colors)
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => close(() {
+                  final old = shapes;
+                  setState(() {
+                    paintPart(0, Color(v));
+                    commit(old);
+                  });
+                }),
+                onLongPress: () => keep(() => brand.colors.remove(v)),
+                child: CircleAvatar(radius: 18, backgroundColor: Color(v)),
+              ),
+            ActionChip(
+              avatar: CircleAvatar(
+                  backgroundColor:
+                      chosen.isEmpty ? fill : chosen.first.color),
+              label: const Text('এই রং রাখো'),
+              onPressed: () {
+                final v =
+                    (chosen.isEmpty ? fill : chosen.first.color).toARGB32();
+                if (!brand.colors.contains(v)) {
+                  keep(() => brand.colors.add(v));
+                }
+              },
+            ),
+          ]),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.font_download_outlined),
+            title: Text('আমার ফন্ট: '
+                '${brand.font.isEmpty ? 'Default' : brand.font}'),
+            subtitle: const Text('একটি লেখা সিলেক্ট করে বদলান বা বসান'),
+          ),
+          Wrap(spacing: 8, children: [
+            ActionChip(
+              label: const Text('এই লেখার ফন্ট রাখো'),
+              onPressed: text == null
+                  ? null
+                  : () => keep(() => brand.font = text.font),
+            ),
+            ActionChip(
+              label: const Text('লেখায় আমার ফন্ট বসাও'),
+              onPressed: text == null
+                  ? null
+                  : () => close(() => edit((s) => s.copy(font: brand.font))),
+            ),
+          ]),
+        ],
+      );
+    }, tall: true);
+  }
+
+  /// The brand logo, a third of the page wide, in the middle.
+  void placeLogo(List<Shape> logo) {
+    final all =
+        logo.map((s) => s.visual).reduce((a, b) => a.expandToInclude(b));
+    final k = math.min(widget.width, widget.height) /
+        3 /
+        math.max(1, all.longestSide);
+    final group = newGroup();
+    place([
+      for (final s in logo)
+        scaled(s, k, all.center, Offset(widget.width / 2, widget.height / 2))
+            .copy(group: group)
+    ]);
+  }
+
+  /// [s] made [k] times bigger; the point [from] moves to [to].
+  Shape scaled(Shape s, double k, Offset from, Offset to) {
+    final c = s.box.center;
+    var next = s.stretch(c, k, k);
+    next = next.copy(
+        width: s.width * k,
+        radius: s.radius * k,
+        shadow: s.shadow * k,
+        blur: s.blur * k,
+        // the text's edge is already made bigger by stretch
+        outline: s.type == 'text' ? next.outline : s.outline * k);
+    return next.shift(to + (c - from) * k - next.box.center);
+  }
+
+  Future<void> saveAsTemplate() async {
+    final name = await askName(context, 'Template-এর নাম', 'আমার ডিজাইন');
+    if (name == null || !mounted) return;
+    final data = jsonDecode(encodeDoc()) as Map<String, dynamic>;
+    data['name'] = name.isEmpty ? 'Template' : name;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+        'tpl_${DateTime.now().millisecondsSinceEpoch}', jsonEncode(data));
+    if (mounted) message('প্রথম পাতার "আমার টেমপ্লেট"-এ রাখা হয়েছে');
+  }
+
+  /// Makes a copy of this design in another size. This one stays as it is.
+  void resizeSheet() {
+    sheet((c, _) => ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('নতুন মাপে একটি কপি হবে')),
+            for (final (name, w, h) in readySizes)
+              ListTile(
+                leading: const Icon(Icons.aspect_ratio),
+                title: Text(name),
+                subtitle: Text('${w.toInt()} × ${h.toInt()}'),
+                onTap: () {
+                  Navigator.pop(c);
+                  resizeTo(w, h);
+                },
+              ),
+          ],
+        ));
+  }
+
+  Future<void> resizeTo(double w, double h) async {
+    final k = math.min(w / widget.width, h / widget.height);
+    final page = Rect.fromLTWH(0, 0, widget.width, widget.height);
+    Shape move(Shape s) {
+      // a background that covered the old page covers the new one
+      final covers = const ['rect', 'image'].contains(s.type) &&
+          s.angle == 0 &&
+          s.box.inflate(1).expandToInclude(page) == s.box.inflate(1);
+      if (!covers) {
+        return scaled(s, k, page.center, Offset(w / 2, h / 2));
+      }
+      if (s.type == 'rect' || s.name == photoSlot) {
+        return s.copy(points: [Offset.zero, Offset(w, h)]);
+      }
+      // a photo is not pulled out of shape
+      return scaled(s, math.max(w / s.box.width, h / s.box.height),
+          s.box.center, Offset(w / 2, h / 2));
+    }
+
+    final next = '${DateTime.now().millisecondsSinceEpoch}';
+    final data = jsonEncode({
+      'w': w,
+      'h': h,
+      'time': DateTime.now().millisecondsSinceEpoch,
+      's': [for (final s in shapes) move(s).toJson()],
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('doc_$next', data);
+    final doc = await readDoc(next, data);
+    if (mounted) Navigator.pop(context, doc);
+  }
+
   void addMenu() => menu('Add', [
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
+        (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
         (Icons.file_open_outlined, 'SVG file', bringSvg, false),
       ]);
 
@@ -2948,6 +3192,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           picked.where((i) => shapes[i].type == 'text').length == 1)
         (Icons.route, 'On path', textOnPath, false),
       if (one?.type == 'image') ...[
+        (Icons.photo_library_outlined, 'Change photo',
+            () => putPhoto(picked.first), false),
         (Icons.crop, 'Crop', cropPhoto, false),
         (Icons.content_cut, 'Remove BG', removeBackground, false),
         (Icons.cleaning_services, 'Eraser', erasePhoto, false),
@@ -4446,6 +4692,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14)),
             onSelected: (v) {
+              if (v == 'resize') {
+                resizeSheet();
+                return;
+              }
+              if (v == 'template') {
+                saveAsTemplate();
+                return;
+              }
               if (v == 'versions') {
                 versionSheet();
                 return;
@@ -4467,6 +4721,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('mirror', Icons.flip, 'Mirror', mirror),
               const PopupMenuDivider(),
               menuRow('pages', Icons.dashboard_outlined, 'Artboard'),
+              menuRow('resize', Icons.aspect_ratio, 'Resize design'),
+              menuRow('template', Icons.bookmark_add_outlined,
+                  'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
               menuRow('fit', Icons.fit_screen,
                   'Fit screen (${(zoom * 100).round()}%)'),
@@ -4561,6 +4818,20 @@ class _EditorPainter extends CustomPainter {
     canvas.save();
     ArtPainter(state.shapes, -1, kept: state.kept).paint(canvas, page);
     canvas.restore();
+    for (final s in state.shapes) {
+      if (s.name != photoSlot || s.hidden) continue;
+      final hint = TextPainter(
+        text: TextSpan(
+            text: '＋ ছবি দিন',
+            style: TextStyle(
+                color: Colors.white,
+                fontFamily: 'HindSiliguri',
+                fontSize: s.box.shortestSide / 9)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      hint.paint(
+          canvas, s.box.center - Offset(hint.width / 2, hint.height / 2));
+    }
     // forget drawings of shapes that are gone, to save memory
     if (state.kept.isNotEmpty) {
       final alive = state.shapes.toSet();

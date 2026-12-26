@@ -1,4 +1,4 @@
-// VERSION 36
+// VERSION 38
 // Ready designs for the first screen.
 import 'package:flutter/material.dart';
 import 'editor.dart';
@@ -7,6 +7,21 @@ import 'logo.dart';
 const thumbGroup = 'থাম্বনেইল';
 const logoGroup = 'লোগো';
 const otherGroup = 'অন্যান্য';
+
+/// A box with this layer name is a place for the person's own photo.
+const photoSlot = 'ছবির জায়গা';
+
+const readySizes = [
+  ('YouTube থাম্বনেইল', 1280.0, 720.0),
+  ('YouTube কভার', 2560.0, 1440.0),
+  ('Facebook কভার', 1640.0, 624.0),
+  ('Facebook পোস্ট', 1080.0, 1080.0),
+  ('Instagram পোস্ট', 1080.0, 1350.0),
+  ('Story', 1080.0, 1920.0),
+];
+
+Shape slot(double l, double t, double r, double b, [double radius = 0]) =>
+    box(l, t, r, b, 0xFF9AA0A6).copy(name: photoSlot, radius: radius);
 
 Shape box(double l, double t, double r, double b, int color,
         [String type = 'rect']) =>
@@ -53,6 +68,58 @@ Template _logo(String name, List<Shape> Function() build) =>
     Template(name, 1080, 1080, build, logoGroup);
 
 final templates = <Template>[
+  _thumb(
+      'ছবি + শিরোনাম',
+      () => [
+            box(0, 0, 1280, 720, 0xFF101828),
+            slot(640, 0, 1280, 720),
+            fit('আপনার', 50, 110, 550, 130, 0xFFFFFFFF),
+            fit('শিরোনাম লিখুন', 50, 300, 550, 120, 0xFFFFD166),
+            box(50, 540, 460, 650, 0xFFD7263D),
+            fit('আজই দেখুন', 70, 550, 370, 55, 0xFFFFFFFF, center: true),
+          ]),
+  _thumb(
+      'রিঅ্যাকশন',
+      () => [
+            box(0, 0, 1280, 720, 0xFFFFC83D),
+            slot(60, 90, 600, 630, 270),
+            fit('অবিশ্বাস্য!', 640, 130, 590, 150, 0xFFB3122E,
+                font: 'Galada', center: true),
+            fit('নিজেই দেখুন', 640, 420, 590, 90, 0xFF1E1E22, center: true),
+          ]),
+  Template(
+      'অফার + ছবি',
+      1080,
+      1350,
+      () => [
+            box(0, 0, 1080, 1350, 0xFFB3122E),
+            mid('বিশেষ অফার', 60, 130, 0xFFFFD166),
+            slot(140, 320, 940, 1040, 40),
+            mid('৫০% ছাড়', 1080, 150, 0xFFFFFFFF),
+          ],
+      thumbGroup),
+  Template(
+      'Facebook কভার',
+      1640,
+      624,
+      () => [
+            box(0, 0, 1640, 624, 0xFF0B5D4B),
+            slot(1060, 62, 1560, 562, 250),
+            fit('আপনার প্রতিষ্ঠান', 90, 150, 900, 120, 0xFFFFFFFF),
+            fit('সেবা ও ঠিকানা লিখুন', 95, 370, 900, 60, 0xFFFFD166),
+          ],
+      thumbGroup),
+  Template(
+      'Story + ছবি',
+      1080,
+      1920,
+      () => [
+            box(0, 0, 1080, 1920, 0xFF15101F),
+            slot(80, 300, 1000, 1420, 48),
+            mid('আজকের গল্প', 80, 120, 0xFFFFFFFF, 'Galada'),
+            mid('আপনার কথা লিখুন', 1560, 80, 0xFFFFD166),
+          ],
+      thumbGroup),
   _thumb(
       'ব্রেকিং নিউজ',
       () => [
