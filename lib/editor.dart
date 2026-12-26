@@ -1,4 +1,4 @@
-// EDITOR FILE V31
+// EDITOR FILE V32
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -15,6 +15,7 @@ import 'extras.dart';
 import 'paint.dart';
 import 'textfx.dart';
 import 'logo.dart';
+import 'versions.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -770,32 +771,37 @@ Future<List<Doc>> loadDocs() async {
   final prefs = await SharedPreferences.getInstance();
   final docs = <Doc>[];
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
-    final j = jsonDecode(prefs.getString(key)!);
-    final pictures = <String, Picture>{};
-    Future<void> decode(List list) async {
-      for (final s in list) {
-        final data = s['img'] as String?;
-        if (data != null) pictures[data] = await Picture.load(data);
-        await decode(s['ch'] ?? []);
-      }
-    }
-
-    await decode(j['s']);
-    docs.add(Doc(
-      key.substring(4),
-      (j['w'] as num).toDouble(),
-      (j['h'] as num).toDouble(),
-      j['time'],
-      [for (final s in j['s'] as List) Shape.fromJson(s, pictures)],
-    ));
+    docs.add(await readDoc(key.substring(4), prefs.getString(key)!));
   }
   docs.sort((a, b) => b.time.compareTo(a.time));
   return docs;
 }
 
+Future<Doc> readDoc(String id, String text) async {
+  final j = jsonDecode(text);
+  final pictures = <String, Picture>{};
+  Future<void> decode(List list) async {
+    for (final s in list) {
+      final data = s['img'] as String?;
+      if (data != null) pictures[data] = await Picture.load(data);
+      await decode(s['ch'] ?? []);
+    }
+  }
+
+  await decode(j['s']);
+  return Doc(
+    id,
+    (j['w'] as num).toDouble(),
+    (j['h'] as num).toDouble(),
+    j['time'],
+    [for (final s in j['s'] as List) Shape.fromJson(s, pictures)],
+  );
+}
+
 Future<void> deleteDoc(String id) async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.remove('doc_$id');
+  await prefs.remove('ver_$id');
 }
 
 const _shapeTools = {
@@ -903,6 +909,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.doc != null) keepVersion('Opened');
     SharedPreferences.getInstance().then((prefs) {
       final data = prefs.getString('guides_$id');
       if (data == null || !mounted) return;
@@ -972,15 +979,111 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (size.height - widget.height * zoom) / 2);
   }
 
+  String encodeDoc() => jsonEncode({
+        'w': widget.width,
+        'h': widget.height,
+        'time': DateTime.now().millisecondsSinceEpoch,
+        's': [for (final s in shapes) s.toJson()],
+      });
+
   Future<void> save() async {
-    final data = jsonEncode({
-      'w': widget.width,
-      'h': widget.height,
-      'time': DateTime.now().millisecondsSinceEpoch,
-      's': [for (final s in shapes) s.toJson()],
-    });
+    final data = encodeDoc();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('doc_$id', data);
+    // a copy every ten minutes of work
+    if (DateTime.now().difference(lastVersion).inMinutes >= 10) {
+      await keepVersion('Auto');
+    }
+  }
+
+  DateTime lastVersion = DateTime.now();
+
+  Future<void> keepVersion(String label) async {
+    lastVersion = DateTime.now();
+    final data = encodeDoc();
+    final prefs = await SharedPreferences.getInstance();
+    if (label == 'Opened' && !prefs.containsKey('doc_$id')) return;
+    final next = addVersion(prefs.getString('ver_$id'), data,
+        lastVersion.millisecondsSinceEpoch, label);
+    if (next != null) await prefs.setString('ver_$id', next);
+  }
+
+  Future<void> versionSheet() async {
+    final prefs = await SharedPreferences.getInstance();
+    Future<List<(Map<String, dynamic>, Doc)>> load() async => [
+          for (final v in readVersions(prefs.getString('ver_$id')))
+            (v, await readDoc(id, v['d'] as String))
+        ];
+    var list = await load();
+    if (!mounted) return;
+
+    String when(int time) {
+      final t = DateTime.fromMillisecondsSinceEpoch(time);
+      String two(int n) => '$n'.padLeft(2, '0');
+      return '${two(t.day)}/${two(t.month)}  ${two(t.hour)}:${two(t.minute)}';
+    }
+
+    await sheet((c, setSheet) {
+      return ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.bookmark_add_outlined),
+            title: const Text('Save version now'),
+            onTap: () async {
+              await keepVersion('Saved');
+              list = await load();
+              if (c.mounted) setSheet(() {});
+            },
+          ),
+          if (list.isEmpty)
+            const ListTile(title: Text('No versions yet')),
+          for (final (v, doc) in list)
+            ListTile(
+              leading: SizedBox(
+                width: 56,
+                height: 56,
+                child: FittedBox(
+                  child: SizedBox(
+                    width: doc.w,
+                    height: doc.h,
+                    child: CustomPaint(painter: ArtPainter(doc.shapes, -1)),
+                  ),
+                ),
+              ),
+              title: Text(when(v['t'] as int)),
+              subtitle: Text('${v['n']}'),
+              trailing: const Text('Restore'),
+              onTap: () async {
+                Navigator.pop(c);
+                // the work of now is kept too, so nothing is lost
+                await keepVersion('Before restore');
+                if (!mounted) return;
+                change([...doc.shapes]);
+                setState(() {
+                  picked = {};
+                  nodeMode = false;
+                });
+                message('Restored. Undo brings the old one back');
+              },
+            ),
+        ],
+      );
+    }, tall: true);
+  }
+
+  void exportSheet() {
+    final doc = Doc(id, widget.width, widget.height, 0, [...shapes]);
+    final chosen = [
+      for (final i in picked.toList()..sort())
+        if (!shapes[i].hidden) shapes[i]
+    ];
+    sheet(
+        (c, _) => ExportPanel(doc, chosen, (note) {
+              Navigator.pop(c);
+              message(note);
+            }),
+        tall: true);
   }
 
   void commit(List<Shape> old) {
@@ -3975,47 +4078,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
               onPressed: () => history(redoList, undoList)),
           IconButton(
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.ios_share),
-            color: _panel,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14)),
-            onSelected: (v) {
-              final doc =
-                  Doc(id, widget.width, widget.height, 0, [...shapes]);
-              if (v == 'png') exportPng(doc);
-              if (v == 'x2') exportPng(doc, scale: 2);
-              if (v == 'x4') exportPng(doc, scale: 4);
-              if (v == 'clear') exportPng(doc, transparent: true);
-              if (v == 'svg') exportSvg(doc);
-              if (v == 'jpg') exportJpg(doc);
-              if (v == 'pdf') exportPdf(doc);
-              if (v == 'gallery') {
-                saveToGallery(doc).then((note) {
-                  if (mounted) message(note);
-                });
-              }
-            },
-            itemBuilder: (_) => [
-              for (final (value, label) in const [
-                ('gallery', 'Save to Gallery'),
-                ('png', 'PNG'),
-                ('jpg', 'JPG'),
-                ('pdf', 'PDF'),
-                ('svg', 'SVG'),
-                ('x2', 'PNG, 2x size'),
-                ('x4', 'PNG, 4x size'),
-                ('clear', 'PNG, no background'),
-              ])
-                PopupMenuItem(value: value, height: 40, child: Text(label)),
-            ],
-          ),
+          IconButton(
+              icon: const Icon(Icons.ios_share), onPressed: exportSheet),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             color: _panel,
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14)),
             onSelected: (v) {
+              if (v == 'versions') {
+                versionSheet();
+                return;
+              }
               if (v == 'pages') {
                 pagesSheet();
                 return;
@@ -4040,6 +4114,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   child: const Text('Mirror')),
               const PopupMenuDivider(),
               const PopupMenuItem(value: 'pages', child: Text('Artboard')),
+              const PopupMenuItem(
+                  value: 'versions', child: Text('Version history')),
               PopupMenuItem(
                   value: 'fit',
                   child: Text('Fit screen (${(zoom * 100).round()}%)')),

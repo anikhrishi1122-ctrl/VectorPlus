@@ -1,8 +1,8 @@
-// EXPORT FILE V17
+// EXPORT FILE V18
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:gal/gal.dart';
@@ -26,7 +26,7 @@ Future<ui.Image> _render(Doc d, double scale, bool transparent) {
       .paint(ui.Canvas(recorder)..scale(k), ui.Size(d.w, d.h));
   return recorder
       .endRecording()
-      .toImage((d.w * k).toInt(), (d.h * k).toInt());
+      .toImage(math.max(1, (d.w * k).round()), math.max(1, (d.h * k).round()));
 }
 
 Future<Uint8List> _png(ui.Image image) async {
@@ -34,18 +34,18 @@ Future<Uint8List> _png(ui.Image image) async {
   return data!.buffer.asUint8List();
 }
 
-Uint8List _encodeJpg((ByteData, int, int) job) =>
+Uint8List _encodeJpg((ByteData, int, int, int) job) =>
     img.encodeJpg(
         img.Image.fromBytes(
             width: job.$2,
             height: job.$3,
             bytes: job.$1.buffer,
             numChannels: 4),
-        quality: 92);
+        quality: job.$4);
 
-Future<Uint8List> _jpg(ui.Image image) async {
+Future<Uint8List> _jpg(ui.Image image, [int quality = 92]) async {
   final data = await image.toByteData();
-  return compute(_encodeJpg, (data!, image.width, image.height));
+  return compute(_encodeJpg, (data!, image.width, image.height, quality));
 }
 
 Future<void> exportPng(Doc d,
@@ -54,8 +54,8 @@ Future<void> exportPng(Doc d,
   await _share(bytes, 'VectorPlus_${d.id}.png', 'image/png');
 }
 
-Future<void> exportJpg(Doc d) async {
-  final bytes = await _jpg(await _render(d, 1, false));
+Future<void> exportJpg(Doc d, {double scale = 1, int quality = 92}) async {
+  final bytes = await _jpg(await _render(d, scale, false), quality);
   await _share(bytes, 'VectorPlus_${d.id}.jpg', 'image/jpeg');
 }
 
@@ -100,14 +100,185 @@ Future<void> exportPdf(Doc d) async {
       'application/pdf');
 }
 
-Future<String> saveToGallery(Doc d) async {
+Future<String> saveToGallery(Doc d,
+    {double scale = 1,
+    bool transparent = false,
+    bool jpg = false,
+    int quality = 92}) async {
   try {
     if (!await Gal.hasAccess()) await Gal.requestAccess();
-    await Gal.putImageBytes(await _png(await _render(d, 1, false)),
+    final image = await _render(d, scale, transparent && !jpg);
+    await Gal.putImageBytes(
+        jpg ? await _jpg(image, quality) : await _png(image),
         name: 'VectorPlus_${d.id}');
     return 'Saved to Gallery';
   } catch (_) {
-    return 'Could not save. Use Export PNG instead.';
+    return 'Could not save. Use Share instead.';
+  }
+}
+
+/// Only the chosen shapes, on a page just big enough for them
+/// (with room for borders, outlines, glow and shadow).
+Doc onlyShapes(Doc d, List<Shape> chosen) {
+  final r = chosen
+      .map((s) => s.visual.inflate(
+          s.width * 2 + s.outline + s.fx.spread + s.shadow + s.blur * 2))
+      .reduce((a, b) => a.expandToInclude(b));
+  return Doc(
+      d.id,
+      math.max(1.0, r.width.ceilToDouble()),
+      math.max(1.0, r.height.ceilToDouble()),
+      0,
+      [for (final s in chosen) s.shift(-r.topLeft)]);
+}
+
+/// The export panel: kind of file, size and what to include.
+class ExportPanel extends StatefulWidget {
+  const ExportPanel(this.doc, this.chosen, this.done, {super.key});
+  final Doc doc;
+  final List<Shape> chosen;
+  final void Function(String note) done;
+
+  @override
+  State<ExportPanel> createState() => _ExportPanelState();
+}
+
+class _ExportPanelState extends State<ExportPanel> {
+  String kind = 'PNG';
+  double times = 1;
+  String width = ''; // own width in pixels
+  double quality = 92;
+  int fresh = 0; // empties the width box when 1x, 2x, 4x is tapped
+  bool clear = false, only = false, busy = false;
+
+  Doc get doc =>
+      only ? onlyShapes(widget.doc, widget.chosen) : widget.doc;
+
+  double scaleFor(Doc d) {
+    final own = int.tryParse(width);
+    final k = own == null || own < 1 ? times : own / d.w;
+    return math.min(k, 8192 / math.max(d.w, d.h));
+  }
+
+  Future<void> run(bool gallery) async {
+    setState(() => busy = true);
+    var note = '';
+    try {
+      final d = doc;
+      final k = scaleFor(d);
+      final see = clear && kind != 'JPG';
+      if (gallery) {
+        note = await saveToGallery(d,
+            scale: k,
+            transparent: see,
+            jpg: kind == 'JPG',
+            quality: quality.round());
+      } else if (kind == 'PNG') {
+        await exportPng(d, scale: k, transparent: see);
+      } else if (kind == 'JPG') {
+        await exportJpg(d, scale: k, quality: quality.round());
+      } else if (kind == 'SVG') {
+        await exportSvg(d, background: !see);
+      } else {
+        await exportPdf(d);
+      }
+    } catch (_) {
+      note = 'Export failed. Try a smaller size.';
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (note != '') widget.done(note);
+  }
+
+  Widget chips(List<(String, bool, VoidCallback)> items) => Wrap(
+        spacing: 8,
+        children: [
+          for (final (label, on, tap) in items)
+            ChoiceChip(
+                label: Text(label),
+                selected: on,
+                onSelected: (_) => setState(tap)),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final d = doc;
+    final k = scaleFor(d);
+    final picture = kind == 'PNG' || kind == 'JPG';
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      children: [
+        chips([
+          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG'])
+            (name, kind == name, () => kind = name),
+        ]),
+        if (picture) ...[
+          const SizedBox(height: 8),
+          chips([
+            for (final n in const [1.0, 2.0, 4.0])
+              ('${n.toInt()}x', width == '' && times == n, () {
+                times = n;
+                width = '';
+                fresh++;
+              }),
+          ]),
+          TextFormField(
+            key: ValueKey(fresh),
+            initialValue: width,
+            keyboardType: TextInputType.number,
+            decoration:
+                const InputDecoration(labelText: 'Own width (px), optional'),
+            onChanged: (v) => setState(() => width = v),
+          ),
+          const SizedBox(height: 8),
+          Text('Picture size: ${(d.w * k).round()} × '
+              '${(d.h * k).round()} px'),
+        ],
+        if (kind == 'JPG')
+          Row(children: [
+            Text('Quality ${quality.round()}'),
+            Expanded(
+                child: Slider(
+                    min: 40,
+                    max: 100,
+                    value: quality,
+                    onChanged: (v) => setState(() => quality = v))),
+          ]),
+        if (kind == 'PNG' || kind == 'SVG')
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('No background'),
+              value: clear,
+              onChanged: (v) => setState(() => clear = v)),
+        if (widget.chosen.isNotEmpty)
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Only selected'),
+              value: only,
+              onChanged: (v) => setState(() => only = v)),
+        const SizedBox(height: 8),
+        if (busy)
+          const Center(child: CircularProgressIndicator())
+        else
+          Row(children: [
+            Expanded(
+                child: FilledButton.icon(
+                    onPressed: () => run(false),
+                    icon: const Icon(Icons.share),
+                    label: const Text('Share'))),
+            if (picture) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                  child: OutlinedButton.icon(
+                      onPressed: () => run(true),
+                      icon: const Icon(Icons.download),
+                      label: const Text('Gallery'))),
+            ],
+          ]),
+      ],
+    );
   }
 }
 
@@ -208,7 +379,7 @@ Future<(ui.Rect, String)> _bake(Shape s) async {
   return (area, base64Encode(data!.buffer.asUint8List()));
 }
 
-Future<void> exportSvg(Doc d) async {
+Future<void> exportSvg(Doc d, {bool background = true}) async {
   final baked = <Shape, (ui.Rect, String)>{};
   for (final s in _everyShape(d.shapes)) {
     if (!s.hidden && s.needsBake) baked[s] = await _bake(s);
@@ -217,8 +388,10 @@ Future<void> exportSvg(Doc d) async {
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
         'xmlns:xlink="http://www.w3.org/1999/xlink" '
         'width="${d.w}" height="${d.h}" viewBox="0 0 ${d.w} ${d.h}">')
-    ..write(await _fontStyles(d))
-    ..write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
+    ..write(await _fontStyles(d));
+  if (background) {
+    out.write('<rect width="${d.w}" height="${d.h}" fill="#ffffff"/>');
+  }
   var gradient = 0;
   void write(Shape s) {
     if (s.hidden) return;
