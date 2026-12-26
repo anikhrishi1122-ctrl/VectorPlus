@@ -1,4 +1,4 @@
-// EDITOR FILE V29
+// EDITOR FILE V30
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -362,9 +362,30 @@ class Shape {
 
   Shader? get shader => color2 == null ? null : gradientIn(box);
 
-  TextPainter _layout(Paint? foreground) => TextPainter(
+  /// One piece for every word and every gap. Words are never cut inside,
+  /// so joined Bangla letters stay joined.
+  List<TextSpan> _wordSpans(Paint? foreground) {
+    var word = 0;
+    return [
+      for (final m in RegExp(r'\s+|\S+').allMatches(text))
+        () {
+          final part = m[0]!;
+          final own = part.trim().isEmpty ? null : fx.words[word++];
+          if (own == null) return TextSpan(text: part);
+          return TextSpan(
+              text: part,
+              style: foreground == null
+                  ? TextStyle(color: Color(own))
+                  : TextStyle(foreground: Paint()..color = Color(own)));
+        }()
+    ];
+  }
+
+  /// [own]: words that have their own colour keep it.
+  TextPainter _layout(Paint? foreground, {bool own = false}) => TextPainter(
         text: TextSpan(
-            text: text,
+            text: own && fx.words.isNotEmpty ? null : text,
+            children: own && fx.words.isNotEmpty ? _wordSpans(foreground) : null,
             style: TextStyle(
                 color: foreground == null ? color : null,
                 foreground: foreground,
@@ -401,7 +422,7 @@ class Shape {
       final k = math.max(area.width / image.width, area.height / image.height);
       final x = area.center.dx - image.width * k / 2;
       final y = area.center.dy - image.height * k / 2;
-      return _layout(Paint()
+      return _layout(own: true, Paint()
         ..colorFilter = photoFilter(this)
         ..shader = ImageShader(
             image,
@@ -410,9 +431,9 @@ class Shape {
             Float64List.fromList(
                 [k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1, 0, x, y, 0, 1])));
     }
-    return _layout(color2 == null
-        ? null
-        : (Paint()..shader = gradientIn(area)));
+    return _layout(
+        color2 == null ? null : (Paint()..shader = gradientIn(area)),
+        own: true);
   }
 
   late final Path path = _buildPath();

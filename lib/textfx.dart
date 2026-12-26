@@ -1,5 +1,5 @@
-// TEXT FX FILE V1
-// More outlines, glow and 3D for text, with ready-made styles.
+// TEXT FX FILE V2
+// More outlines, glow, 3D and word colours, with ready-made styles.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -14,14 +14,19 @@ class TextFx {
       this.glowColor = 0xFF00E5FF,
       this.depth = 0,
       this.depthAngle = 45,
-      this.depthColor = 0xFF1E1E22});
+      this.depthColor = 0xFF1E1E22,
+      this.words = const {}});
 
   /// More outlines, inner first: (thickness, colour).
   final List<(double, int)> rings;
   final double glow, depth, depthAngle;
   final int glowColor, depthColor;
 
-  bool get active => rings.isNotEmpty || glow > 0 || depth > 0;
+  /// Words with their own colour: word number (from 0) -> colour.
+  final Map<int, int> words;
+
+  bool get active =>
+      rings.isNotEmpty || glow > 0 || depth > 0 || words.isNotEmpty;
 
   double get ringWidth => rings.fold(0.0, (a, r) => a + r.$1);
 
@@ -34,14 +39,16 @@ class TextFx {
           int? glowColor,
           double? depth,
           double? depthAngle,
-          int? depthColor}) =>
+          int? depthColor,
+          Map<int, int>? words}) =>
       TextFx(
           rings: rings ?? this.rings,
           glow: glow ?? this.glow,
           glowColor: glowColor ?? this.glowColor,
           depth: depth ?? this.depth,
           depthAngle: depthAngle ?? this.depthAngle,
-          depthColor: depthColor ?? this.depthColor);
+          depthColor: depthColor ?? this.depthColor,
+          words: words ?? this.words);
 
   /// Used when the text is made bigger or smaller.
   TextFx scaled(double k) => copy(
@@ -58,6 +65,8 @@ class TextFx {
         'd': depth,
         'da': depthAngle,
         'dc': depthColor,
+        if (words.isNotEmpty)
+          'wd': {for (final e in words.entries) '${e.key}': e.value},
       };
 
   static TextFx fromJson(dynamic j) => j == null
@@ -71,8 +80,16 @@ class TextFx {
           glowColor: j['gc'] ?? 0xFF00E5FF,
           depth: (j['d'] as num?)?.toDouble() ?? 0,
           depthAngle: (j['da'] as num?)?.toDouble() ?? 45,
-          depthColor: j['dc'] ?? 0xFF1E1E22);
+          depthColor: j['dc'] ?? 0xFF1E1E22,
+          words: {
+              for (final e in (j['wd'] as Map? ?? const {}).entries)
+                int.parse(e.key as String): e.value as int
+            });
 }
+
+/// The words of a text, in order.
+List<String> wordsOf(String text) =>
+    [for (final m in RegExp(r'\S+').allMatches(text)) m[0]!];
 
 /// Draws a text from back to front: glow, 3D, outlines, letters.
 void paintText(Canvas canvas, Shape s, Offset at, Rect area) {
@@ -202,6 +219,7 @@ class TextFxPanel extends StatefulWidget {
 class _TextFxPanelState extends State<TextFxPanel> {
   int tab = 0;
   String open = ''; // which colour shows the full picker
+  final chosen = <int>{}; // words picked for colouring
 
   Shape get s => widget.shape;
   TextFx get fx => s.fx;
@@ -312,6 +330,44 @@ class _TextFxPanelState extends State<TextFxPanel> {
             (c) => setFx((f) => f.copy(depthColor: c.toARGB32()))),
       ];
 
+  List<Widget> words() {
+    final list = wordsOf(s.text);
+    chosen.removeWhere((i) => i >= list.length);
+    void paint(Color c) => setFx((f) => f.copy(words: {
+          ...f.words,
+          for (final i in chosen) i: c.toARGB32()
+        }));
+    return [
+      const Text('শব্দে চাপ দিন, তারপর রং বাছুন'),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, children: [
+        for (final (i, word) in list.indexed)
+          FilterChip(
+              avatar: fx.words.containsKey(i)
+                  ? CircleAvatar(backgroundColor: Color(fx.words[i]!))
+                  : null,
+              showCheckmark: false,
+              label: Text(word,
+                  style: TextStyle(
+                      fontFamily: s.font.isEmpty ? null : s.font)),
+              selected: chosen.contains(i),
+              onSelected: (on) => setState(() {
+                    on ? chosen.add(i) : chosen.remove(i);
+                  })),
+      ]),
+      const SizedBox(height: 12),
+      if (chosen.isNotEmpty) ...[
+        colours('w', fx.words[chosen.first] ?? s.color.toARGB32(), paint),
+        TextButton(
+            onPressed: () => setFx((f) => f.copy(words: {
+                  for (final e in f.words.entries)
+                    if (!chosen.contains(e.key)) e.key: e.value
+                })),
+            child: const Text('Remove colour from chosen words')),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) => ListView(
         shrinkWrap: true,
@@ -319,7 +375,8 @@ class _TextFxPanelState extends State<TextFxPanel> {
         children: [
           Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
             for (final (i, name)
-                in const ['Preset', 'Outline', 'Glow', '3D'].indexed)
+                in const ['Preset', 'Outline', 'Glow', '3D', 'Words']
+                .indexed)
               ChoiceChip(
                   label: Text(name),
                   selected: tab == i,
@@ -329,7 +386,7 @@ class _TextFxPanelState extends State<TextFxPanel> {
                       })),
           ]),
           const SizedBox(height: 12),
-          ...[presets, outlines, glow, depth][tab](),
+          ...[presets, outlines, glow, depth, words][tab](),
         ],
       );
 }
