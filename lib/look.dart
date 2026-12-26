@@ -1,0 +1,97 @@
+// VERSION 36
+// The app's look and the person's own settings.
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// (name, page colour, panel colour). All are dark, so white icons stay clear.
+const appThemes = [
+  ('Dark', 0xFF121214, 0xFF1C1C20),
+  ('AMOLED black', 0xFF000000, 0xFF101012),
+  ('Night blue', 0xFF0B1220, 0xFF141E33),
+  ('Purple', 0xFF15101F, 0xFF211933),
+  ('Forest', 0xFF0D1512, 0xFF17231E),
+];
+
+const accents = [
+  0xFFFF7A3D, 0xFFFFC83D, 0xFF4ADE80, 0xFF22D3EE, //
+  0xFF60A5FA, 0xFFC084FC, 0xFFF472B6, 0xFFF87171,
+];
+
+/// Fonts offered for new text. '' is the phone's own font.
+const textFonts = [
+  '', 'HindSiliguri', 'NotoSansBengali', 'Galada', 'TiroBangla', 'Mina', //
+  'Poppins', 'Montserrat',
+];
+
+class Look {
+  int theme = 0;
+  int accentValue = accents.first;
+  bool grid = false;
+  bool ruler = false;
+  String font = '';
+  int versionMinutes = 10;
+  int columns = 2; // cards in one row on the first screen
+
+  Color get accent => Color(accentValue);
+  Color get page => Color(appThemes[theme].$2);
+  Color get panel => Color(appThemes[theme].$3);
+
+  String toJson() => jsonEncode({
+        'theme': theme,
+        'accent': accentValue,
+        'grid': grid,
+        'ruler': ruler,
+        'font': font,
+        'versionMinutes': versionMinutes,
+        'columns': columns,
+      });
+
+  /// Damaged or old values fall back to the normal ones.
+  void read(String? text) {
+    if (text == null) return;
+    try {
+      final j = jsonDecode(text) as Map<String, dynamic>;
+      final t = j['theme'], a = j['accent'], m = j['versionMinutes'];
+      if (t is int && t >= 0 && t < appThemes.length) theme = t;
+      if (a is int && accents.contains(a)) accentValue = a;
+      grid = j['grid'] == true;
+      ruler = j['ruler'] == true;
+      if (textFonts.contains(j['font'])) font = j['font'] as String;
+      if (const [5, 10, 30].contains(m)) versionMinutes = m as int;
+      columns = j['columns'] == 3 ? 3 : 2;
+    } catch (_) {
+      // keep the normal settings
+    }
+  }
+}
+
+final look = Look();
+
+/// Grows each time a setting is changed, so the app is drawn again.
+final lookChanged = ValueNotifier<int>(0);
+
+Future<void> loadLook() async {
+  final prefs = await SharedPreferences.getInstance();
+  look.read(prefs.getString('look'));
+}
+
+Future<void> changeLook(VoidCallback change) async {
+  change();
+  lookChanged.value++;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString('look', look.toJson());
+}
+
+ThemeData appTheme() {
+  final base = ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+          seedColor: look.accent, brightness: Brightness.dark));
+  return base.copyWith(
+    scaffoldBackgroundColor: look.page,
+    appBarTheme: AppBarTheme(backgroundColor: look.page),
+    navigationBarTheme: NavigationBarThemeData(backgroundColor: look.panel),
+    cardTheme: base.cardTheme.copyWith(color: look.panel),
+  );
+}

@@ -1,4 +1,4 @@
-// EDITOR FILE V35
+// EDITOR FILE V36
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -17,10 +17,11 @@ import 'textfx.dart';
 import 'logo.dart';
 import 'versions.dart';
 import 'deco.dart';
+import 'look.dart';
 import 'outline.dart';
 
-const _orange = Color(0xFFFF7A3D);
-const _panel = Color(0xFF1C1C20);
+Color get _orange => look.accent;
+Color get _panel => look.panel;
 
 Offset turn(Offset p, Offset c, double a) {
   final d = p - c;
@@ -242,7 +243,7 @@ class Shape {
       bent ||
       deco.active ||
       (type == 'text' && (picture != null || fx.active)) ||
-      (type == 'image' && photoFilter(this) != null);
+      (type == 'image' && (outline > 0 || photoFilter(this) != null));
   final Rect crop; // visible part of a photo, 0..1
   // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
   final double outline, spacing, lineHeight;
@@ -922,7 +923,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   String tool = 'select';
   String shapeTool = 'rect';
   int sides = 6, tips = 5;
-  bool grid = false, mirror = false;
+  bool grid = look.grid, mirror = false;
   double get cell => widget.width / 20;
   Offset onGrid(Offset p) => Offset(
       (p.dx / cell).round() * cell, (p.dy / cell).round() * cell);
@@ -1031,7 +1032,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     return (move, met);
   }
-  bool ruler = false;
+  bool ruler = look.ruler;
 
   Offset toCanvas(Offset screen) => (screen - pan) / zoom;
 
@@ -1053,8 +1054,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final data = encodeDoc();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('doc_$id', data);
-    // a copy every ten minutes of work
-    if (DateTime.now().difference(lastVersion).inMinutes >= 10) {
+    // a copy every few minutes of work (see Settings)
+    if (DateTime.now().difference(lastVersion).inMinutes >= look.versionMinutes) {
       await keepVersion('Auto');
     }
   }
@@ -1840,12 +1841,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const PopScope(
+      builder: (_) => PopScope(
         canPop: false,
         child: Center(
           child: Card(
             child: Padding(
-              padding: EdgeInsets.all(20),
+              padding: const EdgeInsets.all(20),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 CircularProgressIndicator(color: _orange),
                 SizedBox(height: 12),
@@ -2320,7 +2321,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change([
       ...shapes,
       Shape('text', [at], fill,
-          color2: fill2, opacity: opacity, text: value)
+          color2: fill2, opacity: opacity, text: value, font: look.font)
     ]);
     setState(() {
       tool = 'select';
@@ -2964,6 +2965,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
       if (one?.type == 'image' || one?.picture != null)
         (Icons.auto_fix_high, 'Filter', filterSheet, false),
+      if (one?.type == 'image')
+        (Icons.sticky_note_2_outlined, 'Sticker', stickerSheet, one!.outline > 0),
     ]);
   }
 
@@ -3408,7 +3411,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
       Widget title(String text) => Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(text, style: const TextStyle(color: _orange)),
+            child: Text(text, style: TextStyle(color: _orange)),
           );
 
       Widget row(String family, String name, String group,
@@ -3614,6 +3617,56 @@ class _CanvasScreenState extends State<CanvasScreen> {
           slider('Distance', s.shadow,
               (v) => apply((x) => x.copy(shadow: v))),
           slider('Soft', s.blur, (v) => apply((x) => x.copy(blur: v))),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
+  /// A coloured edge around a photo, like a sticker.
+  Future<void> stickerSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map(action));
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(16),
+        children: [
+          SwitchListTile(
+              title: const Text('Sticker border'),
+              subtitle: const Text('আগে Remove BG দিলে আকৃতি ঘিরে বর্ডার হবে'),
+              value: s.outline > 0,
+              onChanged: (v) => apply((x) => x.copy(
+                  outline: v ? widget.width / 60 : 0,
+                  stroke: v ? Colors.white : x.stroke))),
+          Row(children: [
+            const SizedBox(width: 72, child: Text('Size')),
+            Expanded(
+                child: Slider(
+                    max: 80,
+                    value: s.outline.clamp(0, 80).toDouble(),
+                    onChanged: (v) => apply((x) => x.copy(outline: v)))),
+          ]),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final v in const [
+                0xFFFFFFFF, 0xFF000000, 0xFFFFD166, 0xFFE53935, //
+                0xFF2B7FFF, 0xFF46A75A, 0xFFE0449A,
+              ])
+                InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => apply((x) => x.copy(stroke: Color(v))),
+                  child: CircleAvatar(radius: 17, backgroundColor: Color(v)),
+                ),
+            ],
+          ),
         ],
       );
     });
@@ -4642,6 +4695,7 @@ class ArtPainter extends CustomPainter {
             Paint()..color = Color.fromRGBO(0, 0, 0, s.opacity));
       }
       final heavy = s.type == 'text' ||
+          (s.type == 'image' && s.outline > 0) ||
           s.deco.warp != 0 ||
           (s.type != 'clip' && (s.profile > 0 || s.dash > 0));
       final store = kept;
@@ -4769,15 +4823,31 @@ class ArtPainter extends CustomPainter {
     canvas.translate(-r.center.dx, -r.center.dy);
     final rounded =
         RRect.fromRectAndRadius(r, Radius.circular(s.radius));
+    final from = Rect.fromLTRB(
+        s.crop.left * image.width,
+        s.crop.top * image.height,
+        s.crop.right * image.width,
+        s.crop.bottom * image.height);
+    if (s.outline > 0) {
+      // the photo's shape in one colour, moved a little to every side
+      final edge = Paint()
+        ..filterQuality = FilterQuality.medium
+        ..colorFilter = ColorFilter.mode(s.stroke, BlendMode.srcIn);
+      for (final far in [s.outline, s.outline / 2]) {
+        for (var i = 0; i < 32; i++) {
+          final d = Offset.fromDirection(i * math.pi / 16, far);
+          canvas.save();
+          canvas.clipRRect(rounded.shift(d));
+          canvas.drawImageRect(image, from, r.shift(d), edge);
+          canvas.restore();
+        }
+      }
+    }
     canvas.save();
     canvas.clipRRect(rounded);
     canvas.drawImageRect(
         image,
-        Rect.fromLTRB(
-            s.crop.left * image.width,
-            s.crop.top * image.height,
-            s.crop.right * image.width,
-            s.crop.bottom * image.height),
+        from,
         r,
         Paint()
           ..filterQuality = FilterQuality.medium

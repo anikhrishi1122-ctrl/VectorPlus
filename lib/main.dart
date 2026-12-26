@@ -1,4 +1,4 @@
-// VERSION 11
+// VERSION 36
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -8,20 +8,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'backup.dart';
 import 'editor.dart';
 import 'export.dart';
+import 'look.dart';
+import 'templates.dart';
 
-const orange = Color(0xFFFF7A3D);
-const bg = Color(0xFF121214);
-
-void main() => runApp(MaterialApp(
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await loadLook();
+  runApp(ValueListenableBuilder<int>(
+    valueListenable: lookChanged,
+    builder: (context, _, __) => MaterialApp(
       title: 'VectorPlus',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-            seedColor: orange, brightness: Brightness.dark),
-        scaffoldBackgroundColor: bg,
-      ),
+      theme: appTheme(),
       home: const HomeScreen(),
-    ));
+    ),
+  ));
+}
 
 /// Everything the app has stored as text.
 Map<String, String> allSaved(SharedPreferences prefs) => {
@@ -59,111 +61,6 @@ Future<void> shareJson(String text, String name) =>
       fileNameOverrides: [name],
     ));
 
-Shape box(double l, double t, double r, double b, int color,
-        [String type = 'rect']) =>
-    Shape(type, [Offset(l, t), Offset(r, b)], Color(color), width: 0);
-
-Shape words(String text, double x, double y, double size, int color) =>
-    Shape('text', [Offset(x, y)], Color(color), text: text, size: size);
-
-/// A line of Bangla in the middle of a 1080 wide page.
-Shape mid(String text, double y, double size, int color,
-    [String font = 'HindSiliguri']) {
-  final s = words(text, 0, y, size, color).copy(font: font, bold: true);
-  return s.shift(Offset((1080 - s.textPainter.width) / 2, 0));
-}
-
-class Template {
-  const Template(this.name, this.w, this.h, this.build);
-  final String name;
-  final double w, h;
-  final List<Shape> Function() build;
-}
-
-final templates = [
-  Template(
-      'ঈদ',
-      1080,
-      1080,
-      () => [
-            box(0, 0, 1080, 1080, 0xFF0B5D4B),
-            box(390, 110, 690, 410, 0xFFFFD166, 'oval'),
-            box(470, 80, 750, 360, 0xFF0B5D4B, 'oval'),
-            mid('ঈদ মোবারক', 500, 160, 0xFFFFD166, 'Galada'),
-            mid('আপনার নাম', 780, 60, 0xFFFFFFFF),
-          ]),
-  Template(
-      'বৈশাখ',
-      1080,
-      1080,
-      () => [
-            box(0, 0, 1080, 1080, 0xFFFFF4E0),
-            box(240, 130, 840, 730, 0xFFD7263D, 'oval'),
-            mid('শুভ নববর্ষ', 340, 110, 0xFFFFFFFF, 'Galada'),
-            mid('পহেলা বৈশাখ', 830, 90, 0xFFD7263D),
-          ]),
-  Template(
-      'পূজা',
-      1080,
-      1080,
-      () => [
-            box(0, 0, 1080, 1080, 0xFFB3122E),
-            box(140, 140, 940, 940, 0x33FFD166, 'oval'),
-            mid('শুভ শারদীয়া', 420, 130, 0xFFFFD166, 'Galada'),
-            mid('আপনার নাম', 690, 60, 0xFFFFFFFF),
-          ]),
-  Template(
-      'অফার',
-      1080,
-      1080,
-      () => [
-            box(0, 0, 1080, 1080, 0xFFFFC83D),
-            mid('বিশেষ অফার', 160, 130, 0xFF1E1E22),
-            mid('৫০% ছাড়', 420, 200, 0xFFD7263D),
-            mid('দোকানের নাম ও ঠিকানা', 850, 60, 0xFF1E1E22),
-          ]),
-  Template(
-      'Poster',
-      1080,
-      1350,
-      () => [
-            box(0, 0, 1080, 1350, 0xFFFF7A3D),
-            box(700, -200, 1300, 400, 0x33FFFFFF, 'oval'),
-            words('BIG SALE', 90, 500, 170, 0xFFFFFFFF),
-            words('Your text here', 95, 720, 70, 0xFF1E1E22),
-          ]),
-  Template(
-      'Business card',
-      1050,
-      600,
-      () => [
-            box(0, 0, 1050, 600, 0xFF1E1E22),
-            box(0, 0, 40, 600, 0xFFFF7A3D),
-            words('Your Name', 110, 180, 90, 0xFFFFFFFF),
-            words('Designer', 115, 300, 50, 0xFFFF7A3D),
-            words('phone / email', 115, 430, 40, 0xFFBBBBBB),
-          ]),
-  Template(
-      'Thumbnail',
-      1280,
-      720,
-      () => [
-            box(0, 0, 1280, 720, 0xFF2456D6),
-            box(780, 110, 1280, 610, 0xFFFFC83D, 'oval'),
-            words('YOUR TITLE', 70, 250, 120, 0xFFFFFFFF),
-            words('Watch now', 75, 420, 60, 0xFFFFC83D),
-          ]),
-  Template(
-      'Profile',
-      1080,
-      1080,
-      () => [
-            box(0, 0, 1080, 1080, 0xFF6C3FD1),
-            box(140, 140, 940, 940, 0xFFFFFFFF, 'oval'),
-            words('NAME', 370, 475, 120, 0xFF6C3FD1),
-          ]),
-];
-
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -173,6 +70,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int tab = 0;
+  String? group; // which kind of template is shown, null = all
   List<Doc> docs = [];
 
   @override
@@ -276,7 +174,6 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: bg,
         title: const Text('VectorPlus'),
         actions: [
           IconButton(
@@ -307,7 +204,7 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         FilledButton.icon(
           style: FilledButton.styleFrom(
-            backgroundColor: orange,
+            backgroundColor: look.accent,
             foregroundColor: Colors.black,
             padding: const EdgeInsets.symmetric(vertical: 18),
           ),
@@ -331,14 +228,32 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         heading('TEMPLATES'),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final (value, label) in const [
+              (null, 'সব'),
+              (thumbGroup, thumbGroup),
+              (logoGroup, logoGroup),
+              (otherGroup, otherGroup),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: group == value,
+                onSelected: (_) => setState(() => group = value),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
         GridView.count(
-          crossAxisCount: 2,
+          crossAxisCount: look.columns,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
           children: [
             for (final t in templates)
+              if (group == null || t.group == group)
               tile(t.name, t.w, t.h, t.build(), () => openTemplate(t)),
           ],
         ),
@@ -398,7 +313,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: docs.isEmpty
               ? const Center(child: Text('No saved documents yet'))
               : GridView.count(
-                  crossAxisCount: 2,
+                  crossAxisCount: look.columns,
                   padding: const EdgeInsets.all(16),
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
@@ -457,8 +372,43 @@ Future<bool> sizeDialog(BuildContext context, String title, String w, String h,
   return ok == true;
 }
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  Future<void> keep(VoidCallback change) async {
+    final saving = changeLook(change);
+    setState(() {});
+    await saving;
+  }
+
+  Widget title(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: Text(text,
+            style: TextStyle(
+                color: look.accent, fontWeight: FontWeight.bold)),
+      );
+
+  Widget choices<T>(
+          List<(T, String)> items, T now, ValueChanged<T> pick) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Wrap(
+          spacing: 8,
+          children: [
+            for (final (value, label) in items)
+              ChoiceChip(
+                label: Text(label),
+                selected: value == now,
+                onSelected: (_) => pick(value),
+              ),
+          ],
+        ),
+      );
 
   Future<void> defaultSize(BuildContext context) async {
     final prefs = await SharedPreferences.getInstance();
@@ -553,6 +503,56 @@ class SettingsScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         children: [
+          title('থিম'),
+          choices(
+              [for (var i = 0; i < appThemes.length; i++) (i, appThemes[i].$1)],
+              look.theme,
+              (v) => keep(() => look.theme = v)),
+          title('রং'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final c in accents)
+                  InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () => keep(() => look.accentValue = c),
+                    child: CircleAvatar(
+                      radius: 20,
+                      backgroundColor: Color(c),
+                      child: c == look.accentValue
+                          ? const Icon(Icons.check, color: Colors.black)
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          title('প্রথম পাতায় এক সারিতে কার্ড'),
+          choices(const [(2, '২টি'), (3, '৩টি')], look.columns,
+              (v) => keep(() => look.columns = v)),
+          title('এডিটর'),
+          SwitchListTile(
+            title: const Text('শুরুতে Grid চালু'),
+            value: look.grid,
+            onChanged: (v) => keep(() => look.grid = v),
+          ),
+          SwitchListTile(
+            title: const Text('শুরুতে Ruler চালু'),
+            value: look.ruler,
+            onChanged: (v) => keep(() => look.ruler = v),
+          ),
+          title('নতুন লেখার ফন্ট'),
+          choices(
+              [for (final f in textFonts) (f, f.isEmpty ? 'Default' : f)],
+              look.font,
+              (v) => keep(() => look.font = v)),
+          title('Version history: নিজে থেকে কপি রাখবে'),
+          choices(const [(5, '৫ মিনিট'), (10, '১০ মিনিট'), (30, '৩০ মিনিট')],
+              look.versionMinutes, (v) => keep(() => look.versionMinutes = v)),
+          title('ফাইল'),
           ListTile(
             leading: const Icon(Icons.straighten),
             title: const Text('Default new document size'),
