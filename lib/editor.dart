@@ -1,6 +1,7 @@
-// EDITOR FILE V46
+// EDITOR FILE V47
 import 'svg.dart';
 import 'trace.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -2083,34 +2084,33 @@ class _CanvasScreenState extends State<CanvasScreen> {
   // ---------------- actions ----------------
 
   void traceSheet() {
-    var level = 0.5;
+    var level = 0.5, used = 0.5;
     final photo = shapes[picked.first];
-    sheet((c, setSheet) {
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
-        children: [
-          _slider('Detail ${(level * 100).round()}', level, 0.1, 0.9,
-              (v) => setSheet(() => level = v)),
-          action(Icons.auto_fix_high, 'Trace', () {
-            Navigator.pop(c);
-            try {
-              final made = traceImage(photo, level);
-              if (made.isEmpty) {
-                message('Nothing found. Move the slider and try again');
-                return;
-              }
-              final group = newGroup();
-              // the photo stays; the drawing goes on top of it
-              change([...shapes, for (final x in made) x.copy(group: group)]);
-              setState(() => picked = {});
-            } catch (_) {
-              message('This photo could not be traced');
-            }
-          }),
-        ],
-      );
-    });
+    final group = newGroup();
+    previewSheet(
+      // the photo stays; the drawing goes on top of it
+      make: (old, ids) {
+        try {
+          final made = traceImage(photo, used);
+          if (made.isEmpty) return null;
+          return [...old, for (final x in made) x.copy(group: group)];
+        } catch (_) {
+          return null;
+        }
+      },
+      failed: both('Nothing found. Move the slider and try again',
+          'কিছু পাওয়া গেল না। স্লাইডার সরিয়ে আবার দেখুন'),
+      // tracing is slow, so it runs when the finger is lifted
+      controls: (redo, refresh) => [
+        _slider('Detail ${(level * 100).round()}', level, 0.1, 0.9, (v) {
+          level = v;
+          refresh();
+        }, onEnd: (v) {
+          used = v;
+          redo();
+        }),
+      ],
+    );
   }
 
   /// Text becomes curves that Direct Select can edit.
@@ -2450,79 +2450,155 @@ class _CanvasScreenState extends State<CanvasScreen> {
     setState(() => picked = {ids[0]});
   }
 
+  /// A pop-up that shows its result on the page while it is being set.
+  /// Apply keeps it; closing the pop-up any other way takes it back.
+  Future<void> previewSheet({
+    required FutureOr<List<Shape>?> Function(List<Shape> old, List<int> ids)
+        make,
+    required List<Widget> Function(VoidCallback redo, VoidCallback refresh)
+        controls,
+    bool keepPicked = false,
+    String? failed,
+  }) async {
+    final old = shapes;
+    final chosen = picked;
+    final ids = picked.toList()..sort();
+    var open = true, dirty = false, running = false;
+
+    // one result at a time, always ending with the newest setting
+    Future<void> redo() async {
+      dirty = true;
+      if (running) return;
+      running = true;
+      while (dirty && open) {
+        dirty = false;
+        final next = await make(old, ids);
+        if (!mounted || !open) break;
+        setState(() {
+          shapes = next ?? old;
+          // new objects move the numbers, so the handles are hidden
+          picked = keepPicked || next == null ? chosen : {};
+        });
+      }
+      running = false;
+    }
+
+    setState(() => nodeMode = false);
+    redo();
+    var keepIt = false;
+    await sheet((c, setSheet) => SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ...controls(() {
+              setSheet(() {});
+              redo();
+            }, () => setSheet(() {})),
+            const SizedBox(height: 6),
+            FilledButton(
+                onPressed: () {
+                  keepIt = true;
+                  Navigator.pop(c);
+                },
+                child: Text(both('Apply', 'প্রয়োগ করুন'))),
+            const SizedBox(height: 12),
+          ]),
+        ));
+    open = false;
+    if (!mounted) return;
+    final shown = shapes;
+    final next = keepIt ? await make(old, ids) : null;
+    if (!mounted || !identical(shown, shapes)) return;
+    setState(() {
+      shapes = old;
+      picked = chosen;
+      if (next == null) return;
+      shapes = next;
+      penIndex = -1;
+      if (!keepPicked) picked = {};
+      commit(old);
+    });
+    if (keepIt && next == null && failed != null) message(failed);
+  }
+
+  /// Colour choices; the chosen one has a ring.
+  Widget colourRow(Color now, ValueChanged<Color> pick) =>
+      Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+        for (final colour in const [
+          Colors.white,
+          Colors.black,
+          Colors.red,
+          Colors.yellow,
+          Colors.blue
+        ])
+          InkWell(
+            onTap: () => pick(colour),
+            customBorder: const CircleBorder(),
+            child: Container(
+              width: 40,
+              height: 40,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                      color: now == colour ? _orange : Colors.white24,
+                      width: now == colour ? 3 : 1)),
+              child: DecoratedBox(
+                  decoration:
+                      BoxDecoration(color: colour, shape: BoxShape.circle)),
+            ),
+          ),
+      ]);
+
   void smoothSheet() {
     var level = 4.0;
-    sheet((c, setSheet) {
-      return Column(mainAxisSize: MainAxisSize.min, children: [
-        _slider('Smooth ${level.round()}', level, 1, 10,
-            (v) => setSheet(() => level = v)),
-        FilledButton(
-            onPressed: () {
-              Navigator.pop(c);
-              change([
-                for (var i = 0; i < shapes.length; i++)
-                  picked.contains(i) && canEdit(shapes[i])
-                      ? smoothShape(shapes[i], level)
-                      : shapes[i]
-              ]);
-            },
-            child: Text(both('Apply', 'প্রয়োগ করুন'))),
-        const SizedBox(height: 12),
-      ]);
-    });
+    previewSheet(
+      keepPicked: true,
+      make: (old, ids) => [
+        for (var i = 0; i < old.length; i++)
+          ids.contains(i) && canEdit(old[i]) ? smoothShape(old[i], level) : old[i]
+      ],
+      controls: (redo, refresh) => [
+        _slider('Smooth ${level.round()}', level, 1, 10, (v) {
+          level = v;
+          redo();
+        }),
+      ],
+    );
   }
 
   void offsetPathSheet() {
     var far = 20.0;
-    sheet((c, setSheet) {
-      return Column(mainAxisSize: MainAxisSize.min, children: [
-        _slider('Distance ${far.round()}', far, -40, 80,
-            (v) => setSheet(() => far = v)),
-        Wrap(spacing: 12, children: [
-          for (final colour in const [
-            Colors.white,
-            Colors.black,
-            Colors.red,
-            Colors.yellow,
-            Colors.blue
-          ])
-            IconButton(
-                icon: const Icon(Icons.circle, size: 36),
-                color: colour,
-                onPressed: () {
-                  Navigator.pop(c);
-                  makeOffset(far, colour);
-                }),
-        ]),
-        const SizedBox(height: 12),
-      ]);
-    });
-  }
-
-  Future<void> makeOffset(double far, Color colour) async {
-    final from = shapes;
-    final made = <Shape, Shape>{};
-    for (final i in picked) {
-      if (!canEdit(from[i])) continue;
-      final o = await offsetPath(from[i], far, colour);
-      if (o != null) made[from[i]] = o;
-    }
-    // the page may have changed while the outline was being made
-    if (!mounted || !identical(from, shapes)) return;
-    if (made.isEmpty) {
-      message(both('Could not make an offset here. Turn text into outlines first',
-          'Offset করা গেল না। লেখা হলে আগে To Outline করুন'));
-      return;
-    }
-    change([
-      for (final x in shapes) ...[
-        // outside goes behind, inside goes on top
-        if (far >= 0 && made[x] != null) made[x]!,
-        x,
-        if (far < 0 && made[x] != null) made[x]!,
-      ]
-    ]);
-    setState(() => picked = {});
+    Color colour = Colors.black;
+    previewSheet(
+      make: (old, ids) async {
+        final made = <Shape, Shape>{};
+        for (final i in ids) {
+          if (!canEdit(old[i])) continue;
+          final o = await offsetPath(old[i], far, colour);
+          if (o != null) made[old[i]] = o;
+        }
+        if (made.isEmpty) return null;
+        return [
+          for (final x in old) ...[
+            // outside goes behind, inside goes on top
+            if (far >= 0 && made[x] != null) made[x]!,
+            x,
+            if (far < 0 && made[x] != null) made[x]!,
+          ]
+        ];
+      },
+      failed: both('Could not make an offset here. Turn text into outlines first',
+          'Offset করা গেল না। লেখা হলে আগে To Outline করুন'),
+      controls: (redo, refresh) => [
+        _slider('Distance ${far.round()}', far, -40, 80, (v) {
+          far = v;
+          redo();
+        }),
+        colourRow(colour, (v) {
+          colour = v;
+          redo();
+        }),
+      ],
+    );
   }
 
   // ---------------- box, again, shear, line tools ----------------
@@ -2791,76 +2867,58 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// A wider copy behind the shape, like the white edge of a sticker.
   void offsetSheet() {
     var far = 20.0;
-    sheet((c, setSheet) {
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
-        children: [
-          _slider('Distance ${far.round()}', far, 5, 80,
-              (v) => setSheet(() => far = v)),
-          Wrap(alignment: WrapAlignment.center, spacing: 12, children: [
-            for (final colour in const [
-              Colors.white,
-              Colors.black,
-              Colors.red,
-              Colors.yellow,
-              Colors.blue
-            ])
-              IconButton(
-                  icon: const Icon(Icons.circle, size: 36),
-                  color: colour,
-                  onPressed: () {
-                    Navigator.pop(c);
-                    change([
-                      for (var i = 0; i < shapes.length; i++) ...[
-                        if (picked.contains(i) && canEdit(shapes[i]))
-                          shapes[i].copy(
-                              color: colour,
-                              stroke: colour,
-                              noGradient: true,
-                              dash: 0,
-                              group: 0,
-                              width: shapes[i].width + far * 2),
-                        shapes[i]
-                      ]
-                    ]);
-                    setState(() => picked = {});
-                  }),
-          ]),
-        ],
-      );
-    });
+    Color colour = Colors.black;
+    previewSheet(
+      make: (old, ids) => [
+        for (var i = 0; i < old.length; i++) ...[
+          if (ids.contains(i) && canEdit(old[i]))
+            old[i].copy(
+                color: colour,
+                stroke: colour,
+                noGradient: true,
+                dash: 0,
+                group: 0,
+                width: old[i].width + far * 2),
+          old[i]
+        ]
+      ],
+      controls: (redo, refresh) => [
+        _slider('Distance ${far.round()}', far, 5, 80, (v) {
+          far = v;
+          redo();
+        }),
+        colourRow(colour, (v) {
+          colour = v;
+          redo();
+        }),
+      ],
+    );
   }
 
   void blendSheet() {
     var steps = 5;
-    sheet((c, setSheet) {
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
-        children: [
-          _slider('Steps $steps', steps.toDouble(), 1, 20,
-              (v) => setSheet(() => steps = v.round())),
-          action(Icons.gradient, 'Blend', () {
-            Navigator.pop(c);
-            blend(steps);
-          }),
-        ],
-      );
-    });
-  }
-
-  void blend(int steps) {
     final two = picked.toList()..sort();
     if (two.length != 2 || !two.every((i) => canEdit(shapes[i]))) {
       message('Select two shapes (not text or photos)');
       return;
     }
-    final a = shapes[two[0]], b = shapes[two[1]];
+    previewSheet(
+      make: (old, ids) => blended(old, ids, steps),
+      controls: (redo, refresh) => [
+        _slider('Steps $steps', steps.toDouble(), 1, 20, (v) {
+          steps = v.round();
+          redo();
+        }),
+      ],
+    );
+  }
+
+  List<Shape>? blended(List<Shape> old, List<int> two, int steps) {
+    final a = old[two[0]], b = old[two[1]];
     final pa = outlinePoints(a, 90), pb = outlinePoints(b, 90);
-    if (pa.isEmpty || pb.isEmpty) return;
-    change([
-      ...shapes.sublist(0, two[0] + 1),
+    if (pa.isEmpty || pb.isEmpty) return null;
+    return [
+      ...old.sublist(0, two[0] + 1),
       for (var k = 1; k <= steps; k++)
         Shape(
             a.isLine && b.isLine ? 'pencil' : 'poly',
@@ -2872,9 +2930,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
             stroke: Color.lerp(a.stroke, b.stroke, k / (steps + 1))!,
             width: a.width + (b.width - a.width) * k / (steps + 1),
             opacity: a.opacity + (b.opacity - a.opacity) * k / (steps + 1)),
-      ...shapes.sublist(two[0] + 1),
-    ]);
-    setState(() => picked = {});
+      ...old.sublist(two[0] + 1),
+    ];
   }
 
   Future<String?> askText(String old) {
@@ -3792,7 +3849,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ListTile(
                 leading: const Icon(Icons.aspect_ratio),
                 title: Text(inEnglish(name)),
-                subtitle: Text('${w.toInt()} × ${h.toInt()}'),
+                subtitle: Text('${unitNumber(w)} × ${unitNumber(h)} $unitName'),
                 onTap: () {
                   Navigator.pop(c);
                   resizeTo(w, h);
@@ -3958,12 +4015,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     final one = picked.length == 1 ? shapes[picked.first] : null;
     final r = frame.$1;
-    String show(double v) => v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1);
+    String show(double v) => v.toStringAsFixed(v == v.roundToDouble() ? 0 : 2);
     final was = {
-      'x': show(r.left),
-      'y': show(r.top),
-      'w': show(r.width),
-      'h': show(r.height),
+      'x': unitNumber(r.left),
+      'y': unitNumber(r.top),
+      'w': unitNumber(r.width),
+      'h': unitNumber(r.height),
       'a': show((one?.angle ?? 0) * 180 / math.pi),
     };
     final now = {...was};
@@ -4009,7 +4066,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
         return AlertDialog(
           scrollable: true,
-          title: Text(both('Size and place', 'মাপ ও অবস্থান')),
+          title: Text('${both('Size and place', 'মাপ ও অবস্থান')} ($unitName)'),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
               box('w', both('Width', 'প্রস্থ'), wBox),
@@ -4044,12 +4101,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
     // only what was typed is changed, so rounding never moves anything
     double factor(String key, double old) {
-      final v = now[key] == was[key] ? null : read(key);
+      final typed = now[key] == was[key] ? null : read(key);
+      final v = typed == null ? null : typed * unitSize;
       return v == null || v < 1 || old < 0.001 ? 1 : math.min(v, 20000) / old;
     }
 
     double place(String key, double old) =>
-        now[key] == was[key] ? old : (read(key) ?? old);
+        now[key] == was[key] || read(key) == null
+            ? old
+            : read(key)! * unitSize;
 
     var sx = factor('w', r.width), sy = factor('h', r.height);
     final to = Offset(place('x', r.left), place('y', r.top));
@@ -4258,38 +4318,39 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void repeatSheet() {
-    var count = 6;
-    sheet((c, setSheet) {
-      Widget button(IconData icon, String label, int way) =>
-          action(icon, label, () {
-            Navigator.pop(c);
-            repeat(count, way);
-          });
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
-        children: [
-          _slider('Total $count', count.toDouble(), 2, 24,
-              (v) => setSheet(() => count = v.round())),
-          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-            button(Icons.donut_large, 'Circle', 0),
-            button(Icons.more_horiz, 'Row', 1),
-            button(Icons.more_vert, 'Column', 2),
-          ]),
-        ],
-      );
-    });
+    if (picked.isEmpty) return;
+    var count = 6, way = 0;
+    final group = newGroup();
+    previewSheet(
+      keepPicked: true,
+      make: (old, ids) => repeated(old, ids, count, way, group),
+      controls: (redo, refresh) => [
+        _slider('Total $count', count.toDouble(), 2, 24, (v) {
+          count = v.round();
+          redo();
+        }),
+        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+          for (final (i, label) in const ['Circle', 'Row', 'Column'].indexed)
+            ChoiceChip(
+                label: Text(label),
+                selected: way == i,
+                onSelected: (_) {
+                  way = i;
+                  redo();
+                }),
+        ]),
+      ],
+    );
   }
 
   /// way: 0 = around the page centre, 1 = to the right, 2 = downwards
-  void repeat(int count, int way) {
-    if (picked.isEmpty) return;
-    final chosen = [for (final i in picked.toList()..sort()) shapes[i]];
+  List<Shape> repeated(
+      List<Shape> old, List<int> ids, int count, int way, int group) {
+    final chosen = [for (final i in ids) old[i]];
     final r = chosen.map((s) => s.visual).reduce((a, b) => a.expandToInclude(b));
     final centre = Offset(widget.width / 2, widget.height / 2);
-    final group = newGroup();
-    change([
-      ...shapes,
+    return [
+      ...old,
       for (var k = 1; k < count; k++)
         for (final x in chosen)
           (way == 0
@@ -4298,7 +4359,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       ? Offset((r.width + 20) * k, 0)
                       : Offset(0, (r.height + 20) * k)))
               .copy(group: x.group == 0 ? 0 : x.group + group * k)
-    ]);
+    ];
   }
 
   /// open: 0 = fill, 1 = border
@@ -4493,7 +4554,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
 
       List<Widget> options() => [
-            _slider('${width.round()} px', width, 0, 60,
+            _slider(sizeText(width), width, 0, 60,
                 (v) => apply(() => lineWidth = v, (x) => x.copy(width: v))),
             if (s != null)
               labelled(
@@ -4729,7 +4790,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Widget _slider(String label, double value, double min, double max,
-          ValueChanged<double> onChanged) =>
+          ValueChanged<double> onChanged,
+          {ValueChanged<double>? onEnd}) =>
       SizedBox(
         height: 40,
         child: Row(children: [
@@ -4741,7 +4803,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   min: min,
                   max: max,
                   value: value.clamp(min, max).toDouble(),
-                  onChanged: onChanged)),
+                  onChanged: onChanged,
+                  onChangeEnd: onEnd)),
         ]),
       );
 
@@ -5645,20 +5708,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
       edit((x) => x.copy(width: next));
     }
 
+    Color faded(Color c) =>
+        c.withValues(alpha: c.a * (s?.opacity ?? opacity));
+
     Widget swatch(String label, Color color, bool ring, int part) => InkWell(
           onTap: () => colorSheet(part),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: ring ? null : color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color: ring ? color : Colors.white38,
-                      width: ring ? 6 : 1),
+              // the squares behind show how see-through the colour is
+              ClipOval(
+                child: CustomPaint(
+                  painter: _Checker(),
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: ring ? null : faded(color),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: ring ? faded(color) : Colors.white38,
+                          width: ring ? 6 : 1),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -5693,7 +5765,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 borderRadius: BorderRadius.circular(18)),
             child: Row(children: [
               step(Icons.remove, -1),
-              Text('${width.round()} px',
+              Text(sizeText(width),
                   style: const TextStyle(fontSize: 12)),
               step(Icons.add, 1),
             ]),
@@ -6557,4 +6629,22 @@ class _CropPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CropPainter old) => old.area != area;
+}
+
+/// Grey and white squares.
+class _Checker extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const cell = 6.5;
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    final grey = Paint()..color = const Color(0xFF9E9E9E);
+    for (var x = 0; x * cell < size.width; x++) {
+      for (var y = x % 2; y * cell < size.height; y += 2) {
+        canvas.drawRect(Rect.fromLTWH(x * cell, y * cell, cell, cell), grey);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Checker old) => false;
 }

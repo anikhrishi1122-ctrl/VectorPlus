@@ -1,8 +1,9 @@
-// VERSION 36
+// VERSION 37
 // The app's look and the person's own settings.
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'store.dart';
 
 /// (name, page colour, panel colour). All are dark, so white icons stay clear.
@@ -25,6 +26,36 @@ const textFonts = [
   'Poppins', 'Montserrat',
 ];
 
+/// (name, pixels in one unit). Real sizes are counted at 300 pixels an inch.
+const sizeUnits = [
+  ('px', 1.0),
+  ('mm', 300 / 25.4),
+  ('cm', 300 / 2.54),
+  ('in', 300.0),
+  ('pt', 300 / 72),
+];
+
+String get unitName => sizeUnits[look.unit].$1;
+double get unitSize => sizeUnits[look.unit].$2;
+
+/// Pixels written in the chosen unit, without needless zeros.
+String unitNumber(double px) {
+  final text = (px / unitSize).toStringAsFixed(2);
+  return text.replaceFirst(RegExp(r'\.?0+$'), '');
+}
+
+String sizeText(double px) => '${unitNumber(px)} $unitName';
+
+/// Immersive mode hides the status bar and the navigation bar.
+/// A swipe from the edge shows them for a moment.
+bool _hidden = false;
+void applyBars() {
+  if (!look.immersive && !_hidden) return;
+  _hidden = look.immersive;
+  SystemChrome.setEnabledSystemUIMode(
+      _hidden ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+}
+
 class Look {
   int theme = 0;
   int accentValue = accents.first;
@@ -34,6 +65,8 @@ class Look {
   int versionMinutes = 10;
   int columns = 2; // cards in one row on the first screen
   bool bangla = false;
+  int unit = 0; // index in sizeUnits
+  bool immersive = false;
 
   Color get accent => Color(accentValue);
   Color get page => Color(appThemes[theme].$2);
@@ -48,6 +81,8 @@ class Look {
         'versionMinutes': versionMinutes,
         'columns': columns,
         'bangla': bangla,
+        'unit': unit,
+        'immersive': immersive,
       });
 
   /// Damaged or old values fall back to the normal ones.
@@ -64,6 +99,9 @@ class Look {
       if (const [5, 10, 30].contains(m)) versionMinutes = m as int;
       columns = j['columns'] == 3 ? 3 : 2;
       bangla = j['bangla'] == true;
+      final u = j['unit'];
+      unit = u is int && u >= 0 && u < sizeUnits.length ? u : 0;
+      immersive = j['immersive'] == true;
     } catch (_) {
       // keep the normal settings
     }
@@ -83,6 +121,7 @@ Future<void> loadLook() async {
 Future<void> changeLook(VoidCallback change) async {
   change();
   lookChanged.value++;
+  applyBars();
   final prefs = await Store.getInstance();
   await prefs.setString('look', look.toJson());
 }

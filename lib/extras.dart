@@ -1,4 +1,5 @@
 // EXTRAS FILE V3: curved text, photo filters, background remove, ruler
+import 'look.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -341,11 +342,16 @@ void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
   final back = Paint()..color = const Color(0xEE1C1C20);
   final line = Paint()..color = Colors.white54;
   final mark = Paint()..color = const Color(0x66FF7A3D);
-  var step = 10.0;
-  for (final s in const [10.0, 20, 50, 100, 200, 500, 1000, 2000]) {
-    step = s.toDouble();
-    if (step * zoom >= 48) break;
+  // round numbers in the chosen unit
+  var each = 0.05;
+  for (final s in const [
+    0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, //
+    500.0, 1000.0, 2000.0
+  ]) {
+    each = s;
+    if (each * unitSize * zoom >= 48) break;
   }
+  final step = each * unitSize;
   for (final flat in const [true, false]) {
     final length = flat ? size.width : size.height;
     final shift = flat ? pan.dx : pan.dy;
@@ -386,7 +392,7 @@ void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
       final at = i * step * zoom + shift;
       final label = TextPainter(
         text: TextSpan(
-          text: '${(i * step).round()}',
+          text: unitNumber(i * step),
           style: const TextStyle(fontSize: 8, color: Colors.white),
         ),
         textDirection: TextDirection.ltr,

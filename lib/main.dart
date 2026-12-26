@@ -1,4 +1,4 @@
-// VERSION 41
+// VERSION 42
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,6 +16,14 @@ import 'templates.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadLook();
+  applyBars();
+  // the phone may bring the bars back, so they are hidden again
+  AppLifecycleListener(onResume: applyBars);
+  SystemChrome.setSystemUIChangeCallback((shown) async {
+    if (!shown || !look.immersive) return;
+    await Future.delayed(const Duration(seconds: 3));
+    applyBars();
+  });
   runApp(ValueListenableBuilder<int>(
     valueListenable: lookChanged,
     builder: (context, _, __) => MaterialApp(
@@ -174,7 +182,7 @@ class _HomeScreenState extends State<HomeScreen> {
     var w = prefs.getString('dw') ?? '1080';
     var h = prefs.getString('dh') ?? '1080';
     if (!mounted) return;
-    final ok = await sizeDialog(context, 'New document (px)', w, h, (a, b) {
+    final ok = await sizeDialog(context, 'New document ($unitName)', w, h, (a, b) {
       w = a;
       h = b;
     });
@@ -251,7 +259,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${d.w.toInt()} × ${d.h.toInt()} px'),
+                subtitle: Text('${unitNumber(d.w)} × ${unitNumber(d.h)} $unitName'),
               ),
               const Divider(height: 16),
               for (final (item, icon) in items)
@@ -579,7 +587,14 @@ double toSize(String v) =>
 
 Future<bool> sizeDialog(BuildContext context, String title, String w, String h,
     void Function(String, String) done) async {
-  var a = w, b = h;
+  // the sizes are stored in pixels and typed in the chosen unit
+  final wasW = unitNumber(toSize(w)), wasH = unitNumber(toSize(h));
+  var a = wasW, b = wasH;
+  String pixels(String typed, String was, String old) {
+    final v = double.tryParse(typed.trim().replaceAll(',', '.'));
+    return typed == was || v == null ? old : '${(v * unitSize).round()}';
+  }
+
   final ok = await showDialog<bool>(
     context: context,
     builder: (c) => AlertDialog(
@@ -588,14 +603,16 @@ Future<bool> sizeDialog(BuildContext context, String title, String w, String h,
         mainAxisSize: MainAxisSize.min,
         children: [
           TextFormField(
-            initialValue: w,
-            keyboardType: TextInputType.number,
+            initialValue: wasW,
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'Width'),
             onChanged: (v) => a = v,
           ),
           TextFormField(
-            initialValue: h,
-            keyboardType: TextInputType.number,
+            initialValue: wasH,
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(labelText: 'Height'),
             onChanged: (v) => b = v,
           ),
@@ -607,7 +624,7 @@ Future<bool> sizeDialog(BuildContext context, String title, String w, String h,
       ],
     ),
   );
-  if (ok == true) done(a, b);
+  if (ok == true) done(pixels(a, wasW, w), pixels(b, wasH, h));
   return ok == true;
 }
 
@@ -834,7 +851,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!context.mounted) return;
     var w = prefs.getString('dw') ?? '1080';
     var h = prefs.getString('dh') ?? '1080';
-    final ok = await sizeDialog(context, 'Default size (px)', w, h, (a, b) {
+    final ok = await sizeDialog(context, 'Default size ($unitName)', w, h, (a, b) {
       w = a;
       h = b;
     });
@@ -955,6 +972,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 [(2, both('2', '২টি')), (3, both('3', '৩টি'))],
                 look.columns,
                 (v) => keep(() => look.columns = v)),
+            toggle(
+                Icons.fullscreen,
+                both('Immersive mode (hide system bars)',
+                    'Immersive mode (ফোনের বার লুকান)'),
+                look.immersive,
+                (v) => keep(() => look.immersive = v)),
           ]),
           section(both('EDITOR', 'এডিটর'), [
             toggle(Icons.grid_4x4, both('Grid on at start', 'শুরুতে Grid চালু'),
@@ -964,6 +987,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 both('Ruler on at start', 'শুরুতে Ruler চালু'),
                 look.ruler,
                 (v) => keep(() => look.ruler = v)),
+            picker(
+                Icons.square_foot,
+                both('Default unit', 'মাপের একক (Unit)'),
+                [for (var i = 0; i < sizeUnits.length; i++) (i, sizeUnits[i].$1)],
+                look.unit,
+                (v) => keep(() => look.unit = v)),
             picker(
                 Icons.text_fields,
                 both('Font for new text', 'নতুন লেখার ফন্ট'),
