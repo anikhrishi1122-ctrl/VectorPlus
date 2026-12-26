@@ -1,4 +1,5 @@
-// EDITOR FILE V20
+// EDITOR FILE V21
+import 'svg.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -1364,6 +1365,127 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   // ---------------- actions ----------------
+
+  Future<void> bringSvg() async {
+    try {
+      final made = await importSvg(widget.width, widget.height);
+      if (made == null || !mounted) return;
+      if (made.isEmpty) {
+        message('No shapes found in this file');
+        return;
+      }
+      final group = newGroup();
+      change([...shapes, for (final x in made) x.copy(group: group)]);
+    } catch (_) {
+      if (mounted) message('This SVG file could not be opened');
+    }
+  }
+
+  /// Shape Builder: cut overlapping shapes into separate pieces.
+  void divide() {
+    final chosen = picked.toList()..sort();
+    final parts = [for (final i in chosen) shapes[i]];
+    if (!parts.every((x) => canEdit(x) && !x.isLine)) {
+      message('Text, photos, lines and locked shapes cannot be divided');
+      return;
+    }
+    Shape join(List<Shape> kids, int op, Shape style) {
+      final b = combinePaths(kids, op).getBounds();
+      return Shape('combo', [b.topLeft, b.bottomRight], style.color,
+          stroke: style.stroke,
+          width: style.width,
+          color2: style.color2,
+          opacity: style.opacity,
+          kids: kids,
+          op: op,
+          source: b);
+    }
+
+    final pieces = <Shape>[];
+    for (var mask = 1; mask < (1 << parts.length); mask++) {
+      final inside = <Shape>[], outside = <Shape>[];
+      for (var i = 0; i < parts.length; i++) {
+        (mask & (1 << i) != 0 ? inside : outside).add(parts[i]);
+      }
+      var piece =
+          inside.length == 1 ? inside.first : join(inside, 2, inside.last);
+      if (outside.isNotEmpty) {
+        piece = join([piece, ...outside], 1, inside.last);
+      }
+      final r = piece.worldPath.getBounds();
+      if (r.width > 1 && r.height > 1) pieces.add(piece);
+    }
+    change([
+      for (var i = 0; i < shapes.length; i++)
+        if (!picked.contains(i)) shapes[i],
+      ...pieces
+    ]);
+    setState(() => picked = {});
+  }
+
+  /// Artboards: every page is saved as its own design, under one name.
+  Future<void> pagesSheet() async {
+    final root = id.split('_p').first;
+    await save();
+    final prefs = await SharedPreferences.getInstance();
+    int number(String key) =>
+        key == 'doc_$root' ? 1 : int.parse(key.split('_p').last);
+    final mine = RegExp('^doc_$root(_p\\d+)?\$');
+    final keys = prefs.getKeys().where(mine.hasMatch).toList()
+      ..sort((a, b) => number(a).compareTo(number(b)));
+
+    Future<void> open(String key) async {
+      final docs = await loadDocs();
+      if (!mounted) return;
+      final doc = docs.firstWhere((d) => d.id == key.substring(4));
+      Navigator.pop(context, doc);
+    }
+
+    Future<void> add(bool duplicate) async {
+      final key = 'doc_${root}_p${number(keys.last) + 1}';
+      await prefs.setString(
+          key,
+          jsonEncode({
+            'w': widget.width,
+            'h': widget.height,
+            'time': DateTime.now().millisecondsSinceEpoch,
+            's': [if (duplicate) for (final x in shapes) x.toJson()],
+          }));
+      await open(key);
+    }
+
+    if (!mounted) return;
+    sheet((c, setSheet) {
+      return ListView(
+        shrinkWrap: true,
+        children: [
+          for (final key in keys)
+            ListTile(
+                leading: const Icon(Icons.crop_portrait),
+                title: Text('Page ${number(key)}'),
+                selected: key == 'doc_$id',
+                onTap: () {
+                  Navigator.pop(c);
+                  if (key != 'doc_$id') open(key);
+                }),
+          ListTile(
+              leading: const Icon(Icons.add),
+              title: const Text('New page'),
+              onTap: () {
+                Navigator.pop(c);
+                add(false);
+              }),
+          ListTile(
+              leading: const Icon(Icons.copy),
+              title: const Text('Duplicate this page'),
+              onTap: () {
+                Navigator.pop(c);
+                add(true);
+              }),
+        ],
+      );
+    });
+  }
 
   /// Calligraphy pen: a flat nib held at 45 degrees, thin at both ends.
   Shape brushStroke(Shape line) {
@@ -2764,6 +2886,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           action(Icons.content_cut, 'Cut', cutSheet),
           action(Icons.filter_none, 'Offset', offsetSheet),
           if (picked.length == 2) action(Icons.gradient, 'Blend', blendSheet),
+          if (picked.length >= 2 && picked.length <= 4)
+            action(Icons.join_inner, 'Divide', divide),
           if (!const ['text', 'image', 'clip']
               .contains(shapes[picked.first].type))
             action(Icons.line_style, 'Dash', () {
@@ -2976,6 +3100,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
               icon: Icon(Icons.straighten, color: ruler ? _orange : null),
               onPressed: () => setState(() => ruler = !ruler)),
           IconButton(
+              icon: const Icon(Icons.auto_awesome_motion),
+              onPressed: pagesSheet),
+          IconButton(
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
           PopupMenuButton<String>(
             icon: const Icon(Icons.ios_share),
@@ -2988,6 +3115,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               if (v == 'clear') exportPng(doc, transparent: true);
               if (v == 'svg') exportSvg(doc);
               if (v == 'jpg') exportJpg(doc);
+              if (v == 'import') bringSvg();
               if (v == 'pdf') exportPdf(doc);
               if (v == 'gallery') {
                 saveToGallery(doc).then((note) {
@@ -3005,6 +3133,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               PopupMenuItem(
                   value: 'clear', child: Text('PNG, no background')),
               PopupMenuItem(value: 'svg', child: Text('Export SVG')),
+              PopupMenuItem(value: 'import', child: Text('Import SVG')),
             ],
           ),
         ],

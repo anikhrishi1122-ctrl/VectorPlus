@@ -1,4 +1,4 @@
-// VERSION 9
+// VERSION 10
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -149,8 +149,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> openCanvas(double w, double h, [Doc? doc]) async {
-    await Navigator.push(context,
+    final next = await Navigator.push<Object?>(context,
         MaterialPageRoute(builder: (_) => CanvasScreen(w, h, doc: doc)));
+    // another artboard was picked: open it
+    if (next is Doc && mounted) return openCanvas(next.w, next.h, next);
     refresh();
   }
 
