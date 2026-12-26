@@ -1,4 +1,4 @@
-// EDITOR FILE V41
+// EDITOR FILE V42
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -1032,6 +1032,22 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   // touch
   final fingers = <int, Offset>{};
+  // a quick tap with two fingers is Undo, with three Redo
+  final landed = <int, Offset>{}; // where each finger came down
+  Duration tapAt = Duration.zero;
+  int mostFingers = 0;
+  bool wandered = false; // some finger moved, so it is not a tap
+
+  int spokes = 0; // radial symmetry: 0 = off, else copies around the middle
+  int gradAt = -1; // the shape whose gradient handles are shown
+  static Shape? styleClip; // the style taken by "Copy style"
+
+  bool get gradOn =>
+      tool == 'select' &&
+      picked.length == 1 &&
+      picked.first == gradAt &&
+      shapes[gradAt].color2 != null &&
+      !shapes[gradAt].locked;
   bool pinching = false;
   bool moved = false;
   String drag = '';
@@ -1250,6 +1266,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       picked = {};
       penIndex = -1;
       nodeMode = false;
+      gradAt = -1;
     });
     save();
   }
@@ -1306,7 +1323,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Round-corner dots inside a box, photo or polygon.
   List<Offset> get cornerDots {
-    if (picked.length != 1 || nodeMode || tool != 'select') return [];
+    if (picked.length != 1 || nodeMode || tool != 'select' || gradOn) return [];
     final x = shapes[picked.first];
     final r = x.box;
     if (x.locked ||
@@ -1401,9 +1418,24 @@ class _CanvasScreenState extends State<CanvasScreen> {
   // ---------------- touch ----------------
 
   void down(PointerDownEvent e) {
+    if (fingers.isEmpty) {
+      landed.clear();
+      tapAt = e.timeStamp;
+      mostFingers = 0;
+      wandered = false;
+    }
     fingers[e.pointer] = e.localPosition;
+    landed[e.pointer] = e.localPosition;
+    mostFingers = math.max(mostFingers, fingers.length);
     if (fingers.length > 1) {
-      if (!pinching) cancelDrag();
+      if (!pinching) {
+        // a finger that had already travelled was not tapping
+        if (fingers.keys.any(
+            (k) => (fingers[k]! - landed[k]!).distance > 18)) {
+          wandered = true;
+        }
+        cancelDrag();
+      }
       pinching = true;
       trail.clear();
       touched.clear();
@@ -1434,7 +1466,84 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
+  /// Where the gradient handles sit, on the page.
+  List<Offset> get gradientDots {
+    final x = shapes[gradAt];
+    final r = x.box, stops = x.stopList;
+    final List<Offset> dots;
+    if (x.radial) {
+      // the same size as the circle the colours are drawn in
+      final full = math.max(1.0, r.shortestSide * 0.7);
+      dots = [r.center + Offset(full * stops.last.$1, 0)];
+    } else {
+      final way = Offset.fromDirection(x.turnColor * math.pi / 180);
+      dots = [
+        r.center + way * ((stops.first.$1 - 0.5) * r.width),
+        r.center + way * ((stops.last.$1 - 0.5) * r.width)
+      ];
+    }
+    return [for (final p in dots) turn(p, r.center, x.angle)];
+  }
+
+  /// One end is dragged: its side gives the direction, its distance the spread.
+  void dragGradient(Offset p) {
+    final x = before[picked.first];
+    final r = x.box;
+    final v = turn(p, r.center, -x.angle) - r.center;
+    final stops = x.stopList;
+    var first = stops.first.$1, last = stops.last.$1;
+    var way = x.turnColor;
+    if (x.radial) {
+      final full = math.max(1.0, r.shortestSide * 0.7);
+      last = (v.distance / full).clamp(first + 0.05, 1.0).toDouble();
+    } else {
+      final far = v.distance / math.max(1.0, r.width);
+      way = v.direction * 180 / math.pi + (node == 0 ? 180 : 0);
+      way %= 360;
+      if (node == 0) {
+        first = (0.5 - far).clamp(0.0, last - 0.05).toDouble();
+      } else {
+        last = (0.5 + far).clamp(first + 0.05, 1.0).toDouble();
+      }
+    }
+    // colours in between keep their share of the new length
+    final length = math.max(0.0001, stops.last.$1 - stops.first.$1);
+    shapes = [...before];
+    shapes[picked.first] = x.copy(turnColor: way, stops: [
+      for (final (at, colour) in stops) ...[
+        (first + (at - stops.first.$1) / length * (last - first))
+            .clamp(0.0, 1.0)
+            .toDouble(),
+        colour.toARGB32().toDouble()
+      ]
+    ]);
+  }
+
+  void startGradient() {
+    final i = picked.first;
+    if (shapes[i].locked) return message('This shape is locked');
+    if (shapes[i].color2 == null) {
+      final light = shapes[i].color.computeLuminance() > 0.6;
+      edit((x) => x.copy(color2: light ? Colors.black : Colors.white));
+    }
+    setState(() {
+      nodeMode = false;
+      gradAt = i;
+    });
+  }
+
   void selectDown() {
+    if (gradOn) {
+      final dots = gradientDots;
+      for (var i = dots.length - 1; i >= 0; i--) {
+        if ((dots[i] - start).distance < 24 / zoom) {
+          node = i;
+          drag = 'gradient';
+          return;
+        }
+      }
+    }
+    gradAt = -1;
     if (picked.isNotEmpty) {
       if (nodeMode) {
         node = shapes[picked.first].nodeAt(start, 28 / zoom, chosenPoint);
@@ -1542,7 +1651,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final old = fingers[e.pointer];
     if (old == null) return;
     if (pinching) {
-      pinch(e.pointer, e.localPosition);
+      if ((e.localPosition - landed[e.pointer]!).distance > 18) {
+        wandered = true;
+      }
+      // the page holds still until it is clear this is not a tap
+      if (wandered) {
+        pinch(e.pointer, e.localPosition);
+      } else {
+        fingers[e.pointer] = e.localPosition;
+      }
       return;
     }
     fingers[e.pointer] = e.localPosition;
@@ -1569,6 +1686,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           rotate(p);
         case 'corner':
           dragCorner(p);
+        case 'gradient':
+          dragGradient(p);
         case 'node':
           shapes = [...before];
           shapes[picked.first] =
@@ -1764,6 +1883,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ];
   }
 
+  /// Copy number [k] of the ring around the middle of the page.
+  Shape spoke(Shape s, int k) => s.spin(
+      Offset(widget.width / 2, widget.height / 2), 2 * math.pi * k / spokes);
+
   Shape make(Offset p) {
     final snap = grid && tool != 'pencil';
     final begin = snap ? onGrid(start) : start;
@@ -1816,7 +1939,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void up(PointerEvent e) {
     if (fingers.remove(e.pointer) == null) return;
     if (pinching) {
-      if (fingers.isEmpty) pinching = false;
+      if (e is! PointerUpEvent) wandered = true;
+      if (fingers.isEmpty) {
+        pinching = false;
+        final quick = e.timeStamp - tapAt < const Duration(milliseconds: 350);
+        if (quick && !wandered) {
+          if (mostFingers == 2) history(undoList, redoList);
+          if (mostFingers == 3) history(redoList, undoList);
+        }
+      }
       return;
     }
     if (picking != -1) {
@@ -1872,16 +2003,30 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (drawn && tool == 'brush') {
         shapes = [...before, brushStroke(shapes.last)];
       }
+      var made = drawn ? 1 : 0;
       if (drawn && mirror) {
         final centre = Offset(widget.width / 2, widget.height / 2);
         shapes = [...shapes, shapes.last.flip(centre, true)];
+        made = 2;
+      }
+      if (drawn && spokes > 0) {
+        final own = shapes.sublist(shapes.length - made);
+        // one group, so the whole ring moves together
+        final group =
+            before.fold(0, (int top, s) => math.max(top, s.group)) + 1;
+        shapes = [
+          ...before,
+          for (var k = 0; k < spokes; k++)
+            for (final s in own) spoke(s, k).copy(group: group)
+        ];
+        made = shapes.length - before.length;
       }
       drag = '';
       commit(before);
       // select the new shape so it can be changed right away
       if (drawn && tool != 'pencil' && tool != 'brush') {
         tool = 'select';
-        picked = {shapes.length - (mirror ? 2 : 1)};
+        picked = {for (var i = shapes.length - made; i < shapes.length; i++) i};
       }
     });
     if (askPhoto) putPhoto(picked.first);
@@ -2848,11 +2993,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// Which group a choice of the Edit menu belongs to:
   /// 0 = what is inside, 1 = the outline's form, 2 = the rest.
   static int editGroup(String label) {
-    if (const ['Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points']
-        .contains(label)) {
+    if (const [
+      'Size', 'Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points' //
+    ].contains(label)) {
       return 1;
     }
-    return const ['Offset', 'Stroke', 'Repeat'].contains(label) ? 2 : 0;
+    return const ['Offset', 'Stroke', 'Repeat', 'Copy style', 'Paste style']
+            .contains(label)
+        ? 2
+        : 0;
   }
 
   /// The second group's colour must stay apart from the accent.
@@ -3395,6 +3544,169 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu('Combine', items);
   }
 
+  void copyStyle() {
+    styleClip = shapes[picked.first];
+    message('Style copied. Select another shape, then Edit > Paste style');
+  }
+
+  /// Colours, border and shadow of the copied shape, on everything selected.
+  void pasteStyle() {
+    final from = styleClip!;
+    final paint = from.isLine ? from.stroke : from.color;
+    final border = from.type == 'text' ? from.outline : from.width;
+    edit((x) {
+      if (x.locked) return x;
+      final photo = x.type == 'image';
+      var next = x.copy(
+          stroke: x.isLine ? paint : from.stroke,
+          opacity: from.opacity,
+          shadow: from.shadow,
+          blur: from.blur,
+          blend: from.blend,
+          dash: from.dash,
+          join: from.join);
+      // a photo has no fill colour to give or to take
+      if (!x.isLine && !photo && from.type != 'image') {
+        next = next.copy(
+            color: paint,
+            color2: from.color2,
+            noGradient: from.color2 == null,
+            stops: from.stops,
+            turnColor: from.turnColor,
+            radial: from.radial);
+      }
+      if (x.type == 'text') return next.copy(outline: border);
+      // a line with no thickness would disappear
+      return x.isLine && border == 0 ? next : next.copy(width: border);
+    });
+  }
+
+  /// Type the exact place, size and turn of what is selected.
+  Future<void> sizeInput() async {
+    if (picked.any((i) => shapes[i].locked)) {
+      return message('Unlock the shape first');
+    }
+    final one = picked.length == 1 ? shapes[picked.first] : null;
+    final r = frame.$1;
+    String show(double v) => v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1);
+    final was = {
+      'x': show(r.left),
+      'y': show(r.top),
+      'w': show(r.width),
+      'h': show(r.height),
+      'a': show((one?.angle ?? 0) * 180 / math.pi),
+    };
+    final now = {...was};
+    // text and groups of shapes always keep their proportions
+    final always = one == null || one.type == 'text';
+    var keep = always;
+    var changed = 'w';
+    final wBox = TextEditingController(text: was['w']);
+    final hBox = TextEditingController(text: was['h']);
+    double? read(String key) =>
+        double.tryParse(now[key]!.trim().replaceAll(',', '.'));
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(builder: (c, setBox) {
+        void sized(String key, String v) {
+          now[key] = v;
+          changed = key;
+          final typed = read(key);
+          if (!keep || typed == null || r.width <= 0 || r.height <= 0) return;
+          final other = key == 'w' ? 'h' : 'w';
+          now[other] = show(key == 'w'
+              ? typed * r.height / r.width
+              : typed * r.width / r.height);
+          (other == 'w' ? wBox : hBox).text = now[other]!;
+        }
+
+        Widget box(String key, String label, [TextEditingController? by]) =>
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: TextFormField(
+                  controller: by,
+                  initialValue: by == null ? was[key] : null,
+                  keyboardType: const TextInputType.numberWithOptions(
+                      signed: true, decimal: true),
+                  decoration: InputDecoration(labelText: label),
+                  onChanged: (v) =>
+                      by == null ? now[key] = v : sized(key, v),
+                ),
+              ),
+            );
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(both('Size and place', 'মাপ ও অবস্থান')),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              box('w', both('Width', 'প্রস্থ'), wBox),
+              box('h', both('Height', 'উচ্চতা'), hBox),
+            ]),
+            Row(children: [box('x', 'X'), box('y', 'Y')]),
+            if (one != null)
+              Row(children: [box('a', both('Turn °', 'ঘূর্ণন °'))]),
+            if (!always)
+              SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(both('Keep proportions', 'অনুপাত ঠিক রাখুন')),
+                  value: keep,
+                  onChanged: (v) => setBox(() => keep = v)),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
+            TextButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('OK')),
+          ],
+        );
+      }),
+    );
+    // the closing dialog may still be using the two controllers
+    Future.delayed(const Duration(seconds: 1), () {
+      wBox.dispose();
+      hBox.dispose();
+    });
+    if (ok != true || !mounted) return;
+
+    // only what was typed is changed, so rounding never moves anything
+    double factor(String key, double old) {
+      final v = now[key] == was[key] ? null : read(key);
+      return v == null || v < 1 || old < 0.001 ? 1 : math.min(v, 20000) / old;
+    }
+
+    double place(String key, double old) =>
+        now[key] == was[key] ? old : (read(key) ?? old);
+
+    var sx = factor('w', r.width), sy = factor('h', r.height);
+    final to = Offset(place('x', r.left), place('y', r.top));
+    if (keep) {
+      final k = changed == 'w' && r.width >= 0.001 ? sx : sy;
+      sx = sy = k;
+    }
+    final old = shapes;
+    setState(() {
+      if (one == null) {
+        map((x) => scaled(x, sx, r.topLeft, to));
+      } else {
+        var next = one;
+        if (sx != 1 || sy != 1) next = next.stretch(r.topLeft, sx, sy);
+        next = next.shift(to - next.box.topLeft);
+        final turned = now['a'] == was['a'] ? null : read('a');
+        if (turned != null) next = next.copy(angle: turned * math.pi / 180);
+        shapes = [...shapes]..[picked.first] = next;
+      }
+      // typing the same numbers is not a step to undo
+      if (sx == 1 && sy == 1 && to == r.topLeft && now['a'] == was['a']) {
+        shapes = old;
+      }
+      commit(old);
+    });
+  }
+
   void editMenu() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
@@ -3445,6 +3757,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
       ],
       if (one?.type == 'text')
         (Icons.polyline, 'To Outline', textToOutline, false),
+      (Icons.straighten, 'Size', sizeInput, false),
+      if (one != null &&
+          !one.isLine &&
+          !const ['image', 'clip'].contains(one.type))
+        (Icons.gradient, 'Gradient', startGradient, gradOn),
+      if (one != null)
+        (Icons.format_paint_outlined, 'Copy style', copyStyle, false),
+      if (styleClip != null)
+        (Icons.format_paint, 'Paste style', pasteStyle, false),
       (Icons.content_cut, 'Cut', cutSheet, false),
       (Icons.filter_none, 'Offset', offsetSheet, false),
       (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
@@ -3490,54 +3811,43 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
       final sided = tool == 'polygon' || tool == 'star';
       return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: LayoutBuilder(builder: (context, limits) {
-          final wide = ((limits.maxWidth - 24) / 4).floorToDouble();
+          final wide = (limits.maxWidth / 4).floorToDouble();
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.only(left: 4),
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 2),
                 child: Text(tr('Shapes'),
                     style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold)),
+                        fontSize: 14, fontWeight: FontWeight.bold)),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
                 child: Text(tr('Pick a shape, then drag on the page'),
                     style: const TextStyle(
-                        fontSize: 12, color: Colors.white54)),
+                        fontSize: 11, color: Colors.white54)),
               ),
-              Wrap(spacing: 8, runSpacing: 8, children: [
+              Wrap(runSpacing: 10, children: [
                 for (final e in _shapeTools.entries)
                   if (e.key != 'brush')
-                    Container(
-                      width: wide,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: tool == e.key
-                            ? _orange.withValues(alpha: 0.18)
-                            : Colors.white10,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                            color: tool == e.key
-                                ? _orange
-                                : Colors.transparent,
-                            width: 1.5),
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: action(e.value.$1, e.value.$2, () {
-                          choose(e.key);
-                          update(() => shapeTool = e.key);
-                          // polygon and star stay open to set the sides
-                          if (e.key != 'polygon' && e.key != 'star') {
-                            Navigator.pop(c);
-                          }
-                        }, active: tool == e.key, width: wide),
-                      ),
-                    ),
+                    // lines in one colour, closed shapes in the other
+                    menuTile(
+                        e.value.$1,
+                        e.value.$2,
+                        groupColour(
+                            const ['line', 'arrow'].contains(e.key) ? 1 : 0),
+                        tool == e.key,
+                        wide, () {
+                      choose(e.key);
+                      update(() => shapeTool = e.key);
+                      // polygon and star stay open to set the sides
+                      if (e.key != 'polygon' && e.key != 'star') {
+                        Navigator.pop(c);
+                      }
+                    }),
               ]),
               if (sided) ...[
                 const SizedBox(height: 12),
@@ -5115,6 +5425,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 if (v == 'ruler') ruler = !ruler;
                 if (v == 'grid') grid = !grid;
                 if (v == 'mirror') mirror = !mirror;
+                if (v == 'ring6') spokes = spokes == 6 ? 0 : 6;
+                if (v == 'ring8') spokes = spokes == 8 ? 0 : 8;
                 if (v == 'fit') fit(viewSize!);
               });
             },
@@ -5122,6 +5434,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('ruler', Icons.straighten, 'Ruler', ruler),
               menuRow('grid', Icons.grid_4x4, 'Grid + Snap', grid),
               menuRow('mirror', Icons.flip, 'Mirror', mirror),
+              menuRow('ring6', Icons.filter_vintage_outlined, 'Radial ×6',
+                  spokes == 6),
+              menuRow('ring8', Icons.filter_vintage, 'Radial ×8', spokes == 8),
               const PopupMenuDivider(),
               menuRow('pages', Icons.dashboard_outlined, 'Artboard'),
               menuRow('resize', Icons.aspect_ratio, 'Resize design'),
@@ -5164,6 +5479,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 left: 8,
                 child: FilledButton(
                     onPressed: () => choose('select'),
+                    child: const Text('Done')),
+              ),
+            if (gradOn)
+              Positioned(
+                top: 8,
+                left: 8,
+                child: FilledButton(
+                    onPressed: () => setState(() => gradAt = -1),
                     child: const Text('Done')),
               ),
             if (penIndex != -1)
@@ -5270,6 +5593,28 @@ class _EditorPainter extends CustomPainter {
         canvas.drawLine(Offset(0, v), Offset(page.width, v), faint);
       }
     }
+    if (state.spokes > 0) {
+      final middle = Offset(page.width / 2, page.height / 2);
+      final ray = Paint()
+        ..color = Colors.pink.withValues(alpha: 0.5)
+        ..strokeWidth = 1 / z;
+      for (var k = 0; k < state.spokes; k++) {
+        canvas.drawLine(
+            middle,
+            middle +
+                Offset.fromDirection(
+                    2 * math.pi * k / state.spokes - math.pi / 2,
+                    page.longestSide / 2),
+            ray);
+      }
+      // the other copies are seen while the first is being drawn
+      if (state.drag == 'draw' && state.shapes.length > state.before.length) {
+        for (var k = 1; k < state.spokes; k++) {
+          ArtPainter(const [], -1)
+              .drawShape(canvas, state.spoke(state.shapes.last, k));
+        }
+      }
+    }
     if (state.mirror) {
       canvas.drawLine(Offset(page.width / 2, 0),
           Offset(page.width / 2, page.height), faint..color = Colors.pink);
@@ -5344,7 +5689,22 @@ class _EditorPainter extends CustomPainter {
       } else {
         final h = state.handles;
         canvas.drawPath(Path()..addPolygon(h.sublist(0, 4), true), line);
-        if (!state.picked.any((i) => state.shapes[i].locked)) {
+        if (state.gradOn) {
+          final ends = state.gradientDots;
+          final colours = state.shapes[state.gradAt].stopList;
+          final from = ends.length == 2
+              ? ends.first
+              : state.shapes[state.gradAt].box.center;
+          canvas.drawLine(from, ends.last, line);
+          for (var i = 0; i < ends.length; i++) {
+            final colour = ends.length == 2 && i == 0
+                ? colours.first.$2
+                : colours.last.$2;
+            canvas.drawCircle(ends[i], 12 / z, white);
+            canvas.drawCircle(ends[i], 9 / z, Paint()..color = colour);
+            canvas.drawCircle(ends[i], 12 / z, line);
+          }
+        } else if (!state.picked.any((i) => state.shapes[i].locked)) {
           canvas.drawLine((h[0] + h[1]) / 2, h[4], line);
           for (final p in h) {
             dot(p);
