@@ -1,4 +1,4 @@
-// EDITOR FILE V30
+// EDITOR FILE V31
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -14,6 +14,7 @@ import 'export.dart';
 import 'extras.dart';
 import 'paint.dart';
 import 'textfx.dart';
+import 'logo.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -861,6 +862,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Set<int> picked = {};
   bool many = false;
   bool nodeMode = false;
+  int chosenPoint = -1; // the anchor last touched in point editing
   bool shift = false; // keep ratio / straight
   bool alt = false; // from center / drag a copy
   Set<int> dragSet = {};
@@ -1187,6 +1189,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (nodeMode) {
         node = shapes[picked.first].nodeAt(start, 22 / zoom);
         if (node != -1) {
+          chosenPoint =
+              shapes[picked.first].type == 'pen' ? node ~/ 3 : node;
           drag = 'node';
           return;
         }
@@ -1223,6 +1227,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
       nodeMode = shapes[i].hasNodes;
       node = nodeMode ? shapes[i].nodeAt(start, 22 / zoom) : -1;
       drag = node != -1 ? 'node' : 'move';
+      chosenPoint = node == -1
+          ? -1
+          : (shapes[i].type == 'pen' ? node ~/ 3 : node);
       return;
     }
     if (many) {
@@ -2488,6 +2495,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       choose('select');
       setState(() {
         direct = value;
+        chosenPoint = -1;
         if (!value || picked.length != 1) return;
         makeEditable(picked.first);
         nodeMode = shapes[picked.first].hasNodes;
@@ -2506,10 +2514,119 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.brush, 'Brush', () => choose('brush'), tool == 'brush'),
       ]);
 
+  void changePoint(String op) {
+    final x = withPoints(shapes[picked.first]);
+    final next = editPoint(x, chosenPoint, op);
+    if (next == null) {
+      message(chosenPoint < 0 ||
+              !identical(x, shapes[picked.first])
+          ? 'আগে একটি পয়েন্টে চাপ দিন'
+          : 'এই পয়েন্টে এটা করা যাবে না');
+      return;
+    }
+    change([...shapes]..[picked.first] = next);
+    setState(() {
+      if (op == 'add') {
+        // choose the new point
+        final count = next.type == 'pen'
+            ? next.points.length ~/ 3
+            : next.points.length;
+        final openEnd = !(next.type == 'poly' || next.closed) &&
+            chosenPoint >= count - 2;
+        if (!openEnd) chosenPoint++;
+      }
+      if (op == 'delete') chosenPoint = -1;
+    });
+  }
+
+  /// The buttons shown while points are being edited.
+  Widget pointBar() => Material(
+        color: _panel,
+        borderRadius: BorderRadius.circular(14),
+        child: Row(children: [
+          for (final (icon, label, op) in const [
+            (Icons.add_circle_outline, 'Add point', 'add'),
+            (Icons.remove_circle_outline, 'Remove', 'delete'),
+            (Icons.change_history, 'Corner', 'corner'),
+            (Icons.circle_outlined, 'Smooth', 'smooth'),
+          ])
+            Expanded(child: action(icon, label, () => changePoint(op))),
+        ]),
+      );
+
+  /// Put new shapes on the page and select them.
+  void place(List<Shape> made) {
+    final from = shapes.length;
+    change([...shapes, ...made]);
+    setState(() {
+      tool = 'select';
+      nodeMode = false;
+      many = false;
+      picked = {for (var i = from; i < shapes.length; i++) i};
+    });
+  }
+
+  void librarySheet(bool badges) {
+    sheet(
+        (c, _) => libraryGrid(badges, (name) {
+              Navigator.pop(c);
+              final middle = Offset(widget.width / 2, widget.height / 2);
+              final side = math.min(widget.width, widget.height);
+              place(badges
+                  ? badge(name, middle, side * 0.7, newGroup())
+                  : [
+                      libraryShape(
+                          name,
+                          Rect.fromCenter(
+                              center: middle,
+                              width: side * 0.4,
+                              height: side * 0.4),
+                          fill,
+                          line: stroke)
+                    ]);
+            }),
+        tall: true);
+  }
+
+  /// Equal gaps between objects. A group counts as one object.
+  Map<Object, List<int>> get units {
+    final out = <Object, List<int>>{};
+    for (final i in picked) {
+      if (shapes[i].locked) continue;
+      final g = shapes[i].group;
+      (out[g == 0 ? 'one$i' : g] ??= []).add(i);
+    }
+    return out;
+  }
+
+  void distribute(bool across) {
+    final list = units.values.toList();
+    final moves = spaceOut([
+      for (final unit in list)
+        () {
+          final r = unit
+              .map((i) => shapes[i].visual)
+              .reduce((a, b) => a.expandToInclude(b));
+          return across ? (r.left, r.width) : (r.top, r.height);
+        }()
+    ]);
+    final next = [...shapes];
+    for (var u = 0; u < list.length; u++) {
+      final d = across ? Offset(moves[u], 0) : Offset(0, moves[u]);
+      for (final i in list[u]) {
+        next[i] = next[i].shift(d);
+      }
+    }
+    change(next);
+  }
+
   void addMenu() => menu([
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.emoji_emotions_outlined, 'Sticker', addSticker, false),
         (Icons.file_open_outlined, 'SVG file', bringSvg, false),
+        (Icons.category_outlined, 'Shapes', () => librarySheet(false), false),
+        (Icons.workspace_premium_outlined, 'Badge', () => librarySheet(true),
+            false),
       ]);
 
   void combineMenu() {
@@ -2575,7 +2692,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (
           Icons.control_point,
           'Points',
-          () => setState(() => nodeMode = !nodeMode),
+          () => setState(() {
+                if (!nodeMode) makeEditable(picked.first);
+                nodeMode = !nodeMode;
+                chosenPoint = -1;
+              }),
           nodeMode
         ),
     ]);
@@ -3350,6 +3471,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
           button(Icons.align_vertical_center, 'Middle', () => align(4)),
           button(Icons.align_vertical_bottom, 'Bottom', () => align(5)),
         ]),
+        if (units.length >= 3)
+          Wrap(children: [
+            button(Icons.horizontal_distribute, 'Space ↔',
+                () => distribute(true)),
+            button(Icons.vertical_distribute, 'Space ↕',
+                () => distribute(false)),
+          ])
+        else
+          const Text('সমান ফাঁকের জন্য ৩টি বা বেশি জিনিস বাছুন'),
       ]);
 
       final arrange = Wrap(alignment: WrapAlignment.center, children: [
@@ -3971,6 +4101,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 right: 8,
                 bottom: picked.isEmpty ? 6 : 66,
                 child: floatingButtons()),
+            if (nodeMode && picked.length == 1 && penIndex == -1)
+              Positioned(left: 6, right: 6, top: 6, child: pointBar()),
             // lies over the canvas, so the canvas never changes size
             if (picked.isNotEmpty)
               Positioned(
@@ -4081,7 +4213,13 @@ class _EditorPainter extends CustomPainter {
       points(state.shapes[state.penIndex]);
     } else if (state.picked.isNotEmpty) {
       if (state.nodeMode) {
-        points(state.shapes[state.picked.first]);
+        final x = state.shapes[state.picked.first];
+        points(x);
+        final at = state.chosenPoint * (x.type == 'pen' ? 3 : 1);
+        if (at >= 0 && at < x.points.length) {
+          canvas.drawCircle(
+              turn(x.points[at], x.box.center, x.angle), 7 / z, solid);
+        }
       } else {
         final h = state.handles;
         canvas.drawPath(Path()..addPolygon(h.sublist(0, 4), true), line);
