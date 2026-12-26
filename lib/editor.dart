@@ -1,4 +1,4 @@
-// EDITOR FILE V36
+// EDITOR FILE V37
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -155,6 +155,7 @@ class Shape {
       {this.stroke = Colors.black,
       this.width = 3,
       this.text = '',
+      this.name = '',
       this.angle = 0,
       this.size = 80,
       this.closed = false,
@@ -201,6 +202,7 @@ class Shape {
       this.radial = false,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
   final int blend; // index in blendModes
+  final String name; // layer name the person gave, '' = none
   /// Pen shapes with holes or several parts (outlined letters):
   /// the number of the point where each further part starts.
   final List<int> breaks;
@@ -276,6 +278,7 @@ class Shape {
           Color? color2,
           bool noGradient = false,
           String? text,
+          String? name,
           double? width,
           double? angle,
           double? size,
@@ -333,6 +336,7 @@ class Shape {
           locked: locked ?? this.locked,
           bold: bold ?? this.bold,
           text: text ?? this.text,
+          name: name ?? this.name,
           kids: kids,
           op: op,
           source: source,
@@ -705,6 +709,7 @@ class Shape {
         'l': locked,
         'b': bold,
         'fn': font,
+        if (name.isNotEmpty) 'nm': name,
         'i': italic,
         'sh': shadow,
         'bl': blur,
@@ -755,6 +760,7 @@ class Shape {
       stroke: Color(j['k'] ?? (pencil ? j['c'] : 0xFF000000)),
       width: (j['w'] as num?)?.toDouble() ?? (pencil ? 8 : 3),
       text: j['x'] ?? '',
+      name: j['nm'] ?? '',
       angle: (j['a'] as num?)?.toDouble() ?? 0,
       size: (j['f'] as num?)?.toDouble() ?? 80,
       closed: j['z'] ?? false,
@@ -2427,23 +2433,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         () => picked = {for (var i = 0; i < moving.length; i++) at + i});
   }
 
-  Future<void> addSticker() async {
-    final pick = await showModalBottomSheet<String>(
-        context: context,
-        backgroundColor: _panel,
-        showDragHandle: true,
-        builder: (c) => GridView.count(
-              crossAxisCount: 6,
-              children: [
-                for (final s in stickers)
-                  InkWell(
-                      onTap: () => Navigator.pop(c, s),
-                      child: Center(
-                          child:
-                              Text(s, style: const TextStyle(fontSize: 30)))),
-              ],
-            ));
-    if (pick == null || !mounted) return;
+  void addSticker(String pick) {
     final side = widget.width / 4;
     final sticker = Shape('text',
         [Offset(widget.width / 2 - side / 2, widget.height / 2 - side / 2)],
@@ -2817,26 +2807,60 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
-  void librarySheet(bool badges) {
-    sheet(
-        (c, _) => libraryGrid(badges, (name) {
-              Navigator.pop(c);
-              final middle = Offset(widget.width / 2, widget.height / 2);
-              final side = math.min(widget.width, widget.height);
-              place(badges
-                  ? badge(name, middle, side * 0.7, newGroup())
-                  : [
-                      libraryShape(
-                          name,
-                          Rect.fromCenter(
-                              center: middle,
-                              width: side * 0.4,
-                              height: side * 0.4),
-                          fill,
-                          line: stroke)
-                    ]);
-            }),
-        tall: true);
+  /// Stickers, shapes and badges together, one tab for each.
+  void elementsSheet() {
+    sheet((c, _) {
+      final middle = Offset(widget.width / 2, widget.height / 2);
+      final side = math.min(widget.width, widget.height);
+      return DefaultTabController(
+        length: 3,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TabBar(labelColor: _orange, indicatorColor: _orange, tabs: const [
+            Tab(icon: Icon(Icons.emoji_emotions_outlined), text: 'Sticker'),
+            Tab(icon: Icon(Icons.category_outlined), text: 'Shapes'),
+            Tab(icon: Icon(Icons.workspace_premium_outlined), text: 'Badge'),
+          ]),
+          Flexible(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(c).height * 0.45,
+              child: TabBarView(children: [
+                GridView.count(
+                  crossAxisCount: 6,
+                  children: [
+                    for (final s in stickers)
+                      InkWell(
+                          onTap: () {
+                            Navigator.pop(c);
+                            addSticker(s);
+                          },
+                          child: Center(
+                              child: Text(s,
+                                  style: const TextStyle(fontSize: 30)))),
+                  ],
+                ),
+                libraryGrid(false, (name) {
+                  Navigator.pop(c);
+                  place([
+                    libraryShape(
+                        name,
+                        Rect.fromCenter(
+                            center: middle,
+                            width: side * 0.4,
+                            height: side * 0.4),
+                        fill,
+                        line: stroke)
+                  ]);
+                }),
+                libraryGrid(true, (name) {
+                  Navigator.pop(c);
+                  place(badge(name, middle, side * 0.7, newGroup()));
+                }),
+              ]),
+            ),
+          ),
+        ]),
+      );
+    }, tall: true);
   }
 
   /// Equal gaps between objects. A group counts as one object.
@@ -2873,11 +2897,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void addMenu() => menu('Add', [
         (Icons.image_outlined, 'Photo', addImage, false),
-        (Icons.emoji_emotions_outlined, 'Sticker', addSticker, false),
+        (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.file_open_outlined, 'SVG file', bringSvg, false),
-        (Icons.category_outlined, 'Shapes', () => librarySheet(false), false),
-        (Icons.workspace_premium_outlined, 'Badge', () => librarySheet(true),
-            false),
       ]);
 
   void combineMenu() {
@@ -3830,6 +3851,61 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
+  /// Holding a layer: change its name or delete it.
+  Future<void> layerOptions(int i, String shown) async {
+    final layer = shapes[i];
+    var name = shown;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Layer'),
+        content: TextFormField(
+          initialValue: shown,
+          maxLines: 1,
+          decoration: const InputDecoration(labelText: 'নাম'),
+          onChanged: (v) => name = v,
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.pop(c, 'delete'),
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Delete'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(c, 'rename'),
+            icon: const Icon(Icons.edit_outlined),
+            label: const Text('Save name'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    // the list may have changed while the box was open
+    final at = shapes.indexOf(layer);
+    if (at < 0) return;
+    if (choice == 'delete') {
+      setState(() {
+        picked = {};
+        nodeMode = false;
+      });
+      change([...shapes]..removeAt(at));
+    } else if (name.trim() != shown) {
+      change([...shapes]..[at] = layer.copy(name: name.trim()));
+    }
+  }
+
+  String layerName(int i) {
+    final s = shapes[i];
+    if (s.name.isNotEmpty) return s.name;
+    if (s.type == 'text') return s.text;
+    final kind = switch (s.type) {
+      'combo' => 'shape',
+      'clip' => 'mask',
+      _ => s.type,
+    };
+    return '$kind ${i + 1}${s.group != 0 ? '  (group)' : ''}';
+  }
+
   void showLayers() {
     sheet((c, setSheet) {
       void refresh(VoidCallback run) {
@@ -3869,18 +3945,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     child: CustomPaint(painter: _ThumbPainter(shapes[i]))),
               ]),
               title: Text(
-                shapes[i].type == 'text'
-                    ? shapes[i].text
-                    : '${shapes[i].type == 'combo'
-                        ? 'shape'
-                        : shapes[i].type == 'clip'
-                            ? 'mask'
-                            : shapes[i].type} '
-                        '${i + 1}'
-                        '${shapes[i].group != 0 ? '  (group)' : ''}',
+                layerName(i),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
+              onLongPress: () async {
+                await layerOptions(i, layerName(i));
+                if (c.mounted) setSheet(() {});
+              },
               onTap: () => refresh(() => setState(() {
                     tool = 'select';
                     picked = groupOf(i);
@@ -3937,6 +4009,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   // ---------------- screen ----------------
+
+  /// One line of the top menu: icon, name and a tick when it is on.
+  PopupMenuItem<String> menuRow(String value, IconData icon, String label,
+          [bool on = false]) =>
+      PopupMenuItem(
+        value: value,
+        child: Row(children: [
+          Icon(icon, size: 22, color: on ? _orange : Colors.white),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label)),
+          if (on) Icon(Icons.check, size: 20, color: _orange),
+        ]),
+      );
 
   void choose(String name) {
     setState(() {
@@ -4377,23 +4462,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
               });
             },
             itemBuilder: (_) => [
-              CheckedPopupMenuItem(
-                  value: 'ruler', checked: ruler, child: const Text('Ruler')),
-              CheckedPopupMenuItem(
-                  value: 'grid',
-                  checked: grid,
-                  child: const Text('Grid + Snap')),
-              CheckedPopupMenuItem(
-                  value: 'mirror',
-                  checked: mirror,
-                  child: const Text('Mirror')),
+              menuRow('ruler', Icons.straighten, 'Ruler', ruler),
+              menuRow('grid', Icons.grid_4x4, 'Grid + Snap', grid),
+              menuRow('mirror', Icons.flip, 'Mirror', mirror),
               const PopupMenuDivider(),
-              const PopupMenuItem(value: 'pages', child: Text('Artboard')),
-              const PopupMenuItem(
-                  value: 'versions', child: Text('Version history')),
-              PopupMenuItem(
-                  value: 'fit',
-                  child: Text('Fit screen (${(zoom * 100).round()}%)')),
+              menuRow('pages', Icons.dashboard_outlined, 'Artboard'),
+              menuRow('versions', Icons.history, 'Version history'),
+              menuRow('fit', Icons.fit_screen,
+                  'Fit screen (${(zoom * 100).round()}%)'),
             ],
           ),
         ],
