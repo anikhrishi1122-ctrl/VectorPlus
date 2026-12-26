@@ -1,4 +1,4 @@
-// EXPORT FILE V15
+// EXPORT FILE V16
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -229,6 +229,7 @@ Future<void> exportSvg(Doc d) async {
         ? 'stroke="${_hex(s.stroke)}" stroke-opacity="${s.stroke.a}" '
             'stroke-width="$width" '
             'stroke-linecap="round" stroke-linejoin="round"'
+            '${s.dash ? ' stroke-dasharray="${math.max(s.width, 2) * 2.5} ${math.max(s.width, 2) * 2.5}"' : ''}'
         : '';
     var fill = 'fill="${_hex(s.color)}" fill-opacity="${s.color.a}"';
     if (s.hasShadow) {

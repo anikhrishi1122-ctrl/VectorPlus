@@ -1,4 +1,4 @@
-// EDITOR FILE V18
+// EDITOR FILE V19
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -168,6 +168,7 @@ class Shape {
       this.lineHeight = 0,
       this.textAlign = 0,
       this.radius = 0,
+      this.dash = false,
       this.curve = 0,
       this.guide = const [],
       this.slide = 0,
@@ -180,6 +181,7 @@ class Shape {
       this.radial = false,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
   final int blend; // index in blendModes
+  final bool dash; // broken border line
   final double turnColor; // direction of the gradient, in degrees
   final bool radial;
 
@@ -256,6 +258,7 @@ class Shape {
           int? blend,
           double? turnColor,
           bool? radial,
+          bool? dash,
           Picture? picture,
           bool noPicture = false,
           Rect? crop}) =>
@@ -295,6 +298,7 @@ class Shape {
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
           radius: radius ?? this.radius,
+          dash: dash ?? this.dash,
           crop: crop ?? this.crop);
 
   bool get isLine =>
@@ -550,6 +554,7 @@ class Shape {
         'lh': lineHeight,
         'al': textAlign,
         'rd': radius,
+        'ds': dash,
         'cv': curve,
         'sl': slide,
         'fi': filter,
@@ -598,6 +603,7 @@ class Shape {
       spacing: (j['ls'] as num?)?.toDouble() ?? 0,
       lineHeight: (j['lh'] as num?)?.toDouble() ?? 0,
       textAlign: j['al'] ?? 0,
+      dash: j['ds'] ?? false,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
       curve: (j['cv'] as num?)?.toDouble() ?? 0,
@@ -680,9 +686,22 @@ const _shapeTools = {
   'oval': (Icons.circle_outlined, 'Circle'),
   'line': (Icons.horizontal_rule, 'Line'),
   'triangle': (Icons.change_history, 'Triangle'),
-  'polygon': (Icons.hexagon_outlined, 'Hexagon'),
+  'polygon': (Icons.hexagon_outlined, 'Polygon'),
   'star': (Icons.star_outline, 'Star'),
+  'arrow': (Icons.arrow_right_alt, 'Arrow'),
 };
+
+/// The same line, cut into pieces.
+Path _dashed(Path path, double w) {
+  final out = Path();
+  for (final m in path.computeMetrics()) {
+    for (var d = 0.0; d < m.length; d += w * 5) {
+      out.addPath(
+          m.extractPath(d, math.min(d + w * 2.5, m.length)), Offset.zero);
+    }
+  }
+  return out;
+}
 
 class CanvasScreen extends StatefulWidget {
   const CanvasScreen(this.width, this.height, {this.doc, super.key});
@@ -704,6 +723,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   String tool = 'select';
   String shapeTool = 'rect';
+  int sides = 6, tips = 5;
+  bool grid = false, mirror = false;
+  double get cell => widget.width / 20;
+  Offset onGrid(Offset p) => Offset(
+      (p.dx / cell).round() * cell, (p.dy / cell).round() * cell);
   Set<int> picked = {};
   bool many = false;
   bool nodeMode = false;
@@ -1091,6 +1115,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       widget.width / 2,
       widget.width,
       if (ruler) ...vGuides,
+      if (grid)
+        for (var v = cell; v < widget.width; v += cell) v,
       for (final o in others) ...[o.left, o.center.dx, o.right]
     ]);
     final (dy, y) = snapTo([
@@ -1102,6 +1128,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       widget.height / 2,
       widget.height,
       if (ruler) ...hGuides,
+      if (grid)
+        for (var v = cell; v < widget.height; v += cell) v,
       for (final o in others) ...[o.top, o.center.dy, o.bottom]
     ]);
     guideX = x;
@@ -1208,9 +1236,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       (i.isOdd ? inner : 1))
       ];
 
+  List<Offset> arrow(Offset a, Offset b) {
+    final v = b - a;
+    final len = v.distance;
+    if (len < 1) return [a, b, a];
+    final u = v / len, n = Offset(-u.dy, u.dx);
+    final neck = b - u * (len * 0.35);
+    final thin = n * (len * 0.07), wide = n * (len * 0.18);
+    return [
+      a + thin,
+      neck + thin,
+      neck + wide,
+      b,
+      neck - wide,
+      neck - thin,
+      a - thin
+    ];
+  }
+
   Shape make(Offset p) {
-    var d = p - start;
-    if (shift && tool == 'line') {
+    final snap = grid && tool != 'pencil';
+    final begin = snap ? onGrid(start) : start;
+    var d = (snap ? onGrid(p) : p) - begin;
+    if (shift && (tool == 'line' || tool == 'arrow')) {
       const step = math.pi / 4;
       d = Offset.fromDirection(
           (d.direction / step).round() * step, d.distance);
@@ -1221,16 +1269,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
       d = Offset(d.dx < 0 ? -side : side, d.dy < 0 ? -tall : tall);
     }
     final centered = alt && tool != 'pencil';
-    final from = centered ? start - d : start;
-    final to = start + d;
+    final from = centered ? begin - d : begin;
+    final to = begin + d;
     final r = Rect.fromPoints(from, to);
     final (type, points) = switch (tool) {
       'triangle' => (
           'poly',
           [r.topCenter, r.bottomRight, r.bottomLeft]
         ),
-      'polygon' => ('poly', ring(r, 6)),
-      'star' => ('poly', ring(r, 10, 0.45)),
+      'polygon' => ('poly', ring(r, sides)),
+      'star' => ('poly', ring(r, tips * 2, 0.45)),
+      'arrow' => ('poly', arrow(from, to)),
       _ => (tool, [from, to]),
     };
     return Shape(type, points, fill,
@@ -1295,12 +1344,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shapes = before;
       }
       final drawn = drag == 'draw' && shapes.length > before.length;
+      if (drawn && mirror) {
+        final centre = Offset(widget.width / 2, widget.height / 2);
+        shapes = [...shapes, shapes.last.flip(centre, true)];
+      }
       drag = '';
       commit(before);
       // select the new shape so it can be changed right away
       if (drawn && tool != 'pencil') {
         tool = 'select';
-        picked = {shapes.length - 1};
+        picked = {shapes.length - (mirror ? 2 : 1)};
       }
     });
   }
@@ -1705,9 +1758,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void pickShape() {
-    sheet((c, _) => Padding(
-          padding: const EdgeInsets.all(12),
-          child: Wrap(
+    sheet((c, setSheet) {
+      void update(VoidCallback f) {
+        setState(f);
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        children: [
+          Wrap(
             alignment: WrapAlignment.center,
             children: [
               for (final e in _shapeTools.entries)
@@ -1718,7 +1779,65 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 }, active: tool == e.key),
             ],
           ),
-        ));
+          _slider('Sides $sides', sides.toDouble(), 3, 12,
+              (v) => update(() => sides = v.round())),
+          _slider('Star $tips', tips.toDouble(), 3, 20,
+              (v) => update(() => tips = v.round())),
+          SwitchListTile(
+              title: const Text('Grid + Snap'),
+              value: grid,
+              onChanged: (v) => update(() => grid = v)),
+          SwitchListTile(
+              title: const Text('Mirror'),
+              value: mirror,
+              onChanged: (v) => update(() => mirror = v)),
+        ],
+      );
+    });
+  }
+
+  void repeatSheet() {
+    var count = 6;
+    sheet((c, setSheet) {
+      Widget button(IconData icon, String label, int way) =>
+          action(icon, label, () {
+            Navigator.pop(c);
+            repeat(count, way);
+          });
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        children: [
+          _slider('Total $count', count.toDouble(), 2, 24,
+              (v) => setSheet(() => count = v.round())),
+          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+            button(Icons.donut_large, 'Circle', 0),
+            button(Icons.more_horiz, 'Row', 1),
+            button(Icons.more_vert, 'Column', 2),
+          ]),
+        ],
+      );
+    });
+  }
+
+  /// way: 0 = around the page centre, 1 = to the right, 2 = downwards
+  void repeat(int count, int way) {
+    if (picked.isEmpty) return;
+    final chosen = [for (final i in picked.toList()..sort()) shapes[i]];
+    final r = chosen.map((s) => s.visual).reduce((a, b) => a.expandToInclude(b));
+    final centre = Offset(widget.width / 2, widget.height / 2);
+    final group = newGroup();
+    change([
+      ...shapes,
+      for (var k = 1; k < count; k++)
+        for (final x in chosen)
+          (way == 0
+                  ? x.spin(centre, k * 2 * math.pi / count)
+                  : x.shift(way == 1
+                      ? Offset((r.width + 20) * k, 0)
+                      : Offset(0, (r.height + 20) * k)))
+              .copy(group: x.group == 0 ? 0 : x.group + group * k)
+    ]);
   }
 
   Future<void> colorSheet([int open = 0]) async {
@@ -2422,6 +2541,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
         scrollDirection: Axis.horizontal,
         children: [
           action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
+          action(Icons.copy_all, 'Repeat', repeatSheet),
+          if (!const ['text', 'image', 'clip']
+              .contains(shapes[picked.first].type))
+            action(Icons.line_style, 'Dash', () {
+              final on = !shapes[picked.first].dash;
+              edit((x) => x.copy(
+                  dash: on, width: on && x.width == 0 ? 4 : x.width));
+            }, active: shapes[picked.first].dash),
           action(Icons.filter_drama_outlined, 'Shadow', shadowSheet,
               active: shapes[picked.first].hasShadow),
           action(Icons.auto_awesome, 'Effect', effectSheet),
@@ -2749,6 +2876,22 @@ class _EditorPainter extends CustomPainter {
     ArtPainter(state.shapes, -1).paint(canvas, page);
     canvas.restore();
 
+    final faint = Paint()
+      ..color = const Color(0x332196F3)
+      ..strokeWidth = 1 / z;
+    if (state.grid) {
+      for (var v = state.cell; v < page.width; v += state.cell) {
+        canvas.drawLine(Offset(v, 0), Offset(v, page.height), faint);
+      }
+      for (var v = state.cell; v < page.height; v += state.cell) {
+        canvas.drawLine(Offset(0, v), Offset(page.width, v), faint);
+      }
+    }
+    if (state.mirror) {
+      canvas.drawLine(Offset(page.width / 2, 0),
+          Offset(page.width / 2, page.height), faint..color = Colors.pink);
+    }
+
     final line = Paint()
       ..style = PaintingStyle.stroke
       ..color = _orange
@@ -2905,7 +3048,7 @@ class ArtPainter extends CustomPainter {
         }
         if (s.isLine || s.width > 0) {
           canvas.drawPath(
-              s.path,
+              s.dash ? _dashed(s.path, math.max(s.width, 2)) : s.path,
               Paint()
                 ..style = PaintingStyle.stroke
                 ..strokeCap = StrokeCap.round
