@@ -1,4 +1,4 @@
-// EDITOR FILE V44
+// EDITOR FILE V45
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -1226,7 +1226,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             ),
         ],
       );
-    }, tall: true);
+    });
   }
 
   void exportSheet() {
@@ -1239,8 +1239,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (c, _) => ExportPanel(doc, chosen, (note) {
               Navigator.pop(c);
               message(note);
-            }),
-        tall: true);
+            }));
   }
 
   void commit(List<Shape> old) {
@@ -3271,9 +3270,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   // ---------------- sheets ----------------
 
+  /// Every pop-up has the same size: about 35% of the screen, enough for
+  /// three rows of buttons. Less content makes it smaller, more scrolls.
+  double sheetHeight(BuildContext c) {
+    final screen = MediaQuery.sizeOf(c).height;
+    return math.min(screen * 0.6, math.max(290.0, screen * 0.36));
+  }
+
   /// One clean look for every pop-up.
-  Future<void> sheet(Widget Function(BuildContext, StateSetter) body,
-      {bool tall = false}) {
+  Future<void> sheet(Widget Function(BuildContext, StateSetter) body) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: _panel,
@@ -3295,9 +3300,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     overlayShape:
                         const RoundSliderOverlayShape(overlayRadius: 16))),
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                  maxHeight:
-                      MediaQuery.sizeOf(c).height * (tall ? 0.68 : 0.5)),
+              constraints: BoxConstraints(maxHeight: sheetHeight(c)),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3356,10 +3359,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ...items.where((e) => editGroup(e.$2) == g)
           ]
         : items;
-    // four even columns; five when that fills the rows exactly
-    final columns = shown.length < 4
-        ? shown.length
-        : (shown.length % 5 == 0 ? 5 : 4);
+    final scroll = ScrollController();
     Widget legend(int group, String label) => Padding(
           padding: const EdgeInsets.only(left: 10),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -3369,50 +3369,59 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 style: const TextStyle(fontSize: 11, color: Colors.white60)),
           ]),
         );
-    sheet((c, _) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: LayoutBuilder(builder: (c, limits) {
-            final wide = (limits.maxWidth / columns).floorToDouble();
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 4, bottom: 10),
-                  child: Row(children: [
-                    Text(tr(title),
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.bold)),
-                    Expanded(
-                      child: !grouped
-                          ? const SizedBox()
-                          : FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerRight,
-                              child: Row(children: [
-                                if (shown.any((e) => editGroup(e.$2) == 0))
-                                  legend(0, both('Content', 'ভেতরে')),
-                                legend(1, both('Form', 'আকৃতি')),
-                                legend(2, both('More', 'অন্যান্য')),
-                              ]),
-                            ),
-                    ),
-                  ]),
+    sheet((c, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // the title stays while the buttons scroll
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Row(children: [
+                Text(tr(title),
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.bold)),
+                Expanded(
+                  child: !grouped
+                      ? const SizedBox()
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Row(children: [
+                            if (shown.any((e) => editGroup(e.$2) == 0))
+                              legend(0, both('Content', 'ভেতরে')),
+                            legend(1, both('Form', 'আকৃতি')),
+                            legend(2, both('More', 'অন্যান্য')),
+                          ]),
+                        ),
                 ),
-                Wrap(runSpacing: 10, children: [
-                  for (final (icon, label, run, on) in shown)
-                    menuTile(
-                        icon,
-                        label,
-                        grouped ? groupColour(editGroup(label)) : _orange,
-                        on,
-                        wide, () {
-                      Navigator.pop(c);
-                      run();
-                    }),
-                ]),
-              ],
-            );
-          }),
+              ]),
+            ),
+            Flexible(
+              child: Scrollbar(
+                controller: scroll,
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  controller: scroll,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: LayoutBuilder(builder: (c, limits) {
+                    final wide = (limits.maxWidth / 5).floorToDouble();
+                    return Wrap(runSpacing: 10, children: [
+                      for (final (icon, label, run, on) in shown)
+                        menuTile(
+                            icon,
+                            label,
+                            grouped ? groupColour(editGroup(label)) : _orange,
+                            on,
+                            wide, () {
+                          Navigator.pop(c);
+                          run();
+                        }),
+                    ]);
+                  }),
+                ),
+              ),
+            ),
+          ],
         ));
   }
 
@@ -3581,7 +3590,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ),
         ]),
       );
-    }, tall: true);
+    });
   }
 
   /// Equal gaps between objects. A group counts as one object.
@@ -3709,7 +3718,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ]),
         ],
       );
-    }, tall: true);
+    });
   }
 
   /// The brand logo, a third of the page wide, in the middle.
@@ -4160,7 +4169,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         child: LayoutBuilder(builder: (context, limits) {
-          final wide = (limits.maxWidth / 4).floorToDouble();
+          final wide = (limits.maxWidth / 5).floorToDouble();
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -4278,7 +4287,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final x = shapes[picked.first];
       if (x.color2 != null) tab = x.radial ? 2 : 1;
     }
-    await sheet(tall: true, (c, setSheet) {
+    await sheet((c, setSheet) {
       final s = picked.isEmpty ? null : shapes[picked.first];
       final lineOnly = s?.isLine ?? false;
       void apply(VoidCallback defaults, Shape Function(Shape) action) {
@@ -4782,7 +4791,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setState(() => map((x) => x.type == 'text' ? action(x) : x));
         setSheet(() {});
       });
-    }, tall: true);
+    });
     if (mounted) setState(() => commit(old));
   }
 
@@ -5342,7 +5351,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setState(() => map(action));
         setSheet(() {});
       });
-    }, tall: true);
+    });
     if (mounted) setState(() => commit(old));
   }
 
@@ -5467,7 +5476,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setState(() => map(action));
         setSheet(() {});
       });
-    }, tall: true);
+    });
     if (mounted) setState(() => commit(old));
   }
 
@@ -5513,7 +5522,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           });
         }),
       );
-    }, tall: true);
+    });
     if (mounted) setState(() => commit(old));
   }
 
