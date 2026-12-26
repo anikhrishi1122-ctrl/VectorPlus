@@ -1,4 +1,4 @@
-// EDITOR FILE V42
+// EDITOR FILE V43
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -23,6 +23,7 @@ import 'look.dart';
 import 'templates.dart';
 import 'blur.dart';
 import 'outline.dart';
+import 'pathtools.dart';
 
 Color get _orange => look.accent;
 Color get _panel => look.panel;
@@ -1447,6 +1448,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     start = toCanvas(downAt);
     drag = '';
     if (picking != -1) return;
+    if (tool == 'knife' || tool == 'scissors') {
+      setState(() => trail.add(start));
+      return;
+    }
     if (tool == 'builder') {
       setState(() => builderTouch(start));
       return;
@@ -1666,6 +1671,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (!moved && (e.localPosition - downAt).distance < 6) return;
     moved = true;
     final p = toCanvas(e.localPosition);
+    if (tool == 'knife' || tool == 'scissors') {
+      setState(() => trail.add(p));
+      return;
+    }
     if (tool == 'builder') {
       setState(() => builderTouch(p));
       return;
@@ -1952,6 +1961,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     if (picking != -1) {
       pickColor(toCanvas(e.localPosition));
+      return;
+    }
+    if (tool == 'knife' || tool == 'scissors') {
+      if (e is PointerUpEvent) {
+        cutToolEnd();
+      } else {
+        setState(trail.clear);
+      }
       return;
     }
     if (tool == 'builder') {
@@ -2344,6 +2361,138 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   bool canEdit(Shape x) =>
       !x.locked && !const ['text', 'image', 'clip'].contains(x.type);
+
+  // ---------------- path tools ----------------
+
+  void startCutTool(String name) {
+    choose(name);
+    trail.clear();
+    message(name == 'knife'
+        ? both('Draw a line right across a shape to cut it',
+            'শেপের এপার থেকে ওপারে আঙুল টেনে কাটুন')
+        : both('Tap on the edge of a shape or on a line',
+            'শেপের কিনারা বা লাইনের উপর চাপ দিন'));
+  }
+
+  void cutToolEnd() {
+    if (trail.isEmpty) return;
+    final line = [trail.first];
+    for (final p in trail) {
+      if ((p - line.last).distance >= 4 / zoom) line.add(p);
+    }
+    final tap = trail.last;
+    trail.clear();
+    var done = false;
+    final next = [...shapes];
+    // from the top, so that new pieces do not disturb the numbers
+    for (var i = next.length - 1; i >= 0; i--) {
+      final x = next[i];
+      if (!canEdit(x) || x.hidden) continue;
+      final pieces = tool == 'knife'
+          ? knifeCut(x, line)
+          : scissorCut(x, tap, 24 / zoom);
+      if (pieces == null) continue;
+      next.replaceRange(i, i + 1, pieces);
+      done = true;
+      if (tool == 'scissors') break;
+    }
+    if (done) {
+      change(next);
+    } else {
+      setState(() {});
+      message(both('Nothing was cut. Turn text into outlines first',
+          'কিছু কাটা যায়নি। লেখা হলে আগে To Outline করুন'));
+    }
+  }
+
+  void joinPicked() {
+    final ids = picked.toList()..sort();
+    final a = shapes[ids[0]], b = shapes[ids[1]];
+    if (!canEdit(a) || !canEdit(b) || !a.isLine || !b.isLine) {
+      message(both('Join needs two open lines',
+          'Join করতে দুটি খোলা লাইন বাছুন'));
+      return;
+    }
+    change([...shapes]
+      ..[ids[0]] = joinLines(a, b)
+      ..removeAt(ids[1]));
+    setState(() => picked = {ids[0]});
+  }
+
+  void smoothSheet() {
+    var level = 4.0;
+    sheet((c, setSheet) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        _slider('Smooth ${level.round()}', level, 1, 10,
+            (v) => setSheet(() => level = v)),
+        FilledButton(
+            onPressed: () {
+              Navigator.pop(c);
+              change([
+                for (var i = 0; i < shapes.length; i++)
+                  picked.contains(i) && canEdit(shapes[i])
+                      ? smoothShape(shapes[i], level)
+                      : shapes[i]
+              ]);
+            },
+            child: Text(both('Apply', 'প্রয়োগ করুন'))),
+        const SizedBox(height: 12),
+      ]);
+    });
+  }
+
+  void offsetPathSheet() {
+    var far = 20.0;
+    sheet((c, setSheet) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        _slider('Distance ${far.round()}', far, -40, 80,
+            (v) => setSheet(() => far = v)),
+        Wrap(spacing: 12, children: [
+          for (final colour in const [
+            Colors.white,
+            Colors.black,
+            Colors.red,
+            Colors.yellow,
+            Colors.blue
+          ])
+            IconButton(
+                icon: const Icon(Icons.circle, size: 36),
+                color: colour,
+                onPressed: () {
+                  Navigator.pop(c);
+                  makeOffset(far, colour);
+                }),
+        ]),
+        const SizedBox(height: 12),
+      ]);
+    });
+  }
+
+  Future<void> makeOffset(double far, Color colour) async {
+    final from = shapes;
+    final made = <Shape, Shape>{};
+    for (final i in picked) {
+      if (!canEdit(from[i])) continue;
+      final o = await offsetPath(from[i], far, colour);
+      if (o != null) made[from[i]] = o;
+    }
+    // the page may have changed while the outline was being made
+    if (!mounted || !identical(from, shapes)) return;
+    if (made.isEmpty) {
+      message(both('Could not make an offset here. Turn text into outlines first',
+          'Offset করা গেল না। লেখা হলে আগে To Outline করুন'));
+      return;
+    }
+    change([
+      for (final x in shapes) ...[
+        // outside goes behind, inside goes on top
+        if (far >= 0 && made[x] != null) made[x]!,
+        x,
+        if (far < 0 && made[x] != null) made[x]!,
+      ]
+    ]);
+    setState(() => picked = {});
+  }
 
   void cutSheet() {
     var at = 0.5;
@@ -2994,7 +3143,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// 0 = what is inside, 1 = the outline's form, 2 = the rest.
   static int editGroup(String label) {
     if (const [
-      'Size', 'Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points' //
+      'Size', 'Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points', //
+      'Offset Path', 'Join', 'Smooth'
     ].contains(label)) {
       return 1;
     }
@@ -3132,6 +3282,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.edit, 'Pencil', () => choose('pencil'), tool == 'pencil'),
         (Icons.gesture, 'Pen', () => choose('pen'), tool == 'pen'),
         (Icons.brush, 'Brush', () => choose('brush'), tool == 'brush'),
+        (Icons.carpenter, 'Knife', () => startCutTool('knife'), tool == 'knife'),
+        (Icons.content_cut, 'Scissors', () => startCutTool('scissors'),
+            tool == 'scissors'),
       ]);
 
   void changePoint(String op) {
@@ -3768,6 +3921,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.format_paint, 'Paste style', pasteStyle, false),
       (Icons.content_cut, 'Cut', cutSheet, false),
       (Icons.filter_none, 'Offset', offsetSheet, false),
+      (Icons.motion_photos_on_outlined, 'Offset Path', offsetPathSheet, false),
+      if (picked.length == 2) (Icons.link, 'Join', joinPicked, false),
+      (Icons.auto_graph, 'Smooth', smoothSheet, false),
       (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
       (Icons.copy_all, 'Repeat', repeatSheet, false),
       if (const ['rect', 'image', 'poly'].contains(one?.type))
@@ -5473,6 +5629,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 ),
               ),
             ),
+            if (tool == 'knife' || tool == 'scissors')
+              Positioned(
+                top: 8,
+                left: 8,
+                child: FilledButton(
+                    onPressed: () => choose('select'),
+                    child: const Text('Done')),
+              ),
             if (tool == 'builder')
               Positioned(
                 top: 8,
@@ -5580,6 +5744,15 @@ class _EditorPainter extends CustomPainter {
               ..strokeWidth = 3 / z
               ..color = state.alt ? Colors.red : Colors.black);
       }
+    }
+
+    if (state.tool == 'knife' && state.trail.length > 1) {
+      canvas.drawPath(
+          Path()..addPolygon(state.trail, false),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2 / z
+            ..color = Colors.red);
     }
 
     final faint = Paint()

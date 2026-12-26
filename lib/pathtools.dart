@@ -1,0 +1,398 @@
+// PATH TOOLS V1: knife, scissors, join, smooth, offset path
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'editor.dart';
+
+/// Points along every part of a path.
+List<(List<Offset>, bool)> contoursOf(Path path) {
+  final out = <(List<Offset>, bool)>[];
+  for (final m in path.computeMetrics()) {
+    if (m.length < 0.5) continue;
+    final n = math.min(1500, math.max(8, (m.length / 2).ceil()));
+    final list = [
+      for (var i = 0; i <= n; i++)
+        m.getTangentForOffset(m.length * i / n)!.position
+    ];
+    if (m.isClosed) list.removeLast();
+    out.add((list, m.isClosed));
+  }
+  return out;
+}
+
+/// Douglas-Peucker: the numbers of the points worth keeping.
+List<int> _keep(List<Offset> p, int a, int b, double tol) {
+  final d = p[b] - p[a];
+  var far = a, best = 0.0;
+  for (var i = a + 1; i < b; i++) {
+    final v = p[i] - p[a];
+    final away = d.distance < 1e-6
+        ? v.distance
+        : (v.dx * d.dy - v.dy * d.dx).abs() / d.distance;
+    if (away > best) {
+      best = away;
+      far = i;
+    }
+  }
+  if (best <= tol) return [a, b];
+  return [..._keep(p, a, far, tol), ..._keep(p, far, b, tol).skip(1)];
+}
+
+/// Dense points to pen points (anchor, handle in, handle out).
+/// Sharp turns stay sharp, the rest becomes curves.
+List<Offset> fit(List<Offset> line, bool closed,
+    {double tol = 1.1, double sharp = 40}) {
+  if (line.length < 2) return [];
+  final p = closed ? [...line, line.first] : line;
+  final n = line.length;
+  bool corner(int i) {
+    if (!closed && (i == 0 || i == p.length - 1)) return true;
+    const k = 3;
+    final a = line[closed ? (i - k) % n : math.max(0, i - k)];
+    final b = line[closed ? (i + k) % n : math.min(n - 1, i + k)];
+    final u = p[i] - a, v = b - p[i];
+    if (u.distance < 1e-6 || v.distance < 1e-6) return false;
+    final turned = math.atan2(
+        u.dx * v.dy - u.dy * v.dx, u.dx * v.dx + u.dy * v.dy);
+    return turned.abs() > sharp * math.pi / 180;
+  }
+
+  // a closed outline is cut in two, so that both halves can be thinned
+  final keep = closed && p.length > 4
+      ? [
+          ..._keep(p, 0, p.length ~/ 2, tol),
+          ..._keep(p, p.length ~/ 2, p.length - 1, tol).skip(1)
+        ]
+      : _keep(p, 0, p.length - 1, tol);
+  if (closed) keep.removeLast();
+  final m = keep.length;
+  final out = <Offset>[];
+  for (var j = 0; j < m; j++) {
+    final i = keep[j], at = p[i];
+    var into = at, from = at;
+    if (!corner(i)) {
+      final a = p[keep[closed ? (j - 1) % m : math.max(0, j - 1)]];
+      final b = p[keep[closed ? (j + 1) % m : math.min(m - 1, j + 1)]];
+      final d = b - a;
+      if (d.distance > 1e-6) {
+        final way = d / d.distance;
+        into = at - way * ((at - a).distance / 3);
+        from = at + way * ((b - at).distance / 3);
+      }
+    }
+    out.addAll([at, into, from]);
+  }
+  return out;
+}
+
+/// A pen shape that keeps the colours and effects of [x].
+Shape penFrom(Shape x, List<List<Offset>> parts, bool closed) {
+  final j = x.toJson();
+  for (final k in ['ch', 'op', 'sf', 'rd', 'rs', 'bk', 'gd']) {
+    j.remove(k);
+  }
+  final starts = <int>[];
+  var count = 0;
+  for (final part in parts) {
+    if (count > 0) starts.add(count);
+    count += part.length ~/ 3;
+  }
+  j['t'] = 'pen';
+  j['z'] = closed;
+  j['a'] = 0.0;
+  if (starts.isNotEmpty) j['bk'] = starts;
+  if (!closed && !x.isLine) {
+    // an opened shape is a line: show it with its border or fill colour
+    if (x.width <= 0) j['k'] = x.color.toARGB32();
+    j['w'] = math.max(x.width, 4);
+  }
+  j['p'] = [
+    for (final part in parts)
+      for (final q in part) ...[q.dx, q.dy]
+  ];
+  return Shape.fromJson(
+      j, {if (x.picture != null) x.picture!.data: x.picture!});
+}
+
+// ---------- knife ----------
+
+Offset? _cross(Offset a, Offset b, Offset c, Offset d) {
+  final r = b - a, s = d - c;
+  final den = r.dx * s.dy - r.dy * s.dx;
+  if (den.abs() < 1e-9) return null;
+  final q = c - a;
+  final t = (q.dx * s.dy - q.dy * s.dx) / den;
+  final u = (q.dx * r.dy - q.dy * r.dx) / den;
+  return t >= 0 && t < 1 && u >= 0 && u <= 1 ? a + r * t : null;
+}
+
+/// The pieces of [x] after cutting along [knife], or null if not cut.
+List<Shape>? knifeCut(Shape x, List<Offset> knife) {
+  if (knife.length < 2) return null;
+  if (x.isLine) {
+    final out = <Shape>[];
+    var cut = false;
+    for (final (line, _) in contoursOf(x.worldPath)) {
+      var run = <Offset>[line.first];
+      for (var i = 1; i < line.length; i++) {
+        for (var k = 1; k < knife.length; k++) {
+          final at = _cross(line[i - 1], line[i], knife[k - 1], knife[k]);
+          if (at == null) continue;
+          cut = true;
+          run.add(at);
+          out.add(penFrom(x, [fit(run, false)], false));
+          run = [at];
+          break;
+        }
+        run.add(line[i]);
+      }
+      out.add(penFrom(x, [fit(run, false)], false));
+    }
+    return cut ? out : null;
+  }
+  // a very thin band along the knife is taken away
+  final left = <Offset>[], right = <Offset>[];
+  for (var i = 0; i < knife.length; i++) {
+    final d = knife[math.min(knife.length - 1, i + 1)] -
+        knife[math.max(0, i - 1)];
+    final side = d.distance < 1e-6
+        ? Offset.zero
+        : Offset(-d.dy, d.dx) / d.distance * 0.6;
+    left.add(knife[i] + side);
+    right.add(knife[i] - side);
+  }
+  final band = Path()..addPolygon([...left, ...right.reversed], true);
+  final whole = x.worldPath;
+  final rest = contoursOf(
+      Path.combine(PathOperation.difference, whole, band));
+  if (rest.length == contoursOf(whole).length) return null;
+
+  double area(List<Offset> p) {
+    var sum = 0.0;
+    for (var i = 0; i < p.length; i++) {
+      final a = p[i], b = p[(i + 1) % p.length];
+      sum += a.dx * b.dy - b.dx * a.dy;
+    }
+    return sum.abs();
+  }
+
+  final loops = [for (final (l, _) in rest) l]
+    ..sort((a, b) => area(b).compareTo(area(a)));
+  final paths = [for (final l in loops) Path()..addPolygon(l, true)];
+  // a loop inside an odd number of loops is a hole of the smallest one
+  final inside = [
+    for (var i = 0; i < loops.length; i++)
+      [
+        for (var k = 0; k < i; k++)
+          if (paths[k].contains(loops[i][0])) k
+      ]
+  ];
+  return [
+    for (var i = 0; i < loops.length; i++)
+      if (inside[i].length.isEven && area(loops[i]) > 4)
+        penFrom(x, [
+          fit(loops[i], true),
+          for (var k = i + 1; k < loops.length; k++)
+            if (inside[k].length.isOdd && inside[k].last == i)
+              fit(loops[k], true)
+        ], true)
+  ];
+}
+
+// ---------- scissors ----------
+
+/// Cuts [x] at the point of its outline nearest to [tap].
+List<Shape>? scissorCut(Shape x, Offset tap, double slack) {
+  final all = contoursOf(x.worldPath);
+  var part = -1, at = -1;
+  var best = slack;
+  for (var k = 0; k < all.length; k++) {
+    for (var i = 0; i < all[k].$1.length; i++) {
+      final d = (all[k].$1[i] - tap).distance;
+      if (d < best) {
+        best = d;
+        part = k;
+        at = i;
+      }
+    }
+  }
+  if (part == -1) return null;
+  final (line, closed) = all[part];
+  Shape open(List<Offset> l) => penFrom(x, [fit(l, false)], false);
+  if (closed) {
+    return [
+      open([...line.sublist(at), ...line.sublist(0, at + 1)]),
+      for (var k = 0; k < all.length; k++)
+        if (k != part)
+          penFrom(x, [fit(all[k].$1, all[k].$2)], all[k].$2)
+    ];
+  }
+  if (at < 2 || at > line.length - 3) return null;
+  return [
+    open(line.sublist(0, at + 1)),
+    open(line.sublist(at)),
+    for (var k = 0; k < all.length; k++)
+      if (k != part) open(all[k].$1)
+  ];
+}
+
+// ---------- join ----------
+
+/// The pen points of an open line, as they appear on the page.
+List<Offset> _penPoints(Shape x) {
+  if (x.type == 'pen' && x.breaks.isEmpty) {
+    final c = x.box.center;
+    return [for (final p in x.points) turn(p, c, x.angle)];
+  }
+  if (x.type == 'line') {
+    final c = x.box.center;
+    return [
+      for (final p in x.points)
+        for (var i = 0; i < 3; i++) turn(p, c, x.angle)
+    ];
+  }
+  return fit(contoursOf(x.worldPath).first.$1, false);
+}
+
+List<Offset> _backwards(List<Offset> p) => [
+      for (var i = p.length - 3; i >= 0; i -= 3) ...[p[i], p[i + 2], p[i + 1]]
+    ];
+
+/// Joins two open lines at their nearest ends.
+Shape joinLines(Shape a, Shape b) {
+  var p = _penPoints(a), q = _penPoints(b);
+  double gap(bool flipP, bool flipQ) =>
+      ((flipP ? p.first : p[p.length - 3]) -
+              (flipQ ? q[q.length - 3] : q.first))
+          .distance;
+  var best = (false, false);
+  for (final way in [(false, true), (true, false), (true, true)]) {
+    if (gap(way.$1, way.$2) < gap(best.$1, best.$2)) best = way;
+  }
+  if (best.$1) p = _backwards(p);
+  if (best.$2) q = _backwards(q);
+  final end = p.length - 3;
+  if ((p[end] - q.first).distance < 6) {
+    p = [...p.sublist(0, end + 2), q[2], ...q.sublist(3)];
+  } else {
+    p[end + 2] = p[end];
+    q[1] = q.first;
+    p = [...p, ...q];
+  }
+  final closed =
+      p.length > 6 && (p.first - p[p.length - 3]).distance < 12;
+  if (closed && (p.first - p[p.length - 3]).distance < 6) {
+    p[1] = p[p.length - 2];
+    p = p.sublist(0, p.length - 3);
+  }
+  return penFrom(a, [p], closed);
+}
+
+// ---------- smooth ----------
+
+/// [level] 1..10.
+Shape smoothShape(Shape x, double level) {
+  final parts = <List<Offset>>[];
+  var closed = !x.isLine;
+  for (final (line, isClosed) in contoursOf(x.worldPath)) {
+    closed = isClosed;
+    var p = line;
+    final n = p.length;
+    for (var pass = 0; pass < (level * level).round(); pass++) {
+      p = [
+        for (var i = 0; i < n; i++)
+          !isClosed && (i == 0 || i == n - 1)
+              ? p[i]
+              : (p[(i - 1) % n] + p[i] * 2 + p[(i + 1) % n]) / 4
+      ];
+    }
+    parts.add(fit(p, isClosed, tol: 0.6 + level * 0.35, sharp: 65));
+  }
+  return penFrom(x, parts, closed);
+}
+
+// ---------- offset path ----------
+
+/// A new outline [far] away from [x]: outside if above 0, inside if below.
+/// The shape is drawn as a small picture and its edge is followed.
+Future<Shape?> offsetPath(Shape x, double far, Color colour) async {
+  final path = x.worldPath;
+  final area = path.getBounds().inflate(math.max(0, far) + 4);
+  final k = math.min(2.0, 900 / math.max(1.0, area.longestSide));
+  final w = (area.width * k).ceil(), h = (area.height * k).ceil();
+  final record = ui.PictureRecorder();
+  final canvas = Canvas(record)
+    ..scale(k)
+    ..translate(-area.left, -area.top);
+  if (!x.isLine) canvas.drawPath(path, Paint()..color = Colors.black);
+  canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.0, far.abs() * 2)
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round
+        ..color = Colors.black
+        ..blendMode = far < 0 ? BlendMode.clear : BlendMode.srcOver);
+  final picture = record.endRecording();
+  final image = await picture.toImage(w, h);
+  final bytes = await image.toByteData();
+  picture.dispose();
+  image.dispose();
+  if (bytes == null) return null;
+  bool full(int px, int py) =>
+      px >= 0 &&
+      py >= 0 &&
+      px < w &&
+      py < h &&
+      bytes.getUint8((py * w + px) * 4 + 3) > 127;
+  final next = <int, List<int>>{};
+  final row = w + 1;
+  void edge(int x1, int y1, int x2, int y2) =>
+      (next[y1 * row + x1] ??= []).add(y2 * row + x2);
+  for (var py = 0; py < h; py++) {
+    for (var px = 0; px < w; px++) {
+      if (!full(px, py)) continue;
+      if (!full(px, py - 1)) edge(px, py, px + 1, py);
+      if (!full(px + 1, py)) edge(px + 1, py, px + 1, py + 1);
+      if (!full(px, py + 1)) edge(px + 1, py + 1, px, py + 1);
+      if (!full(px - 1, py)) edge(px, py + 1, px, py);
+    }
+  }
+  final parts = <List<Offset>>[];
+  while (next.isNotEmpty) {
+    var at = next.keys.first;
+    final loop = <Offset>[];
+    while (next[at] != null) {
+      loop.add(Offset((at % row) / k, (at ~/ row) / k) + area.topLeft);
+      final ends = next[at]!;
+      final to = ends.removeLast();
+      if (ends.isEmpty) next.remove(at);
+      at = to;
+    }
+    if (loop.length < 12) continue;
+    // take away the pixel steps
+    var p = loop;
+    for (var pass = 0; pass < 4; pass++) {
+      final n = p.length;
+      p = [
+        for (var i = 0; i < n; i++)
+          (p[(i - 1) % n] + p[i] * 2 + p[(i + 1) % n]) / 4
+      ];
+    }
+    parts.add(fit(p, true, tol: 0.8, sharp: 50));
+  }
+  if (parts.isEmpty) return null;
+  final j = penFrom(x, parts, true).toJson();
+  j.remove('c2');
+  j.remove('img');
+  j.addAll({
+    'c': colour.toARGB32(),
+    'k': colour.toARGB32(),
+    'w': 0.0,
+    'ds': 0,
+    'g': 0,
+    'gs': [],
+  });
+  return Shape.fromJson(j);
+}
