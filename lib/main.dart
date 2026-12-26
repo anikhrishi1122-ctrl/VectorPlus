@@ -1,4 +1,4 @@
-// VERSION 42
+// VERSION 43
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -30,6 +30,9 @@ Future<void> main() async {
       title: 'VectorPlus',
       debugShowCheckedModeBanner: false,
       theme: appTheme(),
+      // in immersive mode the empty strip left for the status bar is used too
+      builder: (context, child) => MediaQuery.removePadding(
+          context: context, removeTop: look.immersive, child: child!),
       home: const HomeScreen(),
     ),
   ));

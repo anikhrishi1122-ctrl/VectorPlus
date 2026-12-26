@@ -1,4 +1,4 @@
-// EDITOR FILE V47
+// EDITOR FILE V48
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -3335,11 +3335,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
   double sheetHeight(BuildContext c) {
     final screen = MediaQuery.sizeOf(c).height;
     final title = MediaQuery.textScalerOf(c).scale(14) * 1.5 + 10;
-    return math.min(screen * 0.6, 20 + title + threeRows + 12);
+    return math.min(screen * 0.6, 28 + title + threeRows + 12);
   }
 
-  /// One clean look for every pop-up.
+  /// Whether the pop-up being drawn has been pulled up to the full screen.
+  bool sheetFull = false;
+
+  /// One clean look for every pop-up. Pull its handle up for the full screen,
+  /// down to make it small again, and down once more to close it.
   Future<void> sheet(Widget Function(BuildContext, StateSetter) body) {
+    var full = false;
+    var pulled = 0.0;
     return showModalBottomSheet(
       context: context,
       backgroundColor: _panel,
@@ -3360,26 +3366,60 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         const RoundSliderThumbShape(enabledThumbRadius: 7),
                     overlayShape:
                         const RoundSliderOverlayShape(overlayRadius: 16))),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: sheetHeight(c)),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 32,
-                      height: 4,
-                      margin: const EdgeInsets.symmetric(vertical: 8),
-                      decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(2)),
+            child: Builder(builder: (inner) {
+              // the status bar's room is read from the editor, because the
+              // pop-up itself is not told about it
+              final most = MediaQuery.sizeOf(c).height -
+                  MediaQuery.paddingOf(context).top -
+                  MediaQuery.paddingOf(c).bottom -
+                  MediaQuery.viewInsetsOf(c).bottom -
+                  8;
+              sheetFull = full;
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                constraints: BoxConstraints(
+                    minHeight: full ? most : 0,
+                    maxHeight: full ? most : sheetHeight(c)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // the whole strip can be pulled, not only the small line
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart: (_) => pulled = 0,
+                      onVerticalDragUpdate: (d) => pulled += d.delta.dy,
+                      onVerticalDragEnd: (d) {
+                        final speed = d.primaryVelocity ?? 0;
+                        if (pulled < -20 || speed < -300) {
+                          setSheet(() => full = true);
+                        } else if (pulled > 20 || speed > 300) {
+                          if (full) {
+                            setSheet(() => full = false);
+                          } else {
+                            Navigator.pop(c);
+                          }
+                        }
+                      },
+                      child: SizedBox(
+                        height: 28,
+                        child: Center(
+                          child: Container(
+                            width: 32,
+                            height: 4,
+                            decoration: BoxDecoration(
+                                color: Colors.white24,
+                                borderRadius: BorderRadius.circular(2)),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                  Flexible(child: body(c, setSheet)),
-                ],
-              ),
-            ),
+                    Flexible(child: body(c, setSheet)),
+                  ],
+                ),
+              );
+            }),
           ),
         ),
         ),
@@ -3462,7 +3502,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 // outside the scroll, so a fourth row never peeps in
                 padding: const EdgeInsets.only(bottom: 12),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: threeRows),
+                  constraints: BoxConstraints(
+                      maxHeight: sheetFull ? double.infinity : threeRows),
                   child: Scrollbar(
                     controller: scroll,
                     thumbVisibility: true,
@@ -3628,7 +3669,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ]),
           Flexible(
             child: SizedBox(
-              height: MediaQuery.sizeOf(c).height * 0.45,
+              height: MediaQuery.sizeOf(c).height * (sheetFull ? 1 : 0.45),
               child: TabBarView(children: [
                 GridView.count(
                   crossAxisCount: 6,
