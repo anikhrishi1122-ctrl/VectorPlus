@@ -1,4 +1,4 @@
-// EXPORT FILE V18
+// EXPORT FILE V19
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -122,7 +122,12 @@ Future<String> saveToGallery(Doc d,
 Doc onlyShapes(Doc d, List<Shape> chosen) {
   final r = chosen
       .map((s) => s.visual.inflate(
-          s.width * 2 + s.outline + s.fx.spread + s.shadow + s.blur * 2))
+          s.width * 2 +
+          s.outline +
+          s.fx.spread +
+          s.shadow +
+          s.blur * 2 +
+          (s.deco.warp == 0 ? 0 : s.visual.longestSide * 0.7)))
       .reduce((a, b) => a.expandToInclude(b));
   return Doc(
       d.id,
@@ -365,7 +370,8 @@ Future<String> _fontStyles(Doc d) async {
 /// Curved text, photo text, text with FX and filtered photos go into the SVG as pictures.
 Future<(ui.Rect, String)> _bake(Shape s) async {
   final area =
-      s.box.inflate(s.outline + s.fx.spread + s.width + s.size * 0.2);
+      s.box.inflate(s.outline + s.fx.spread + s.width + s.size * 0.2 +
+          (s.deco.warp == 0 ? 0 : s.box.longestSide * 0.7));
   final k = math.min(2.0, 2048 / math.max(area.width, area.height));
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)

@@ -1,4 +1,4 @@
-// EDITOR FILE V32
+// EDITOR FILE V33
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -16,6 +16,7 @@ import 'paint.dart';
 import 'textfx.dart';
 import 'logo.dart';
 import 'versions.dart';
+import 'deco.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -171,6 +172,7 @@ class Shape {
       this.blur = 0,
       this.outline = 0,
       this.fx = const TextFx(),
+      this.deco = const Deco(),
       this.spacing = 0,
       this.lineHeight = 0,
       this.textAlign = 0,
@@ -233,6 +235,7 @@ class Shape {
   bool get bent => type == 'text' && (curve != 0 || guide.length > 1);
   bool get needsBake =>
       bent ||
+      deco.active ||
       (type == 'text' && (picture != null || fx.active)) ||
       (type == 'image' && photoFilter(this) != null);
   final Rect crop; // visible part of a photo, 0..1
@@ -240,6 +243,7 @@ class Shape {
   final double outline, spacing, lineHeight;
   final int textAlign;
   final TextFx fx; // more outlines, glow, 3D
+  final Deco deco; // warp and pattern
   final double radius; // round corners of boxes and photos
   final String font;
   final bool italic;
@@ -281,6 +285,7 @@ class Shape {
           double? blur,
           double? outline,
           TextFx? fx,
+          Deco? deco,
           double? spacing,
           double? lineHeight,
           int? textAlign,
@@ -340,6 +345,7 @@ class Shape {
           blur: blur ?? this.blur,
           outline: outline ?? this.outline,
           fx: fx ?? this.fx,
+          deco: deco ?? this.deco,
           spacing: spacing ?? this.spacing,
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
@@ -544,6 +550,7 @@ class Shape {
           size: newSize,
           outline: outline * k,
           fx: fx.scaled(k),
+          deco: deco.copy(size: deco.size * k),
           spacing: spacing * k,
           guide: [for (final g in guide) g * k],
           points: [anchor + (points[0] - anchor) * k]);
@@ -651,6 +658,7 @@ class Shape {
         'bl': blur,
         'ol': outline,
         if (fx.active) 'fx': fx.toJson(),
+        if (deco.active) 'de': deco.toJson(),
         'ls': spacing,
         'lh': lineHeight,
         'al': textAlign,
@@ -710,6 +718,7 @@ class Shape {
       blur: (j['bl'] as num?)?.toDouble() ?? 0,
       outline: (j['ol'] as num?)?.toDouble() ?? 0,
       fx: TextFx.fromJson(j['fx']),
+      deco: Deco.fromJson(j['de']),
       spacing: (j['ls'] as num?)?.toDouble() ?? 0,
       lineHeight: (j['lh'] as num?)?.toDouble() ?? 0,
       textAlign: j['al'] ?? 0,
@@ -2811,6 +2820,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu([
       (Icons.filter_drama_outlined, 'Shadow', shadowSheet, first.hasShadow),
       (Icons.auto_awesome, 'Effects', effectSheet, false),
+      (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
+      (Icons.palette_outlined, 'Recolor', recolorSheet, false),
       if (one?.type == 'image' || one?.picture != null)
         (Icons.auto_fix_high, 'Filter', filterSheet, false),
     ]);
@@ -2982,6 +2993,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
             ]),
             const SizedBox(height: 10),
             Palette(colour, paint),
+            ExpansionTile(
+                title: const Text('Ready palettes',
+                    style: TextStyle(fontSize: 13)),
+                tilePadding: EdgeInsets.zero,
+                shape: const Border(),
+                children: [paletteRows(onColour: paint)]),
             FutureBuilder<List<int>>(
               future: recentColours(),
               builder: (_, got) => Padding(
@@ -3874,6 +3891,63 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
+  Future<void> decoSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      return DecoPanel(shapes[picked.first], (action) {
+        setState(() => map(action));
+        setSheet(() {});
+      });
+    }, tall: true);
+    if (mounted) setState(() => commit(old));
+  }
+
+  /// Give everything selected the colours of a ready palette.
+  Future<void> recolorSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: paletteRows(onSet: (colours) {
+          // always from the colours before the panel was opened
+          final used = <int>[
+            for (final i in picked) ...[
+              if (!old[i].isLine && old[i].type != 'image')
+                old[i].color.toARGB32(),
+              if (old[i].color2 != null) old[i].color2!.toARGB32(),
+              if (old[i].type == 'text'
+                  ? old[i].outline > 0
+                  : old[i].isLine || old[i].width > 0)
+                old[i].stroke.toARGB32(),
+            ]
+          ];
+          final to = recolorMap(used, colours);
+          Color swap(Color v) => Color(to[v.toARGB32()] ?? v.toARGB32());
+          setState(() {
+            final next = [...shapes];
+            for (final i in picked) {
+              final x = old[i];
+              next[i] = x.copy(
+                  color: swap(x.color),
+                  color2: x.color2 == null ? null : swap(x.color2!),
+                  stroke: swap(x.stroke),
+                  stops: [
+                    for (var n = 0; n < x.stops.length; n += 2) ...[
+                      x.stops[n],
+                      swap(Color(x.stops[n + 1].toInt()))
+                          .toARGB32()
+                          .toDouble()
+                    ]
+                  ]);
+            }
+            shapes = next;
+          });
+        }),
+      );
+    }, tall: true);
+    if (mounted) setState(() => commit(old));
+  }
+
   Future<void> effectSheet() async {
     final old = shapes;
     await sheet((c, setSheet) {
@@ -4371,6 +4445,22 @@ class ArtPainter extends CustomPainter {
         canvas.saveLayer(null,
             Paint()..color = Color.fromRGBO(0, 0, 0, s.opacity));
       }
+      if (s.deco.warp != 0) {
+        final pad = s.width * 2 +
+            s.outline +
+            s.fx.spread +
+            (s.type == 'text' ? s.size * 0.2 : 2) +
+            (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0);
+        paintWarped(canvas, s.deco, s.box, s.box.inflate(pad),
+            (c) => drawContent(c, s));
+      } else {
+        drawContent(canvas, s);
+      }
+      if (s.opacity < 1) canvas.restore();
+      canvas.restore();
+  }
+
+  void drawContent(Canvas canvas, Shape s) {
       if (s.type == 'clip') {
         canvas.save();
         canvas.transform(s.mapping);
@@ -4404,6 +4494,9 @@ class ArtPainter extends CustomPainter {
               ..shader = s.shader;
           }
           canvas.drawPath(s.path, paint);
+          if (s.deco.pattern != 0) {
+            canvas.drawPath(s.path, patternPaint(s.deco));
+          }
         }
         if (s.isLine || s.width > 0) {
           final w = s.isLine ? math.max(s.width, 2).toDouble() : s.width;
@@ -4438,8 +4531,6 @@ class ArtPainter extends CustomPainter {
           }
         }
       }
-      if (s.opacity < 1) canvas.restore();
-      canvas.restore();
   }
 
   void drawPhoto(Canvas canvas, Shape s) {

@@ -1,8 +1,9 @@
-// TEXT FX FILE V2
+// TEXT FX FILE V3
 // More outlines, glow, 3D and word colours, with ready-made styles.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'deco.dart';
 import 'editor.dart';
 import 'paint.dart';
 
@@ -143,6 +144,9 @@ void paintText(Canvas canvas, Shape s, Offset at, Rect area) {
   }
   if (s.outline > 0) s.outlinePainter.paint(canvas, at);
   s.fillPainter(area).paint(canvas, at);
+  if (s.deco.pattern != 0) {
+    s.paintedWith(patternPaint(s.deco)).paint(canvas, at);
+  }
 }
 
 /// A ready-made style. Thickness numbers are for letters 100 high.
