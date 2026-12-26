@@ -98,6 +98,51 @@ jobs:
         run: |
           echo 'allprojects { tasks.configureEach { if (name.startsWith("lint")) enabled = false } }' >> android/build.gradle.kts
 
+      - name: Remember downloaded Android files
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-
+
+      - name: Download from a copy of Maven Central
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/mirror.gradle" <<'EOF'
+          // Maven Central often answers GitHub with "429 Too Many Requests".
+          // Google keeps a copy of it, so downloads go there first.
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+          // only changes the address of a repository that is already there
+          def swap = { repos ->
+              repos.configureEach { repo ->
+                  if (repo instanceof MavenArtifactRepository &&
+                          repo.url.toString().contains('repo.maven.apache.org')) {
+                      repo.url = mirror
+                  }
+              }
+          }
+
+          beforeSettings { settings ->
+              // build plugins: the copy is asked before the plugin portal
+              settings.pluginManagement.repositories {
+                  maven { url = mirror }
+                  google()
+                  gradlePluginPortal()
+              }
+              swap(settings.pluginManagement.repositories)
+              swap(settings.buildscript.repositories)
+              swap(settings.dependencyResolutionManagement.repositories)
+          }
+
+          allprojects {
+              swap(buildscript.repositories)
+              swap(repositories)
+          }
+          EOF
+
       - name: Build APK
         # try again later if a download server says "too many requests"
         run: |
