@@ -41,8 +41,17 @@ jobs:
       - name: Download fonts
         run: |
           mkdir -p fonts
+          # get the font files with git (raw downloads often answer "503")
+          REF=ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
+          git init -q /tmp/gf
+          git -C /tmp/gf remote add origin https://github.com/google/fonts
+          fetch() { git -C /tmp/gf fetch -q --depth 1 --filter=blob:none origin $REF; }
+          fetch || { sleep 60; fetch; } || { sleep 180; fetch; }
           get() {
-            curl -fsSL --retry 5 --retry-all-errors -o "fonts/$2" "https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/$1"
+            path=$(printf '%b' "${1//%/\\x}")
+            git -C /tmp/gf show "$REF:$path" > "fonts/$2" ||
+              { sleep 60; git -C /tmp/gf show "$REF:$path" > "fonts/$2"; }
+            test -s "fonts/$2"
           }
           get ofl/hindsiliguri/HindSiliguri-Regular.ttf HindSiliguri-Regular.ttf
           get ofl/hindsiliguri/HindSiliguri-Bold.ttf HindSiliguri-Bold.ttf
