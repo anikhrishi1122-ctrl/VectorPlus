@@ -1,4 +1,4 @@
-// EXPORT FILE V13
+// EXPORT FILE V14
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -139,6 +139,9 @@ Future<void> exportSvg(Doc d) async {
   void write(Shape s) {
     if (s.hidden) return;
     final r = s.box;
+    if (s.blend != 0) {
+      out.write('<g style="mix-blend-mode:${blendModes[s.blend].$2}">');
+    }
     final width = s.isLine ? math.max(s.width, 2) : s.width;
     final border = width > 0
         ? 'stroke="${_hex(s.stroke)}" stroke-opacity="${s.stroke.a}" '
@@ -160,11 +163,15 @@ Future<void> exportSvg(Doc d) async {
     final second = s.color2;
     if (second != null && !s.isLine) {
       final name = 'g${gradient++}';
-      out.write('<linearGradient id="$name">'
+      final tag = s.radial ? 'radialGradient' : 'linearGradient';
+      final how = s.radial
+          ? 'r="0.7"'
+          : 'gradientTransform="rotate(${s.turnColor} 0.5 0.5)"';
+      out.write('<$tag id="$name" $how>'
           '<stop offset="0" stop-color="${_hex(s.color)}" '
           'stop-opacity="${s.color.a}"/>'
           '<stop offset="1" stop-color="${_hex(second)}" '
-          'stop-opacity="${second.a}"/></linearGradient>');
+          'stop-opacity="${second.a}"/></$tag>');
       fill = 'fill="url(#$name)"';
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
@@ -249,6 +256,7 @@ Future<void> exportSvg(Doc d) async {
     }
     out.write('</g>');
     if (s.hasShadow) out.write('</g>');
+    if (s.blend != 0) out.write('</g>');
   }
 
   d.shapes.forEach(write);

@@ -1,4 +1,4 @@
-// EDITOR FILE V15
+// EDITOR FILE V16
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -72,6 +72,16 @@ class Picture {
 }
 
 /// family: (name shown, group). The files are added by build.yml.
+/// name shown, name in SVG, how Flutter mixes it
+const blendModes = [
+  ('Normal', 'normal', BlendMode.srcOver),
+  ('Multiply', 'multiply', BlendMode.multiply),
+  ('Screen', 'screen', BlendMode.screen),
+  ('Overlay', 'overlay', BlendMode.overlay),
+  ('Darken', 'darken', BlendMode.darken),
+  ('Lighten', 'lighten', BlendMode.lighten),
+];
+
 const builtInFonts = {
   '': ('Normal', 'Phone'),
   'serif': ('Serif', 'Phone'),
@@ -165,7 +175,21 @@ class Shape {
       this.bright = 0,
       this.contrast = 0,
       this.satur = 0,
+      this.blend = 0,
+      this.turnColor = 0,
+      this.radial = false,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
+  final int blend; // index in blendModes
+  final double turnColor; // direction of the gradient, in degrees
+  final bool radial;
+
+  Shader gradientIn(Rect r) => radial
+      ? RadialGradient(radius: 0.7, colors: [color, color2!]).createShader(r)
+      : LinearGradient(
+              colors: [color, color2!],
+              transform: GradientRotation(turnColor * math.pi / 180))
+          .createShader(r);
+
   final double curve, slide, bright, contrast, satur;
   final List<Offset> guide; // text on path, measured from points[0]
   final int filter;
@@ -229,6 +253,9 @@ class Shape {
           double? bright,
           double? contrast,
           double? satur,
+          int? blend,
+          double? turnColor,
+          bool? radial,
           Picture? picture,
           bool noPicture = false,
           Rect? crop}) =>
@@ -256,6 +283,9 @@ class Shape {
           bright: bright ?? this.bright,
           contrast: contrast ?? this.contrast,
           satur: satur ?? this.satur,
+          blend: blend ?? this.blend,
+          turnColor: turnColor ?? this.turnColor,
+          radial: radial ?? this.radial,
           font: font ?? this.font,
           italic: italic ?? this.italic,
           shadow: shadow ?? this.shadow,
@@ -270,9 +300,7 @@ class Shape {
   bool get isLine =>
       type == 'pencil' || type == 'line' || (type == 'pen' && !closed);
 
-  Shader? get shader => color2 == null
-      ? null
-      : LinearGradient(colors: [color, color2!]).createShader(box);
+  Shader? get shader => color2 == null ? null : gradientIn(box);
 
   TextPainter _layout(Paint? foreground) => TextPainter(
         text: TextSpan(
@@ -321,9 +349,7 @@ class Shape {
     }
     return _layout(color2 == null
         ? null
-        : (Paint()
-          ..shader =
-              LinearGradient(colors: [color, color2!]).createShader(area)));
+        : (Paint()..shader = gradientIn(area)));
   }
 
   late final Path path = _buildPath();
@@ -530,6 +556,9 @@ class Shape {
         'br': bright,
         'ct': contrast,
         'st': satur,
+        'bm': blend,
+        'gt': turnColor,
+        'gr': radial,
         'gd': [for (final g in guide) ...[g.dx, g.dy]],
         if (picture != null) 'img': picture!.data,
         if (crop != const Rect.fromLTRB(0, 0, 1, 1))
@@ -577,6 +606,9 @@ class Shape {
       bright: (j['br'] as num?)?.toDouble() ?? 0,
       contrast: (j['ct'] as num?)?.toDouble() ?? 0,
       satur: (j['st'] as num?)?.toDouble() ?? 0,
+      blend: j['bm'] ?? 0,
+      turnColor: (j['gt'] as num?)?.toDouble() ?? 0,
+      radial: j['gr'] ?? false,
       guide: [
         for (var i = 0; i < ((j['gd'] as List?)?.length ?? 0); i += 2)
           Offset((j['gd'][i] as num).toDouble(),
@@ -2315,6 +2347,42 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
+  Future<void> effectSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      void apply(Shape Function(Shape) action) {
+        setState(() => map(action));
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(16),
+        children: [
+          Wrap(spacing: 8, children: [
+            for (var i = 0; i < blendModes.length; i++)
+              ChoiceChip(
+                  label: Text(blendModes[i].$1),
+                  selected: s.blend == i,
+                  onSelected: (_) => apply((x) => x.copy(blend: i))),
+          ]),
+          if (s.color2 != null) ...[
+            SwitchListTile(
+                title: const Text('Round gradient'),
+                value: s.radial,
+                onChanged: (v) => apply((x) => x.copy(radial: v))),
+            if (!s.radial)
+              _slider('Angle', s.turnColor, 0, 360,
+                  (v) => apply((x) => x.copy(turnColor: v))),
+          ] else
+            const Text('Gradient বদলাতে আগে দ্বিতীয় রং দিন'),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
   Widget selectionBar() {
     final one = picked.length == 1 ? shapes[picked.first] : null;
     return SizedBox(
@@ -2325,6 +2393,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
           action(Icons.filter_drama_outlined, 'Shadow', shadowSheet,
               active: shapes[picked.first].hasShadow),
+          action(Icons.auto_awesome, 'Effect', effectSheet),
           action(Icons.library_add_check_outlined, 'Multi',
               () => setState(() => many = !many),
               active: many),
@@ -2727,6 +2796,9 @@ class ArtPainter extends CustomPainter {
 
   void drawWithShadow(Canvas canvas, Shape s) {
     if (s.hidden) return;
+    if (s.blend != 0) {
+      canvas.saveLayer(null, Paint()..blendMode = blendModes[s.blend].$3);
+    }
       if (s.hasShadow) {
         final sigma = s.blur / 2;
         canvas.saveLayer(
@@ -2741,6 +2813,7 @@ class ArtPainter extends CustomPainter {
         canvas.restore();
       }
     drawShape(canvas, s);
+    if (s.blend != 0) canvas.restore();
   }
 
   void drawShape(Canvas canvas, Shape s) {

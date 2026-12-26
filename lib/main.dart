@@ -1,4 +1,4 @@
-// VERSION 7
+// VERSION 8
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -28,6 +28,13 @@ Shape box(double l, double t, double r, double b, int color,
 Shape words(String text, double x, double y, double size, int color) =>
     Shape('text', [Offset(x, y)], Color(color), text: text, size: size);
 
+/// A line of Bangla in the middle of a 1080 wide page.
+Shape mid(String text, double y, double size, int color,
+    [String font = 'HindSiliguri']) {
+  final s = words(text, 0, y, size, color).copy(font: font, bold: true);
+  return s.shift(Offset((1080 - s.textPainter.width) / 2, 0));
+}
+
 class Template {
   const Template(this.name, this.w, this.h, this.build);
   final String name;
@@ -36,6 +43,47 @@ class Template {
 }
 
 final templates = [
+  Template(
+      'ঈদ',
+      1080,
+      1080,
+      () => [
+            box(0, 0, 1080, 1080, 0xFF0B5D4B),
+            box(390, 110, 690, 410, 0xFFFFD166, 'oval'),
+            box(470, 80, 750, 360, 0xFF0B5D4B, 'oval'),
+            mid('ঈদ মোবারক', 500, 160, 0xFFFFD166, 'Galada'),
+            mid('আপনার নাম', 780, 60, 0xFFFFFFFF),
+          ]),
+  Template(
+      'বৈশাখ',
+      1080,
+      1080,
+      () => [
+            box(0, 0, 1080, 1080, 0xFFFFF4E0),
+            box(240, 130, 840, 730, 0xFFD7263D, 'oval'),
+            mid('শুভ নববর্ষ', 340, 110, 0xFFFFFFFF, 'Galada'),
+            mid('পহেলা বৈশাখ', 830, 90, 0xFFD7263D),
+          ]),
+  Template(
+      'পূজা',
+      1080,
+      1080,
+      () => [
+            box(0, 0, 1080, 1080, 0xFFB3122E),
+            box(140, 140, 940, 940, 0x33FFD166, 'oval'),
+            mid('শুভ শারদীয়া', 420, 130, 0xFFFFD166, 'Galada'),
+            mid('আপনার নাম', 690, 60, 0xFFFFFFFF),
+          ]),
+  Template(
+      'অফার',
+      1080,
+      1080,
+      () => [
+            box(0, 0, 1080, 1080, 0xFFFFC83D),
+            mid('বিশেষ অফার', 160, 130, 0xFF1E1E22),
+            mid('৫০% ছাড়', 420, 200, 0xFFD7263D),
+            mid('দোকানের নাম ও ঠিকানা', 850, 60, 0xFF1E1E22),
+          ]),
   Template(
       'Poster',
       1080,
