@@ -293,11 +293,15 @@ String _hex(ui.Color c) =>
 String _curves(Shape s) {
   final p = s.points;
   String at(int i) => '${p[i].dx} ${p[i].dy}';
-  final d = StringBuffer('M ${at(0)}');
-  for (var i = 3; i < p.length; i += 3) {
-    d.write(' C ${at(i - 1)} ${at(i + 1)} ${at(i)}');
+  final d = StringBuffer();
+  for (final (from, to) in s.parts) {
+    final a = from * 3, b = to * 3;
+    d.write('M ${at(a)}');
+    for (var i = a + 3; i < b; i += 3) {
+      d.write(' C ${at(i - 1)} ${at(i + 1)} ${at(i)}');
+    }
+    if (s.closed) d.write(' C ${at(b - 1)} ${at(a + 1)} ${at(a)} Z ');
   }
-  if (s.closed) d.write(' C ${at(p.length - 1)} ${at(1)} ${at(0)} Z');
   return d.toString();
 }
 
@@ -456,7 +460,8 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
       final m = s.mapping;
       out.write('<g transform="matrix(${m[0]} 0 0 ${m[5]} ${m[12]} ${m[13]})">'
           '<clipPath id="$name">'
-          '<path d="${_outline(s.kids.last.worldPath)}"/></clipPath>'
+          '<path d="${_outline(s.kids.last.worldPath)}" '
+          'clip-rule="evenodd"/></clipPath>'
           '<g clip-path="url(#$name)">');
       s.kids.take(s.kids.length - 1).forEach(write);
       out.write('</g></g>');
@@ -514,7 +519,9 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
         const ['rect', 'oval', 'poly', 'pen', 'line', 'pencil', 'combo']
             .contains(s.type)) {
       final d = _outline(s.path);
-      if (!s.isLine) out.write('<path d="$d" $fill/>');
+      if (!s.isLine) {
+        out.write('<path d="$d" fill-rule="evenodd" $fill/>');
+      }
       if (s.profile > 0) {
         for (final part in profileShapes(s)) {
           final points = part.map((p) => '${p.dx},${p.dy}').join(' ');
@@ -541,7 +548,7 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
     } else if (s.type == 'poly' && s.radius > 0) {
       out.write('<path d="${_outline(s.path)}" $paint/>');
     } else if (s.type == 'pen') {
-      out.write('<path d="${_curves(s)}" $paint/>');
+      out.write('<path d="${_curves(s)}" fill-rule="evenodd" $paint/>');
     } else if (s.type == 'combo') {
       out.write('<path d="${_outline(s.path)}" fill-rule="evenodd" $paint/>');
     } else {

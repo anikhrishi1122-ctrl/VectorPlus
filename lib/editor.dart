@@ -1,4 +1,4 @@
-// EDITOR FILE V33
+// EDITOR FILE V34
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -17,6 +17,7 @@ import 'textfx.dart';
 import 'logo.dart';
 import 'versions.dart';
 import 'deco.dart';
+import 'outline.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -156,6 +157,7 @@ class Shape {
       this.angle = 0,
       this.size = 80,
       this.closed = false,
+      this.breaks = const [],
       this.color2,
       this.opacity = 1,
       this.group = 0,
@@ -198,6 +200,9 @@ class Shape {
       this.radial = false,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
   final int blend; // index in blendModes
+  /// Pen shapes with holes or several parts (outlined letters):
+  /// the number of the point where each further part starts.
+  final List<int> breaks;
   final int dash; // 0 solid, 1 dash, 2 long, 3 dots, 4 dash-dot
   final int join; // 0 round, 1 sharp, 2 bevel
   final double turnColor; // direction of the gradient, in degrees
@@ -276,6 +281,7 @@ class Shape {
           double? opacity,
           int? group,
           bool? closed,
+          List<int>? breaks,
           bool? hidden,
           bool? locked,
           bool? bold,
@@ -321,6 +327,7 @@ class Shape {
           opacity: opacity ?? this.opacity,
           group: group ?? this.group,
           closed: closed ?? this.closed,
+          breaks: breaks ?? this.breaks,
           hidden: hidden ?? this.hidden,
           locked: locked ?? this.locked,
           bold: bold ?? this.bold,
@@ -446,6 +453,14 @@ class Shape {
 
   late final Path path = _buildPath();
 
+  /// Each part of a pen shape, as (first point, end) numbers.
+  List<(int, int)> get parts {
+    final starts = [0, ...breaks, points.length ~/ 3];
+    return [
+      for (var i = 0; i + 1 < starts.length; i++) (starts[i], starts[i + 1])
+    ];
+  }
+
   Path get worldPath {
     final c = box.center;
     final cos = math.cos(angle), sin = math.sin(angle);
@@ -505,19 +520,25 @@ class Shape {
       }
       return p..close();
     }
-    p.moveTo(points[0].dx, points[0].dy);
     if (type == 'pen') {
       void curve(Offset a, Offset b, Offset end) =>
           p.cubicTo(a.dx, a.dy, b.dx, b.dy, end.dx, end.dy);
-      for (var i = 3; i < points.length; i += 3) {
-        curve(points[i - 1], points[i + 1], points[i]);
+      for (final (from, to) in parts) {
+        final s = from * 3, e = to * 3;
+        p.moveTo(points[s].dx, points[s].dy);
+        for (var i = s + 3; i < e; i += 3) {
+          curve(points[i - 1], points[i + 1], points[i]);
+        }
+        if (closed) {
+          curve(points[e - 1], points[s + 1], points[s]);
+          p.close();
+        }
       }
-      if (closed) {
-        curve(points.last, points[1], points[0]);
-        p.close();
-      }
+      // a part inside another part is a hole
+      if (breaks.isNotEmpty) p.fillType = PathFillType.evenOdd;
       return p;
     }
+    p.moveTo(points[0].dx, points[0].dy);
     for (final q in points) {
       p.lineTo(q.dx, q.dy);
     }
@@ -604,7 +625,8 @@ class Shape {
   bool get hasNodes =>
       !const ['text', 'pencil', 'combo', 'clip', 'image'].contains(type);
 
-  int nodeAt(Offset world, double slack) {
+  /// [chosen]: in outlined letters only this point shows its handles.
+  int nodeAt(Offset world, double slack, [int chosen = -1]) {
     if (!hasNodes) return -1;
     final p = turn(world, box.center, -angle);
     for (var i = 0; i < points.length; i++) {
@@ -612,6 +634,7 @@ class Shape {
       if ((points[i] - p).distance < slack) return i;
     }
     for (var i = 0; i < points.length; i++) {
+      if (breaks.isNotEmpty && i ~/ 3 != chosen) continue;
       if ((points[i] - p).distance < slack) return i;
     }
     return -1;
@@ -629,8 +652,20 @@ class Shape {
       }
     } else {
       final anchor = list[i - i % 3];
+      final other = i % 3 == 1 ? i + 1 : i - 1;
+      final a = list[i] - anchor, b = list[other] - anchor;
       list[i] = local;
-      list[i % 3 == 1 ? i + 1 : i - 1] = anchor * 2 - local;
+      if (breaks.isEmpty) {
+        list[other] = anchor * 2 - local;
+      } else {
+        // outlined letters: corners stay corners, smooth points stay smooth
+        final smooth = a.dx * b.dx + a.dy * b.dy <
+            -0.94 * a.distance * b.distance;
+        final d = local - anchor;
+        if (smooth && d.distance > 0) {
+          list[other] = anchor - d / d.distance * b.distance;
+        }
+      }
     }
     final next = copy(points: list);
     final k = box.center - next.box.center;
@@ -646,6 +681,7 @@ class Shape {
         'a': angle,
         'f': size,
         'z': closed,
+        if (breaks.isNotEmpty) 'bk': breaks,
         if (color2 != null) 'c2': color2!.toARGB32(),
         'o': opacity,
         'g': group,
@@ -706,6 +742,7 @@ class Shape {
       angle: (j['a'] as num?)?.toDouble() ?? 0,
       size: (j['f'] as num?)?.toDouble() ?? 80,
       closed: j['z'] ?? false,
+      breaks: [for (final v in j['bk'] ?? []) v as int],
       color2: j['c2'] == null ? null : Color(j['c2']),
       opacity: (j['o'] as num?)?.toDouble() ?? 1,
       group: j['g'] ?? 0,
@@ -1299,7 +1336,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void selectDown() {
     if (picked.isNotEmpty) {
       if (nodeMode) {
-        node = shapes[picked.first].nodeAt(start, 22 / zoom);
+        node = shapes[picked.first].nodeAt(start, 22 / zoom, chosenPoint);
         if (node != -1) {
           chosenPoint =
               shapes[picked.first].type == 'pen' ? node ~/ 3 : node;
@@ -1768,6 +1805,41 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ],
       );
     });
+  }
+
+  /// Text becomes curves that Direct Select can edit.
+  /// The text itself stays in Layers, hidden.
+  Future<void> textToOutline() async {
+    final text = shapes[picked.first];
+    if (text.locked) return;
+    if (text.picture != null || text.deco.pattern != 0) {
+      message('আগে Photo fill / Pattern সরিয়ে নিন');
+      return;
+    }
+    try {
+      final made =
+          await outlineText(text, text.group == 0 ? newGroup() : text.group);
+      if (!mounted) return;
+      final i = shapes.indexOf(text); // it may have changed meanwhile
+      if (i == -1) return;
+      if (made.isEmpty) {
+        message('Outline করার মতো কিছু পাওয়া যায়নি');
+        return;
+      }
+      change([...shapes]
+        ..[i] = text.copy(hidden: true, group: 0)
+        ..insertAll(i + 1, made));
+      setState(() {
+        nodeMode = false;
+        chosenPoint = -1;
+        picked = {for (var n = 0; n < made.length; n++) i + 1 + n};
+      });
+      message(text.fx.glow > 0 || text.fx.depth > 0
+          ? 'Outline হয়েছে (Glow/3D বাদ)। আসল লেখা Layers-এ লুকানো আছে'
+          : 'Outline হয়েছে। আসল লেখা Layers-এ লুকানো আছে');
+    } catch (_) {
+      if (mounted) message('এই লেখা Outline করা গেল না');
+    }
   }
 
   Future<void> bringSvg() async {
@@ -2794,6 +2866,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         if (one?.picture != null)
           (Icons.auto_fix_high, 'Trace', traceSheet, false),
       ],
+      if (one?.type == 'text')
+        (Icons.polyline, 'To Outline', textToOutline, false),
       (Icons.content_cut, 'Cut', cutSheet, false),
       (Icons.filter_none, 'Offset', offsetSheet, false),
       (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
@@ -4347,7 +4421,18 @@ class _EditorPainter extends CustomPainter {
     void points(Shape s) {
       final c = s.box.center;
       Offset at(int i) => turn(s.points[i], c, s.angle);
+      // outlined letters have many points: smaller dots, and handles
+      // only on the point that was touched
+      final many = s.breaks.isNotEmpty;
       for (var i = 0; i < s.points.length; i++) {
+        if (many) {
+          if (i % 3 != 0 && i ~/ 3 != state.chosenPoint) continue;
+          if (i % 3 == 0) {
+            canvas.drawCircle(at(i), 4 / z, white);
+            canvas.drawCircle(at(i), 4 / z, line);
+            continue;
+          }
+        }
         if (s.type == 'pen' && i % 3 != 0) {
           final anchor = i - i % 3;
           if (s.points[i] == s.points[anchor]) continue;

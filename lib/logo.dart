@@ -72,6 +72,7 @@ List<double> spaceOut(List<(double, double)> items) {
 /// Gives null when that cannot be done.
 Shape? editPoint(Shape x, int at, String op) {
   if (!const ['poly', 'pen', 'line', 'pencil'].contains(x.type)) return null;
+  if (x.breaks.isNotEmpty) return _editPart(x, at, op);
   final bezier = x.type == 'pen';
   final closed = x.type == 'poly' || (bezier && x.closed);
   var list = <Node>[
@@ -112,6 +113,34 @@ Shape? editPoint(Shape x, int at, String op) {
   // keep a turned shape in its place
   final k = x.box.center - next.box.center;
   return next.shift(k - turn(k, Offset.zero, x.angle));
+}
+
+/// The same, inside one part of outlined letters.
+Shape? _editPart(Shape x, int at, String op) {
+  if (at < 0) return null;
+  for (final (from, to) in x.parts) {
+    if (at >= to) continue;
+    // edit this part alone, then put it back
+    final j = x.toJson()
+      ..remove('bk')
+      ..['a'] = 0.0
+      ..['p'] = [
+        for (final q in x.points.sublist(from * 3, to * 3)) ...[q.dx, q.dy]
+      ];
+    final part = editPoint(Shape.fromJson(j), at - from, op);
+    if (part == null) return null;
+    final grown = part.points.length ~/ 3 - (to - from);
+    final next = x.copy(points: [
+      ...x.points.sublist(0, from * 3),
+      ...part.points,
+      ...x.points.sublist(to * 3),
+    ], breaks: [
+      for (final b in x.breaks) b >= to ? b + grown : b
+    ]);
+    final k = x.box.center - next.box.center;
+    return next.shift(k - turn(k, Offset.zero, x.angle));
+  }
+  return null;
 }
 
 List<Offset> _ring(int n, [double inner = 1]) => [
