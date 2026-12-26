@@ -1,4 +1,4 @@
-// EDITOR FILE V45
+// EDITOR FILE V46
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -3270,11 +3270,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   // ---------------- sheets ----------------
 
-  /// Every pop-up has the same size: about 35% of the screen, enough for
-  /// three rows of buttons. Less content makes it smaller, more scrolls.
+  /// Three rows of buttons (each 64 high) and the two gaps between them.
+  static const threeRows = 3 * 64.0 + 2 * 10.0;
+
+  /// Every pop-up has the same size: handle, title, three rows of buttons and
+  /// the space below. Less content makes it smaller, more scrolls.
   double sheetHeight(BuildContext c) {
     final screen = MediaQuery.sizeOf(c).height;
-    return math.min(screen * 0.6, math.max(290.0, screen * 0.36));
+    final title = MediaQuery.textScalerOf(c).scale(14) * 1.5 + 10;
+    return math.min(screen * 0.6, 20 + title + threeRows + 12);
   }
 
   /// One clean look for every pop-up.
@@ -3397,27 +3401,42 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ]),
             ),
             Flexible(
-              child: Scrollbar(
-                controller: scroll,
-                thumbVisibility: true,
-                child: SingleChildScrollView(
-                  controller: scroll,
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: LayoutBuilder(builder: (c, limits) {
-                    final wide = (limits.maxWidth / 5).floorToDouble();
-                    return Wrap(runSpacing: 10, children: [
-                      for (final (icon, label, run, on) in shown)
-                        menuTile(
-                            icon,
-                            label,
-                            grouped ? groupColour(editGroup(label)) : _orange,
-                            on,
-                            wide, () {
-                          Navigator.pop(c);
-                          run();
-                        }),
-                    ]);
-                  }),
+              child: Padding(
+                // outside the scroll, so a fourth row never peeps in
+                padding: const EdgeInsets.only(bottom: 12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: threeRows),
+                  child: Scrollbar(
+                    controller: scroll,
+                    thumbVisibility: true,
+                    child: SingleChildScrollView(
+                      controller: scroll,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: LayoutBuilder(builder: (c, limits) {
+                        final wide = (limits.maxWidth / 5).floorToDouble();
+                        return SizedBox(
+                          width: limits.maxWidth,
+                          child: Wrap(
+                              alignment: WrapAlignment.center,
+                              runSpacing: 10,
+                              children: [
+                                for (final (icon, label, run, on) in shown)
+                                  menuTile(
+                                      icon,
+                                      label,
+                                      grouped
+                                          ? groupColour(editGroup(label))
+                                          : _orange,
+                                      on,
+                                      wide, () {
+                                    Navigator.pop(c);
+                                    run();
+                                  }),
+                              ]),
+                        );
+                      }),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -4186,7 +4205,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     style: const TextStyle(
                         fontSize: 11, color: Colors.white54)),
               ),
-              Wrap(runSpacing: 10, children: [
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                    alignment: WrapAlignment.center,
+                    runSpacing: 10,
+                    children: [
                 for (final e in _shapeTools.entries)
                   if (e.key != 'brush')
                     // lines in one colour, closed shapes in the other
@@ -4204,7 +4228,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         Navigator.pop(c);
                       }
                     }),
-              ]),
+              ])),
               if (sided) ...[
                 const SizedBox(height: 12),
                 Container(

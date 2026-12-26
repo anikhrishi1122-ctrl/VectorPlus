@@ -378,17 +378,30 @@ class _TextFxPanelState extends State<TextFxPanel> {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+          // five equal columns, always in one row
+          Row(children: [
             for (final (i, name)
                 in const ['Preset', 'Outline', 'Glow', '3D', 'Words']
                 .indexed)
-              ChoiceChip(
-                  label: Text(name),
-                  selected: tab == i,
-                  onSelected: (_) => setState(() {
-                        tab = i;
-                        open = '';
-                      })),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: ChoiceChip(
+                      // the filled colour shows the choice; a tick needs room
+                      showCheckmark: false,
+                      padding: EdgeInsets.zero,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                      label: SizedBox(
+                          width: double.infinity,
+                          child: FittedBox(
+                              fit: BoxFit.scaleDown, child: Text(name))),
+                      selected: tab == i,
+                      onSelected: (_) => setState(() {
+                            tab = i;
+                            open = '';
+                          })),
+                ),
+              ),
           ]),
           const SizedBox(height: 12),
           ...[presets, outlines, glow, depth, words][tab](),
