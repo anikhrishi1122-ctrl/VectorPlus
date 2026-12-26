@@ -1,4 +1,4 @@
-// EDITOR FILE V16
+// EDITOR FILE V17
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -1439,6 +1439,33 @@ class _CanvasScreenState extends State<CanvasScreen> {
         () => picked = {for (var i = 0; i < moving.length; i++) at + i});
   }
 
+  Future<void> addSticker() async {
+    final pick = await showModalBottomSheet<String>(
+        context: context,
+        builder: (c) => GridView.count(
+              crossAxisCount: 6,
+              children: [
+                for (final s in stickers)
+                  InkWell(
+                      onTap: () => Navigator.pop(c, s),
+                      child: Center(
+                          child:
+                              Text(s, style: const TextStyle(fontSize: 30)))),
+              ],
+            ));
+    if (pick == null || !mounted) return;
+    final side = widget.width / 4;
+    final sticker = Shape('text',
+        [Offset(widget.width / 2 - side / 2, widget.height / 2 - side / 2)],
+        const Color(0xFF000000), const Color(0xFF000000), 0,
+        text: pick, size: side);
+    change([...shapes, sticker]);
+    setState(() {
+      tool = 'select';
+      picked = {shapes.length - 1};
+    });
+  }
+
   Future<void> addImage() async {
     try {
       final file = await ImagePicker().pickImage(
@@ -1743,6 +1770,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
             selected: {part},
             onSelectionChanged: (v) => setSheet(() => part = v.first),
           ),
+          const SizedBox(height: 12),
+          Palette(current, paint),
           const SizedBox(height: 12),
           Wrap(
             spacing: 10,
@@ -2454,6 +2483,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         action(Icons.title, 'Text', () => choose('text'),
             active: tool == 'text'),
         action(Icons.image_outlined, 'Photo', addImage),
+        action(Icons.emoji_emotions_outlined, 'Sticker', addSticker),
       ],
     );
   }
@@ -2606,9 +2636,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
               if (v == 'x4') exportPng(doc, scale: 4);
               if (v == 'clear') exportPng(doc, transparent: true);
               if (v == 'svg') exportSvg(doc);
+              if (v == 'jpg') exportJpg(doc);
+              if (v == 'pdf') exportPdf(doc);
+              if (v == 'gallery') {
+                saveToGallery(doc).then((note) {
+                  if (mounted) message(note);
+                });
+              }
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'png', child: Text('Export PNG')),
+              PopupMenuItem(value: 'gallery', child: Text('Save to Gallery')),
+              PopupMenuItem(value: 'jpg', child: Text('Export JPG')),
+              PopupMenuItem(value: 'pdf', child: Text('Export PDF')),
               PopupMenuItem(value: 'x2', child: Text('PNG, 2x size')),
               PopupMenuItem(value: 'x4', child: Text('PNG, 4x size')),
               PopupMenuItem(

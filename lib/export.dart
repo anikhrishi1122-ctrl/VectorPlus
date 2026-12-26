@@ -1,9 +1,12 @@
-// EXPORT FILE V14
+// EXPORT FILE V15
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:gal/gal.dart';
+import 'package:image/image.dart' as img;
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 
@@ -14,18 +17,97 @@ Future<void> _share(Uint8List bytes, String name, String mime) async {
   ));
 }
 
-Future<void> exportPng(Doc d,
-    {bool transparent = false, double scale = 1}) async {
+Future<ui.Image> _render(Doc d, double scale, bool transparent) {
   // very large pictures can crash a phone, so stop at 8192 px
   final k = math.min(scale, 8192 / math.max(d.w, d.h));
   final recorder = ui.PictureRecorder();
   ArtPainter(d.shapes, -1, background: !transparent)
       .paint(ui.Canvas(recorder)..scale(k), ui.Size(d.w, d.h));
-  final image =
-      await recorder.endRecording().toImage((d.w * k).toInt(), (d.h * k).toInt());
+  return recorder
+      .endRecording()
+      .toImage((d.w * k).toInt(), (d.h * k).toInt());
+}
+
+Future<Uint8List> _png(ui.Image image) async {
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  await _share(
-      data!.buffer.asUint8List(), 'VectorPlus_${d.id}.png', 'image/png');
+  return data!.buffer.asUint8List();
+}
+
+Uint8List _encodeJpg((ByteData, int, int) job) =>
+    img.encodeJpg(
+        img.Image.fromBytes(
+            width: job.$2,
+            height: job.$3,
+            bytes: job.$1.buffer,
+            numChannels: 4),
+        quality: 92);
+
+Future<Uint8List> _jpg(ui.Image image) async {
+  final data = await image.toByteData();
+  return compute(_encodeJpg, (data!, image.width, image.height));
+}
+
+Future<void> exportPng(Doc d,
+    {bool transparent = false, double scale = 1}) async {
+  final bytes = await _png(await _render(d, scale, transparent));
+  await _share(bytes, 'VectorPlus_${d.id}.png', 'image/png');
+}
+
+Future<void> exportJpg(Doc d) async {
+  final bytes = await _jpg(await _render(d, 1, false));
+  await _share(bytes, 'VectorPlus_${d.id}.jpg', 'image/jpeg');
+}
+
+/// A one page PDF that holds the design as a sharp JPG.
+Future<void> exportPdf(Doc d) async {
+  final image = await _render(d, 2, false);
+  final jpg = await _jpg(image);
+  final w = d.w * 0.75, h = d.h * 0.75;
+  final out = <int>[...'%PDF-1.4\n'.codeUnits];
+  final starts = <int>[];
+  void object(String head, [List<int>? stream]) {
+    starts.add(out.length);
+    out.addAll('${starts.length} 0 obj\n$head\n'.codeUnits);
+    if (stream != null) {
+      out.addAll('stream\n'.codeUnits);
+      out.addAll(stream);
+      out.addAll('\nendstream\n'.codeUnits);
+    }
+    out.addAll('endobj\n'.codeUnits);
+  }
+
+  object('<< /Type /Catalog /Pages 2 0 R >>');
+  object('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $w $h] '
+      '/Resources << /XObject << /P 4 0 R >> >> /Contents 5 0 R >>');
+  object(
+      '<< /Type /XObject /Subtype /Image /Width ${image.width} '
+      '/Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 '
+      '/Filter /DCTDecode /Length ${jpg.length} >>',
+      jpg);
+  final draw = 'q $w 0 0 $h 0 0 cm /P Do Q'.codeUnits;
+  object('<< /Length ${draw.length} >>', draw);
+  final table = out.length;
+  out.addAll('xref\n0 ${starts.length + 1}\n0000000000 65535 f \n'.codeUnits);
+  for (final at in starts) {
+    out.addAll('${'$at'.padLeft(10, '0')} 00000 n \n'.codeUnits);
+  }
+  out.addAll('trailer\n<< /Size ${starts.length + 1} /Root 1 0 R >>\n'
+          'startxref\n$table\n%%EOF'
+      .codeUnits);
+  await _share(Uint8List.fromList(out), 'VectorPlus_${d.id}.pdf',
+      'application/pdf');
+}
+
+Future<String> saveToGallery(Doc d) async {
+  try {
+    if (!await Gal.hasAccess()) await Gal.requestAccess();
+    await Gal.putImageBytes(await _png(await _render(d, 1, false)),
+        name: 'VectorPlus_${d.id}');
+    return 'Saved to Gallery';
+  } catch (_) {
+    return 'Could not save. Use Export PNG instead.';
+  }
 }
 
 String _hex(ui.Color c) =>

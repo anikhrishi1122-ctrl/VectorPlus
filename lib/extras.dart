@@ -1,11 +1,14 @@
-// EXTRAS FILE V1: curved text, photo filters, background remove, ruler
+// EXTRAS FILE V2: curved text, photo filters, background remove, ruler
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'editor.dart';
 
 // ---------- curved text ----------
@@ -36,7 +39,7 @@ import 'editor.dart';
   final a = (x - z.width / 2) / r;
   return (
     Offset(z.width / 2 + r * math.sin(a), z.height / 2 + r * (1 - math.cos(a))),
-    a
+    a,
   );
 }
 
@@ -79,9 +82,14 @@ void paintBent(Canvas canvas, Shape s) {
     canvas.rotate(a);
     canvas.translate(-x, -up);
     canvas.clipRect(
-        Rect.fromLTRB(x - strip / 2 - 0.6, -edge, x + strip / 2 + 0.6,
-            t.height + edge),
-        doAntiAlias: false);
+      Rect.fromLTRB(
+        x - strip / 2 - 0.6,
+        -edge,
+        x + strip / 2 + 0.6,
+        t.height + edge,
+      ),
+      doAntiAlias: false,
+    );
     canvas.drawPicture(art);
     canvas.restore();
   }
@@ -90,25 +98,31 @@ void paintBent(Canvas canvas, Shape s) {
 // ---------- photo filters ----------
 
 const filterNames = [
-  'Normal', 'B & W', 'Sepia', 'Vivid', 'Warm', 'Cool', 'Invert'
+  'Normal',
+  'B & W',
+  'Sepia',
+  'Vivid',
+  'Warm',
+  'Cool',
+  'Invert',
 ];
 
 List<double> _mix(List<double> a, List<double> b) => [
-      for (var r = 0; r < 4; r++)
-        for (var c = 0; c < 5; c++)
-          a[r * 5] * b[c] +
-              a[r * 5 + 1] * b[5 + c] +
-              a[r * 5 + 2] * b[10 + c] +
-              a[r * 5 + 3] * b[15 + c] +
-              (c == 4 ? a[r * 5 + 4] : 0)
-    ];
+  for (var r = 0; r < 4; r++)
+    for (var c = 0; c < 5; c++)
+      a[r * 5] * b[c] +
+          a[r * 5 + 1] * b[5 + c] +
+          a[r * 5 + 2] * b[10 + c] +
+          a[r * 5 + 3] * b[15 + c] +
+          (c == 4 ? a[r * 5 + 4] : 0),
+];
 
 List<double> _tone(double k, double r, [double? g, double? b]) => [
-      k, 0, 0, 0, r, //
-      0, k, 0, 0, g ?? r, //
-      0, 0, k, 0, b ?? r, //
-      0, 0, 0, 1, 0
-    ];
+  k, 0, 0, 0, r, //
+  0, k, 0, 0, g ?? r, //
+  0, 0, k, 0, b ?? r, //
+  0, 0, 0, 1, 0,
+];
 
 List<double> _saturate(double v) {
   final r = 0.2126 * (1 - v), g = 0.7152 * (1 - v), b = 0.0722 * (1 - v);
@@ -116,7 +130,7 @@ List<double> _saturate(double v) {
     r + v, g, b, 0, 0, //
     r, g + v, b, 0, 0, //
     r, g, b + v, 0, 0, //
-    0, 0, 0, 1, 0
+    0, 0, 0, 1, 0,
   ];
 }
 
@@ -129,7 +143,7 @@ ColorFilter? photoFilter(Shape s) {
   if (s.filter == 2) {
     m = [
       .393, .769, .189, 0, 0, .349, .686, .168, 0, 0, //
-      .272, .534, .131, 0, 0, 0, 0, 0, 1, 0
+      .272, .534, .131, 0, 0, 0, 0, 0, 1, 0,
     ];
   }
   if (s.filter == 3) m = _mix(_tone(1.1, -13), _saturate(1.5));
@@ -165,7 +179,7 @@ Uint8List _erase((Uint8List, int, int, double, List<int>) job) {
           if (x > 0) i - 1,
           if (x < w - 1) i + 1,
           if (i >= w) i - w,
-          if (i < w * (h - 1)) i + w
+          if (i < w * (h - 1)) i + w,
         ]) {
           if (gone[n] == 1) continue;
           final dr = source[n * 4] - r,
@@ -183,7 +197,7 @@ Uint8List _erase((Uint8List, int, int, double, List<int>) job) {
   // start from the middle of each side and the four corners, then taps
   fill([
     0, w - 1, w * (h - 1), w * h - 1, //
-    w ~/ 2, w * (h - 1) + w ~/ 2, w * (h ~/ 2), w * (h ~/ 2) + w - 1
+    w ~/ 2, w * (h - 1) + w ~/ 2, w * (h ~/ 2), w * (h ~/ 2) + w - 1,
   ]);
   fill(taps);
   // soften the edge
@@ -226,11 +240,15 @@ class _CutScreenState extends State<CutScreen> {
     if (!mounted || source == null) return;
     setState(() => busy = true);
     final w = widget.image.width, h = widget.image.height;
-    final pixels =
-        await compute(_erase, (source!, w, h, tolerance, [...taps]));
+    final pixels = await compute(_erase, (source!, w, h, tolerance, [...taps]));
     final done = Completer<ui.Image>();
     ui.decodeImageFromPixels(
-        pixels, w, h, ui.PixelFormat.rgba8888, done.complete);
+      pixels,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      done.complete,
+    );
     final image = await done.future;
     if (mounted) {
       setState(() {
@@ -251,54 +269,64 @@ class _CutScreenState extends State<CutScreen> {
   Widget build(BuildContext context) {
     final w = widget.image.width, h = widget.image.height;
     return Scaffold(
-      appBar: AppBar(title: const Text('Remove background'), actions: [
-        IconButton(
+      appBar: AppBar(
+        title: const Text('Remove background'),
+        actions: [
+          IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: busy
                 ? null
                 : () {
                     taps.clear();
                     run();
-                  }),
-        IconButton(
-            icon: const Icon(Icons.check), onPressed: busy ? null : finish),
-      ]),
+                  },
+          ),
+          IconButton(
+            icon: const Icon(Icons.check),
+            onPressed: busy ? null : finish,
+          ),
+        ],
+      ),
       body: SafeArea(
-        child: Column(children: [
-          if (busy) const LinearProgressIndicator(),
-          Expanded(
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: w / h,
-                child: LayoutBuilder(
-                  builder: (c, box) => GestureDetector(
-                    onTapUp: (e) {
-                      if (busy) return;
-                      final x = (e.localPosition.dx / box.maxWidth * w)
-                          .floor()
-                          .clamp(0, w - 1);
-                      final y = (e.localPosition.dy / box.maxHeight * h)
-                          .floor()
-                          .clamp(0, h - 1);
-                      taps.add(y * w + x);
-                      run();
-                    },
-                    child: ColoredBox(
+        child: Column(
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            Expanded(
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: w / h,
+                  child: LayoutBuilder(
+                    builder: (c, box) => GestureDetector(
+                      onTapUp: (e) {
+                        if (busy) return;
+                        final x = (e.localPosition.dx / box.maxWidth * w)
+                            .floor()
+                            .clamp(0, w - 1);
+                        final y = (e.localPosition.dy / box.maxHeight * h)
+                            .floor()
+                            .clamp(0, h - 1);
+                        taps.add(y * w + x);
+                        run();
+                      },
+                      child: ColoredBox(
                         color: const Color(0xFF777777),
-                        child: RawImage(image: result, fit: BoxFit.fill)),
+                        child: RawImage(image: result, fit: BoxFit.fill),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const Text('বাকি থাকা ব্যাকগ্রাউন্ডে ট্যাপ করুন'),
-          Slider(
+            const Text('বাকি থাকা ব্যাকগ্রাউন্ডে ট্যাপ করুন'),
+            Slider(
               min: 5,
               max: 100,
               value: tolerance,
               onChanged: (v) => setState(() => tolerance = v),
-              onChangeEnd: (_) => run()),
-        ]),
+              onChangeEnd: (_) => run(),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -322,35 +350,45 @@ void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
     canvas.save();
     if (!flat) {
       // the left ruler is the top ruler mirrored over the diagonal
-      canvas.transform(Float64List.fromList(
-          [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+      canvas.transform(
+        Float64List.fromList([0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+      );
     }
     canvas.drawRect(Rect.fromLTWH(0, 0, length, thick), back);
     if (pick != null) {
       canvas.drawRect(
-          Rect.fromLTRB((flat ? pick.left : pick.top) * zoom + shift, 0,
-              (flat ? pick.right : pick.bottom) * zoom + shift, thick),
-          mark);
+        Rect.fromLTRB(
+          (flat ? pick.left : pick.top) * zoom + shift,
+          0,
+          (flat ? pick.right : pick.bottom) * zoom + shift,
+          thick,
+        ),
+        mark,
+      );
     }
     final small = step / 5;
-    for (var i = (-shift / zoom / small).floor();
-        i * small * zoom + shift < length;
-        i++) {
+    for (
+      var i = (-shift / zoom / small).floor();
+      i * small * zoom + shift < length;
+      i++
+    ) {
       final at = i * small * zoom + shift;
-      canvas.drawLine(
-          Offset(at, i % 5 == 0 ? 8 : 15), Offset(at, thick), line);
+      canvas.drawLine(Offset(at, i % 5 == 0 ? 8 : 15), Offset(at, thick), line);
     }
     canvas.restore();
-    for (var i = (-shift / zoom / step).floor();
-        i * step * zoom + shift < length;
-        i++) {
+    for (
+      var i = (-shift / zoom / step).floor();
+      i * step * zoom + shift < length;
+      i++
+    ) {
       final at = i * step * zoom + shift;
       final label = TextPainter(
-          text: TextSpan(
-              text: '${(i * step).round()}',
-              style: const TextStyle(fontSize: 8, color: Colors.white)),
-          textDirection: TextDirection.ltr)
-        ..layout();
+        text: TextSpan(
+          text: '${(i * step).round()}',
+          style: const TextStyle(fontSize: 8, color: Colors.white),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
       canvas.save();
       if (flat) {
         canvas.translate(at + 2, 0);
@@ -369,9 +407,9 @@ void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
 
 class _Stroke {
   _Stroke(this.restore, this.width, Offset at)
-      : path = Path()
-          ..moveTo(at.dx, at.dy)
-          ..lineTo(at.dx + 0.1, at.dy);
+    : path = Path()
+        ..moveTo(at.dx, at.dy)
+        ..lineTo(at.dx + 0.1, at.dy);
   final bool restore;
   final double width;
   final Path path;
@@ -379,9 +417,17 @@ class _Stroke {
 
 void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes) {
   final bounds = Rect.fromLTWH(
-      0, 0, image.width.toDouble(), image.height.toDouble());
-  final original = ImageShader(image, TileMode.decal, TileMode.decal,
-      Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+    0,
+    0,
+    image.width.toDouble(),
+    image.height.toDouble(),
+  );
+  final original = ImageShader(
+    image,
+    TileMode.decal,
+    TileMode.decal,
+    Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+  );
   canvas.saveLayer(bounds, Paint());
   canvas.drawImage(image, Offset.zero, Paint());
   for (final s in strokes) {
@@ -411,14 +457,17 @@ class EraseScreen extends StatefulWidget {
 class _EraseScreenState extends State<EraseScreen> {
   final strokes = <_Stroke>[];
   bool restore = false;
+  bool move = false; // zoom and move instead of erasing
+  final view = TransformationController();
   double brush = 30; // on screen
 
   Future<void> finish() async {
     final recorder = ui.PictureRecorder();
     _paintErased(Canvas(recorder), widget.image, strokes);
-    final image = await recorder
-        .endRecording()
-        .toImage(widget.image.width, widget.image.height);
+    final image = await recorder.endRecording().toImage(
+      widget.image.width,
+      widget.image.height,
+    );
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     if (mounted) {
       Navigator.pop(context, base64Encode(png!.buffer.asUint8List()));
@@ -429,54 +478,88 @@ class _EraseScreenState extends State<EraseScreen> {
   Widget build(BuildContext context) {
     final w = widget.image.width, h = widget.image.height;
     return Scaffold(
-      appBar: AppBar(title: const Text('Eraser'), actions: [
-        IconButton(
+      appBar: AppBar(
+        title: const Text('Eraser'),
+        actions: [
+          IconButton(
+            icon: Icon(move ? Icons.brush : Icons.zoom_in),
+            onPressed: () => setState(() => move = !move),
+          ),
+          IconButton(
             icon: const Icon(Icons.undo),
             onPressed: () => setState(() {
-                  if (strokes.isNotEmpty) strokes.removeLast();
-                })),
-        IconButton(icon: const Icon(Icons.check), onPressed: finish),
-      ]),
+              if (strokes.isNotEmpty) strokes.removeLast();
+            }),
+          ),
+          IconButton(icon: const Icon(Icons.check), onPressed: finish),
+        ],
+      ),
       body: SafeArea(
-        child: Column(children: [
-          Expanded(
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: w / h,
-                child: LayoutBuilder(builder: (c, box) {
-                  final k = w / box.maxWidth;
-                  return GestureDetector(
-                    onPanDown: (e) => setState(() => strokes.add(
-                        _Stroke(restore, brush * k, e.localPosition * k))),
-                    onPanUpdate: (e) => setState(() {
-                      final p = e.localPosition * k;
-                      strokes.last.path.lineTo(p.dx, p.dy);
-                    }),
-                    child: ColoredBox(
-                      color: const Color(0xFF777777),
-                      child: CustomPaint(
-                          size: Size.infinite,
-                          painter: _ErasePainter(widget.image, strokes)),
+        child: Column(
+          children: [
+            if (move) const Text('দুই আঙুলে zoom করুন, তারপর ব্রাশ আইকন চাপুন'),
+            Expanded(
+              child: InteractiveViewer(
+                transformationController: view,
+                panEnabled: move,
+                scaleEnabled: move,
+                maxScale: 8,
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: w / h,
+                    child: LayoutBuilder(
+                      builder: (c, box) {
+                        final k = w / box.maxWidth;
+                        return GestureDetector(
+                          onPanDown: move
+                              ? null
+                              : (e) => setState(
+                                  () => strokes.add(
+                                    _Stroke(
+                                      restore,
+                                      brush *
+                                          k /
+                                          view.value.getMaxScaleOnAxis(),
+                                      e.localPosition * k,
+                                    ),
+                                  ),
+                                ),
+                          onPanUpdate: move
+                              ? null
+                              : (e) => setState(() {
+                                  final p = e.localPosition * k;
+                                  strokes.last.path.lineTo(p.dx, p.dy);
+                                }),
+                          child: ColoredBox(
+                            color: const Color(0xFF777777),
+                            child: CustomPaint(
+                              size: Size.infinite,
+                              painter: _ErasePainter(widget.image, strokes),
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                  );
-                }),
+                  ),
+                ),
               ),
             ),
-          ),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('মুছুন')),
-              ButtonSegment(value: true, label: Text('ফিরিয়ে আনুন')),
-            ],
-            selected: {restore},
-            onSelectionChanged: (v) => setState(() => restore = v.first),
-          ),
-          Slider(
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('মুছুন')),
+                ButtonSegment(value: true, label: Text('ফিরিয়ে আনুন')),
+              ],
+              selected: {restore},
+              onSelectionChanged: (v) => setState(() => restore = v.first),
+            ),
+            Slider(
               min: 5,
               max: 100,
               value: brush,
-              onChanged: (v) => setState(() => brush = v)),
-        ]),
+              onChanged: (v) => setState(() => brush = v),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -497,3 +580,65 @@ class _ErasePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ErasePainter old) => true;
 }
+
+// ---------- saved colours ----------
+
+class Palette extends StatefulWidget {
+  const Palette(this.current, this.onPick, {super.key});
+  final Color current;
+  final ValueChanged<Color> onPick;
+
+  @override
+  State<Palette> createState() => _PaletteState();
+}
+
+class _PaletteState extends State<Palette> {
+  List<int> saved = [];
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      final data = p.getString('palette');
+      if (data != null && mounted) {
+        setState(() => saved = List<int>.from(jsonDecode(data)));
+      }
+    });
+  }
+
+  Future<void> store(List<int> next) async {
+    setState(() => saved = next);
+    final p = await SharedPreferences.getInstance();
+    await p.setString('palette', jsonEncode(next));
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 10,
+    runSpacing: 10,
+    children: [
+      ActionChip(
+        label: const Text('+ রং সেভ'),
+        onPressed: () {
+          final v = widget.current.toARGB32();
+          if (!saved.contains(v)) store([...saved, v]);
+        },
+      ),
+      for (final v in saved)
+        GestureDetector(
+          onTap: () => widget.onPick(Color(v)),
+          onLongPress: () => store([...saved]..remove(v)),
+          child: CircleAvatar(radius: 17, backgroundColor: Color(v)),
+        ),
+    ],
+  );
+}
+
+// ---------- stickers ----------
+
+const stickers = [
+  '😀', '😂', '😍', '😎', '🥳', '😭', '👍', '👏', '🙏', '💪', //
+  '❤️', '💔', '⭐', '✨', '🔥', '💯', '✅', '❌', '⚡', '🎉', //
+  '🎁', '🎂', '🌹', '🌸', '🌙', '☀️', '🌈', '🕌', '🪔', '🐘', //
+  '📞', '📍', '🛒', '💰', '📢', '🏆', '👑', '📷', '🎵', '🚀',
+];

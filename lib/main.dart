@@ -1,4 +1,4 @@
-// VERSION 8
+// VERSION 9
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -379,7 +379,8 @@ class SettingsScreen extends StatelessWidget {
   static bool _ours(String key) =>
       key.startsWith('doc_') ||
       key.startsWith('font_') ||
-      key.startsWith('guides_');
+      key.startsWith('guides_') ||
+      key == 'palette';
 
   Future<void> backup() async {
     final prefs = await SharedPreferences.getInstance();
