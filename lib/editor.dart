@@ -21,6 +21,7 @@ import 'brand.dart';
 import 'lang.dart';
 import 'look.dart';
 import 'templates.dart';
+import 'blur.dart';
 import 'outline.dart';
 
 Color get _orange => look.accent;
@@ -177,6 +178,8 @@ class Shape {
       this.italic = false,
       this.shadow = 0,
       this.blur = 0,
+      this.blurStyle = 0,
+      this.blurAmount = 40,
       this.outline = 0,
       this.fx = const TextFx(),
       this.deco = const Deco(),
@@ -247,7 +250,9 @@ class Shape {
   bool get needsBake =>
       bent ||
       deco.active ||
-      (type == 'text' && (picture != null || fx.active)) ||
+      blurStyle != 0 ||
+      (type != 'image' && picture != null) ||
+      (type == 'text' && fx.active) ||
       (type == 'image' && (outline > 0 || photoFilter(this) != null));
   final Rect crop; // visible part of a photo, 0..1
   // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
@@ -261,6 +266,8 @@ class Shape {
   final double shadow, blur; // shadow distance and softness
 
   bool get hasShadow => shadow > 0 || blur > 0;
+  final int blurStyle; // index in blurKinds, 0 = sharp
+  final double blurAmount; // 1..100
   final Picture? picture; // only for type 'image'
   // only for type 'combo': the original shapes and how they are combined
   final List<Shape> kids;
@@ -296,6 +303,8 @@ class Shape {
           bool? italic,
           double? shadow,
           double? blur,
+          int? blurStyle,
+          double? blurAmount,
           double? outline,
           TextFx? fx,
           Deco? deco,
@@ -358,6 +367,8 @@ class Shape {
           italic: italic ?? this.italic,
           shadow: shadow ?? this.shadow,
           blur: blur ?? this.blur,
+          blurStyle: blurStyle ?? this.blurStyle,
+          blurAmount: blurAmount ?? this.blurAmount,
           outline: outline ?? this.outline,
           fx: fx ?? this.fx,
           deco: deco ?? this.deco,
@@ -716,6 +727,7 @@ class Shape {
         'i': italic,
         'sh': shadow,
         'bl': blur,
+        if (blurStyle != 0) ...{'bs': blurStyle, 'ba': blurAmount},
         'ol': outline,
         if (fx.active) 'fx': fx.toJson(),
         if (deco.active) 'de': deco.toJson(),
@@ -778,6 +790,8 @@ class Shape {
       italic: j['i'] ?? false,
       shadow: (j['sh'] as num?)?.toDouble() ?? 0,
       blur: (j['bl'] as num?)?.toDouble() ?? 0,
+      blurStyle: j['bs'] ?? 0,
+      blurAmount: (j['ba'] as num?)?.toDouble() ?? 40,
       outline: (j['ol'] as num?)?.toDouble() ?? 0,
       fx: TextFx.fromJson(j['fx']),
       deco: Deco.fromJson(j['de']),
@@ -1313,7 +1327,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     j['t'] = x.type == 'rect' ? 'poly' : 'pen';
     j['z'] = true;
     j['p'] = [for (final q in list) ...[q.dx, q.dy]];
-    return Shape.fromJson(j);
+    return Shape.fromJson(
+        j, {if (x.picture != null) x.picture!.data: x.picture!});
   }
 
   void makeEditable(int i) {
@@ -1853,7 +1868,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final text = shapes[picked.first];
     if (text.locked) return;
     if (text.picture != null || text.deco.pattern != 0) {
-      message('আগে Photo fill / Pattern সরিয়ে নিন');
+      message(both('Remove the Photo fill / Pattern first', 'আগে Photo fill / Pattern সরিয়ে নিন'));
       return;
     }
     final screen = Navigator.of(context, rootNavigator: true);
@@ -1869,7 +1884,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 CircularProgressIndicator(color: _orange),
                 SizedBox(height: 12),
-                Text('Outline হচ্ছে…'),
+                Text(both('Making outline…', 'Outline হচ্ছে…')),
               ]),
             ),
           ),
@@ -1890,7 +1905,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final i = shapes.indexOf(text); // it may have changed meanwhile
       if (i == -1) return;
       if (made.isEmpty) {
-        message('Outline করার মতো কিছু পাওয়া যায়নি');
+        message(both('Nothing to outline', 'Outline করার মতো কিছু পাওয়া যায়নি'));
         return;
       }
       change([...shapes]
@@ -1902,11 +1917,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         picked = {for (var n = 0; n < made.length; n++) i + 1 + n};
       });
       message(text.fx.glow > 0 || text.fx.depth > 0
-          ? 'Outline হয়েছে (Glow/3D বাদ)। আসল লেখা Layers-এ লুকানো আছে'
-          : 'Outline হয়েছে। আসল লেখা Layers-এ লুকানো আছে');
+          ? both('Outlined (without Glow/3D). The original text is hidden in Layers', 'Outline হয়েছে (Glow/3D বাদ)। আসল লেখা Layers-এ লুকানো আছে')
+          : both('Outlined. The original text is hidden in Layers', 'Outline হয়েছে। আসল লেখা Layers-এ লুকানো আছে'));
     } catch (_) {
       done();
-      if (mounted) message('এই লেখা Outline করা গেল না');
+      if (mounted) message(both('Could not outline this text', 'এই লেখা Outline করা গেল না'));
     }
   }
 
@@ -1981,6 +1996,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
           width: first.width,
           color2: first.color2,
           opacity: first.opacity,
+          blurStyle: first.blurStyle,
+          blurAmount: first.blurAmount,
+          picture: first.picture,
+          crop: first.crop,
           kids: found,
           op: 0,
           source: b);
@@ -2009,6 +2028,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
           width: style.width,
           color2: style.color2,
           opacity: style.opacity,
+          blurStyle: style.blurStyle,
+          blurAmount: style.blurAmount,
+          picture: style.picture,
+          crop: style.crop,
           kids: kids,
           op: op,
           source: b);
@@ -2201,6 +2224,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
             opacity: x.opacity,
             shadow: x.shadow,
             blur: x.blur,
+            blurStyle: x.blurStyle,
+            blurAmount: x.blurAmount,
+            picture: x.picture,
+            crop: x.crop,
             kids: parts,
             op: 2,
             source: b);
@@ -2503,6 +2530,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               group: old.group,
               shadow: old.shadow,
               blur: old.blur,
+              blurStyle: old.blurStyle,
+              blurAmount: old.blurAmount,
               picture: picture,
               crop: crop);
       change([...shapes]..[at] = made);
@@ -2613,6 +2642,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         opacity: style.opacity,
         shadow: style.shadow,
         blur: style.blur,
+        blurStyle: style.blurStyle,
+        blurAmount: style.blurAmount,
+        picture: style.picture,
+        crop: style.crop,
         kids: parts,
         op: op,
         source: r);
@@ -2818,8 +2851,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (next == null) {
       message(chosenPoint < 0 ||
               !identical(x, shapes[picked.first])
-          ? 'আগে একটি পয়েন্টে চাপ দিন'
-          : 'এই পয়েন্টে এটা করা যাবে না');
+          ? both('Tap a point first', 'আগে একটি পয়েন্টে চাপ দিন')
+          : both('This cannot be done on this point', 'এই পয়েন্টে এটা করা যাবে না'));
       return;
     }
     change([...shapes]..[picked.first] = next);
@@ -2978,21 +3011,21 @@ class _CanvasScreenState extends State<CanvasScreen> {
         children: [
           ListTile(
             leading: const Icon(Icons.add_photo_alternate_outlined),
-            title: const Text('আমার লোগো বসাও'),
+            title: Text(both('Place my logo', 'আমার লোগো বসাও')),
             enabled: logo.isNotEmpty,
             onTap: () => close(() => placeLogo(logo)),
           ),
           ListTile(
             leading: const Icon(Icons.save_outlined),
-            title: const Text('সিলেক্ট করা জিনিস লোগো হিসেবে রাখো'),
+            title: Text(both('Save selection as my logo', 'সিলেক্ট করা জিনিস লোগো হিসেবে রাখো')),
             enabled: chosen.isNotEmpty,
             onTap: () => close(() {
               keep(() => brand.logo = [for (final s in chosen) s.toJson()]);
-              message('লোগো রাখা হয়েছে');
+              message(both('Logo saved', 'লোগো রাখা হয়েছে'));
             }),
           ),
           const Divider(),
-          const Text('আমার রং (চাপ দিলে বসবে, ধরে রাখলে মুছবে)'),
+          Text(both('My colours (tap to use, hold to remove)', 'আমার রং (চাপ দিলে বসবে, ধরে রাখলে মুছবে)')),
           const SizedBox(height: 8),
           Wrap(spacing: 10, runSpacing: 10, children: [
             for (final v in brand.colors)
@@ -3012,7 +3045,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               avatar: CircleAvatar(
                   backgroundColor:
                       chosen.isEmpty ? fill : chosen.first.color),
-              label: const Text('এই রং রাখো'),
+              label: Text(both('Save this colour', 'এই রং রাখো')),
               onPressed: () {
                 final v =
                     (chosen.isEmpty ? fill : chosen.first.color).toARGB32();
@@ -3025,19 +3058,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
           const Divider(),
           ListTile(
             leading: const Icon(Icons.font_download_outlined),
-            title: Text('আমার ফন্ট: '
+            title: Text(both('My font: ', 'আমার ফন্ট: ') +
                 '${brand.font.isEmpty ? 'Default' : brand.font}'),
-            subtitle: const Text('একটি লেখা সিলেক্ট করে বদলান বা বসান'),
+            subtitle: Text(both('Select a text to change or apply it', 'একটি লেখা সিলেক্ট করে বদলান বা বসান')),
           ),
           Wrap(spacing: 8, children: [
             ActionChip(
-              label: const Text('এই লেখার ফন্ট রাখো'),
+              label: Text(both('Save the font of this text', 'এই লেখার ফন্ট রাখো')),
               onPressed: text == null
                   ? null
                   : () => keep(() => brand.font = text.font),
             ),
             ActionChip(
-              label: const Text('লেখায় আমার ফন্ট বসাও'),
+              label: Text(both('Apply my font to text', 'লেখায় আমার ফন্ট বসাও')),
               onPressed: text == null
                   ? null
                   : () => close(() => edit((s) => s.copy(font: brand.font))),
@@ -3078,14 +3111,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Future<void> saveAsTemplate() async {
-    final name = await askName(context, 'Template-এর নাম', 'আমার ডিজাইন');
+    final name = await askName(context, both('Template name', 'Template-এর নাম'), both('My design', 'আমার ডিজাইন'));
     if (name == null || !mounted) return;
     final data = jsonDecode(encodeDoc()) as Map<String, dynamic>;
     data['name'] = name.isEmpty ? 'Template' : name;
     final prefs = await Store.getInstance();
     await prefs.setString(
         'tpl_${DateTime.now().millisecondsSinceEpoch}', jsonEncode(data));
-    if (mounted) message('প্রথম পাতার "আমার টেমপ্লেট"-এ রাখা হয়েছে');
+    if (mounted) message(both('Saved in "My templates" on the Home screen',
+        'প্রথম পাতার "আমার টেমপ্লেট"-এ রাখা হয়েছে'));
   }
 
   /// Makes a copy of this design in another size. This one stays as it is.
@@ -3093,11 +3127,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
     sheet((c, _) => ListView(
           shrinkWrap: true,
           children: [
-            const ListTile(title: Text('নতুন মাপে একটি কপি হবে')),
+            ListTile(title: Text(both('A copy will be made in the new size', 'নতুন মাপে একটি কপি হবে'))),
             for (final (name, w, h) in readySizes)
               ListTile(
                 leading: const Icon(Icons.aspect_ratio),
-                title: Text(name),
+                title: Text(inEnglish(name)),
                 subtitle: Text('${w.toInt()} × ${h.toInt()}'),
                 onTap: () {
                   Navigator.pop(c);
@@ -3214,7 +3248,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.call_split, 'Separate', separate, false),
     ];
     if (items.isEmpty) {
-      message('আগে Multi বোতাম চেপে আরেকটি শেপ বাছুন');
+      message(both('Press Multi first and pick one more shape', 'আগে Multi বোতাম চেপে আরেকটি শেপ বাছুন'));
       return;
     }
     menu('Combine', items);
@@ -3223,7 +3257,24 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void editMenu() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
+    // closed shapes can hold a photo (text and photos have their own buttons)
+    final holds = one != null &&
+        !const ['text', 'image', 'clip'].contains(one.type) &&
+        !one.isLine;
     menu('Edit', [
+      if (holds) ...[
+        (Icons.add_photo_alternate_outlined, 'Photo fill', photoFill, false),
+        if (one.picture != null) ...[
+          (Icons.control_camera, 'Adjust photo', adjustPhotoSheet, false),
+          (
+            Icons.hide_image_outlined,
+            'No photo',
+            () => edit((s) => s.copy(
+                noPicture: true, crop: const Rect.fromLTRB(0, 0, 1, 1))),
+            false
+          ),
+        ],
+      ],
       if (one?.type == 'text') ...[
         (Icons.edit_note, 'Edit text', editText, false),
         (Icons.font_download_outlined, 'Font', fontSheet, false),
@@ -3279,6 +3330,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu('Effect', [
       (Icons.filter_drama_outlined, 'Shadow', shadowSheet, first.hasShadow),
       (Icons.auto_awesome, 'Effects', effectSheet, false),
+      (Icons.blur_on, 'Blur', blurSheet, first.blurStyle != 0),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
       if (one?.type == 'image' || one?.picture != null)
@@ -3295,32 +3347,81 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setSheet(() {});
       }
 
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        children: [
-          Wrap(
-            alignment: WrapAlignment.center,
+      final sided = tool == 'polygon' || tool == 'star';
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        child: LayoutBuilder(builder: (context, limits) {
+          final wide = ((limits.maxWidth - 24) / 4).floorToDouble();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final e in _shapeTools.entries)
-                if (e.key != 'brush')
-                  action(e.value.$1, e.value.$2, () {
-                    choose(e.key);
-                    update(() => shapeTool = e.key);
-                    // polygon and star stay open to set the number of sides
-                    if (e.key != 'polygon' && e.key != 'star') {
-                      Navigator.pop(c);
-                    }
-                  }, active: tool == e.key, width: 72),
+              Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: Text(tr('Shapes'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
+                child: Text(tr('Pick a shape, then drag on the page'),
+                    style: const TextStyle(
+                        fontSize: 12, color: Colors.white54)),
+              ),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final e in _shapeTools.entries)
+                  if (e.key != 'brush')
+                    Container(
+                      width: wide,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: tool == e.key
+                            ? _orange.withValues(alpha: 0.18)
+                            : Colors.white10,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                            color: tool == e.key
+                                ? _orange
+                                : Colors.transparent,
+                            width: 1.5),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: action(e.value.$1, e.value.$2, () {
+                          choose(e.key);
+                          update(() => shapeTool = e.key);
+                          // polygon and star stay open to set the sides
+                          if (e.key != 'polygon' && e.key != 'star') {
+                            Navigator.pop(c);
+                          }
+                        }, active: tool == e.key, width: wide),
+                      ),
+                    ),
+              ]),
+              if (sided) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                  decoration: BoxDecoration(
+                      color: Colors.white10,
+                      borderRadius: BorderRadius.circular(14)),
+                  child: tool == 'polygon'
+                      ? _slider('${tr('Sides')} $sides', sides.toDouble(), 3,
+                          12, (v) => update(() => sides = v.round()))
+                      : _slider('${tr('Points')} $tips', tips.toDouble(), 3,
+                          20, (v) => update(() => tips = v.round())),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: Text(tr('Done'))),
+                ),
+              ],
             ],
-          ),
-          if (tool == 'polygon')
-            _slider('Sides $sides', sides.toDouble(), 3, 12,
-                (v) => update(() => sides = v.round())),
-          if (tool == 'star')
-            _slider('Star $tips', tips.toDouble(), 3, 20,
-                (v) => update(() => tips = v.round())),
-        ],
+          );
+        }),
       );
     });
   }
@@ -3473,7 +3574,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ];
 
       List<Widget> gradient() {
-        if (s == null) return [const Text('আগে একটি শেপ সিলেক্ট করুন')];
+        if (s == null) return [Text(both('Select a shape first', 'আগে একটি শেপ সিলেক্ট করুন'))];
         final list = s.stopList;
         if (at >= list.length) at = 0;
         void put(List<(double, Color)> next, [int? keep]) {
@@ -3957,7 +4058,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         children: [
           SwitchListTile(
               title: const Text('Sticker border'),
-              subtitle: const Text('আগে Remove BG দিলে আকৃতি ঘিরে বর্ডার হবে'),
+              subtitle: Text(both('Use Remove BG first for a border around the cut-out', 'আগে Remove BG দিলে আকৃতি ঘিরে বর্ডার হবে')),
               value: s.outline > 0,
               onChanged: (v) => apply((x) => x.copy(
                   outline: v ? widget.width / 60 : 0,
@@ -4110,7 +4211,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 () => distribute(false)),
           ])
         else
-          const Text('সমান ফাঁকের জন্য ৩টি বা বেশি জিনিস বাছুন'),
+          Text(both('Pick 3 or more items for equal gaps', 'সমান ফাঁকের জন্য ৩টি বা বেশি জিনিস বাছুন')),
       ]);
 
       final arrange = Wrap(alignment: WrapAlignment.center, children: [
@@ -4159,7 +4260,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         content: TextFormField(
           initialValue: shown,
           maxLines: 1,
-          decoration: const InputDecoration(labelText: 'নাম'),
+          decoration: InputDecoration(labelText: both('Name', 'নাম')),
           onChanged: (v) => name = v,
         ),
         actions: [
@@ -4193,6 +4294,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   String layerName(int i) {
     final s = shapes[i];
+    if (s.name == photoSlot) return inEnglish(s.name);
     if (s.name.isNotEmpty) return s.name;
     if (s.type == 'text') return s.text;
     final kind = switch (s.type) {
@@ -4367,7 +4469,48 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (!mounted) return;
     if (picture.image == null) return message('This photo could not be opened');
     picked = {i};
-    edit((s) => s.copy(picture: picture));
+    edit((s) => s.copy(
+        picture: picture, crop: const Rect.fromLTRB(0, 0, 1, 1)));
+  }
+
+  /// Zoom and move the photo that is inside a shape.
+  Future<void> adjustPhotoSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final s = shapes[picked.first];
+      final zoom = 1 / s.crop.width.clamp(0.25, 1);
+      final x = (s.crop.center.dx - 0.5) * 2;
+      final y = (s.crop.center.dy - 0.5) * 2;
+      void place(double zoom, double x, double y) {
+        setState(() => map((v) => v.copy(
+            crop: Rect.fromCenter(
+                center: Offset(0.5 + x / 2, 0.5 + y / 2),
+                width: 1 / zoom,
+                height: 1 / zoom))));
+        setSheet(() {});
+      }
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _slider(tr('Zoom'), zoom, 1, 4, (v) => place(v, x, y)),
+          _slider(tr('Left / Right'), x, -1, 1, (v) => place(zoom, v, y)),
+          _slider(tr('Up / Down'), y, -1, 1, (v) => place(zoom, x, v)),
+        ]),
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
+  Future<void> blurSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      return BlurPanel(shapes[picked.first], (action) {
+        setState(() => map(action));
+        setSheet(() {});
+      });
+    }, tall: true);
+    if (mounted) setState(() => commit(old));
   }
 
   Future<void> removeBackground() async {
@@ -4458,12 +4601,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
           Wrap(spacing: 8, children: [
             ActionChip(
                 avatar: const Icon(Icons.auto_fix_high, size: 18),
-                label: const Text('ছবি উজ্জ্বল করুন'),
+                label: Text(both('Brighten photo', 'ছবি উজ্জ্বল করুন')),
                 onPressed: () => apply((x) =>
                     x.copy(bright: 0.05, contrast: 0.15, satur: 0.2))),
             ActionChip(
                 avatar: const Icon(Icons.refresh, size: 18),
-                label: const Text('আগের মতো'),
+                label: Text(both('Reset', 'আগের মতো')),
                 onPressed: () => apply((x) =>
                     x.copy(filter: 0, bright: 0, contrast: 0, satur: 0))),
             for (var i = 0; i < filterNames.length; i++)
@@ -4570,7 +4713,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               _slider('Angle', s.turnColor, 0, 360,
                   (v) => apply((x) => x.copy(turnColor: v))),
           ] else
-            const Text('Gradient বদলাতে আগে দ্বিতীয় রং দিন'),
+            Text(both('Add a second colour first to change the gradient', 'Gradient বদলাতে আগে দ্বিতীয় রং দিন')),
         ],
       );
     });
@@ -4883,7 +5026,7 @@ class _EditorPainter extends CustomPainter {
       if (s.name != photoSlot || s.hidden) continue;
       final hint = TextPainter(
         text: TextSpan(
-            text: '＋ ছবি দিন',
+            text: both('＋ Add photo', '＋ ছবি দিন'),
             style: TextStyle(
                 color: Colors.white,
                 fontFamily: 'HindSiliguri',
@@ -5093,6 +5236,11 @@ class ArtPainter extends CustomPainter {
   }
 
   void drawShape(Canvas canvas, Shape s) {
+    if (s.blurStyle == 0 || s.blurAmount <= 0) return drawSharp(canvas, s);
+    paintBlurred(canvas, s, (c) => drawSharp(c, s));
+  }
+
+  void drawSharp(Canvas canvas, Shape s) {
       final c = s.box.center;
       canvas.save();
       canvas.translate(c.dx, c.dy);
@@ -5177,6 +5325,7 @@ class ArtPainter extends CustomPainter {
               ..shader = s.shader;
           }
           canvas.drawPath(s.path, paint);
+          if (s.picture != null) paintShapePhoto(canvas, s, photoFilter(s));
           if (s.deco.pattern != 0) {
             canvas.drawPath(s.path, patternPaint(s.deco));
           }

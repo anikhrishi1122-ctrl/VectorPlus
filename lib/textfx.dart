@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'deco.dart';
 import 'editor.dart';
+import 'lang.dart';
 import 'paint.dart';
 
 /// Extra looks of a text. The first outline is Shape.outline / Shape.stroke.
@@ -342,7 +343,7 @@ class _TextFxPanelState extends State<TextFxPanel> {
           for (final i in chosen) i: c.toARGB32()
         }));
     return [
-      const Text('শব্দে চাপ দিন, তারপর রং বাছুন'),
+      Text(both('Tap a word, then pick a colour', 'শব্দে চাপ দিন, তারপর রং বাছুন')),
       const SizedBox(height: 8),
       Wrap(spacing: 8, children: [
         for (final (i, word) in list.indexed)

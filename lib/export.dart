@@ -9,6 +9,7 @@ import 'package:gal/gal.dart';
 import 'package:image/image.dart' as img;
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
+import 'blur.dart';
 import 'paint.dart';
 
 Future<void> _share(Uint8List bytes, String name, String mime) async {
@@ -127,6 +128,7 @@ Doc onlyShapes(Doc d, List<Shape> chosen) {
           s.fx.spread +
           s.shadow +
           s.blur * 2 +
+          blurReach(s) +
           (s.deco.warp == 0 ? 0 : s.visual.longestSide * 0.7)))
       .reduce((a, b) => a.expandToInclude(b));
   return Doc(
@@ -375,6 +377,7 @@ Future<String> _fontStyles(Doc d) async {
 Future<(ui.Rect, String)> _bake(Shape s) async {
   final area =
       s.box.inflate(s.outline + s.fx.spread + s.width + s.size * 0.2 +
+          blurReach(s) +
           (s.deco.warp == 0 ? 0 : s.box.longestSide * 0.7));
   final k = math.min(2.0, 2048 / math.max(area.width, area.height));
   final recorder = ui.PictureRecorder();
@@ -445,7 +448,7 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
       fill = 'fill="url(#$name)"';
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
-    for (final head in lineHeads(s)) {
+    for (final head in baked[s] == null ? lineHeads(s) : const <ui.Path>[]) {
       out.write('<path d="${_outline(head)}" fill="${_hex(s.stroke)}" '
           'fill-opacity="${s.stroke.a}"/>');
     }

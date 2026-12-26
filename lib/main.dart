@@ -123,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('"${t.name}" মুছে ফেলবেন?'),
+        title: Text(both('Delete "${t.name}"?', '"${t.name}" মুছে ফেলবেন?')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
@@ -141,7 +141,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> rename(Doc d) async {
-    final name = await askName(context, 'ডিজাইনের নাম', names[d.id] ?? '');
+    final name = await askName(context, both('Design name', 'ডিজাইনের নাম'), names[d.id] ?? '');
     if (name == null) return;
     final prefs = await Store.getInstance();
     name.isEmpty
@@ -213,25 +213,75 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> showMenuFor(Doc d) async {
+    const items = [
+      ('Export PNG', Icons.image_outlined),
+      ('Export SVG', Icons.polyline_outlined),
+      ('Rename', Icons.drive_file_rename_outline),
+      ('Duplicate', Icons.copy_all_outlined),
+      ('Backup project', Icons.backup_outlined),
+      ('Delete', Icons.delete_outline),
+    ];
     final choice = await showModalBottomSheet<String>(
       context: context,
+      backgroundColor: look.panel,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final item in [
-              'Export PNG',
-              'Export SVG',
-              'Rename',
-              'Duplicate',
-              'Backup project',
-              'Delete'
-            ])
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // which design this menu is for
               ListTile(
-                title: Text(tr(item)),
-                onTap: () => Navigator.pop(c, item),
+                leading: SizedBox(
+                  width: 56,
+                  height: 44,
+                  child: FittedBox(
+                    child: SizedBox(
+                      width: d.w,
+                      height: d.h,
+                      child: CustomPaint(painter: ArtPainter(d.shapes, -1)),
+                    ),
+                  ),
+                ),
+                title: Text(docLabel(d),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('${d.w.toInt()} × ${d.h.toInt()} px'),
               ),
-          ],
+              const Divider(height: 16),
+              for (final (item, icon) in items)
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                  leading: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: (item == 'Delete'
+                              ? Colors.redAccent
+                              : look.accent)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(icon,
+                        size: 22,
+                        color: item == 'Delete'
+                            ? Colors.redAccent
+                            : look.accent),
+                  ),
+                  title: Text(tr(item),
+                      style: item == 'Delete'
+                          ? const TextStyle(color: Colors.redAccent)
+                          : null),
+                  onTap: () => Navigator.pop(c, item),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -300,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ...readySizes,
             ])
               ActionChip(
-                label: Text(tr(s.$1)),
+                label: Text(tr(inEnglish(s.$1))),
                 onPressed: () => openCanvas(s.$2, s.$3),
               ),
           ],
@@ -309,12 +359,12 @@ class _HomeScreenState extends State<HomeScreen> {
         Wrap(
           spacing: 8,
           children: [
-            for (final (value, label) in const [
-              (null, 'সব'),
-              (thumbGroup, thumbGroup),
-              (logoGroup, logoGroup),
-              (otherGroup, otherGroup),
-              ('mine', 'আমার টেমপ্লেট'),
+            for (final (value, label) in [
+              (null, both('All', 'সব')),
+              (thumbGroup, inEnglish(thumbGroup)),
+              (logoGroup, inEnglish(logoGroup)),
+              (otherGroup, inEnglish(otherGroup)),
+              ('mine', both('My templates', 'আমার টেমপ্লেট')),
             ])
               ChoiceChip(
                 label: Text(label),
@@ -325,7 +375,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 12),
         if (group == 'mine' && mine.isEmpty)
-          const Text('এডিটরের ৩-ডট মেনুতে "Save as template" চাপলে এখানে আসবে'),
+          Text(both('Press "Save as template" in the editor ⋮ menu to add one here',
+              'এডিটরের ৩-ডট মেনুতে "Save as template" চাপলে এখানে আসবে')),
         GridView.count(
           crossAxisCount: look.columns,
           shrinkWrap: true,
@@ -345,7 +396,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     () => deleteMine(t)),
             for (final t in templates)
               if (group == null || t.group == group)
-              tile(t.name, t.w, t.h, t.build(), () => openTemplate(t)),
+              tile(inEnglish(t.name), t.w, t.h, t.build(),
+                  () => openTemplate(t)),
           ],
         ),
       ],
@@ -409,8 +461,8 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: TextFormField(
             initialValue: search,
-            decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search), hintText: 'নাম দিয়ে খুঁজুন'),
+            decoration: InputDecoration(
+                prefixIcon: Icon(Icons.search), hintText: both('Search by name', 'নাম দিয়ে খুঁজুন')),
             onChanged: (v) => setState(() => search = v),
           ),
         ),
@@ -419,7 +471,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ? Center(
                   child: Text(docs.isEmpty
                       ? tr('No saved documents yet')
-                      : 'কিছু পাওয়া যায়নি'))
+                      : both('Nothing found', 'কিছু পাওয়া যায়নি')))
               : GridView.count(
                   crossAxisCount: look.columns,
                   padding: const EdgeInsets.all(16),
@@ -445,21 +497,21 @@ class _HomeScreenState extends State<HomeScreen> {
 Future<void> showGuide(BuildContext context) => showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('VectorPlus-এ স্বাগতম'),
+        title: Text(both('Welcome to VectorPlus', 'VectorPlus-এ স্বাগতম')),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (final (icon, text) in const [
-              (Icons.dashboard_outlined, 'টেমপ্লেট বা নতুন ডিজাইন দিয়ে শুরু করুন'),
-              (Icons.add_circle_outline, 'Add থেকে ছবি, স্টিকার ও পটভূমি আনুন'),
-              (Icons.touch_app_outlined, 'কিছু চাপলে তার বোতামগুলো আসবে'),
-              (Icons.ios_share, 'উপরের শেয়ার বোতামে ছবি বের করুন'),
+            for (final (icon, text) in [
+              (Icons.dashboard_outlined, both('Start with a template or a new design', 'টেমপ্লেট বা নতুন ডিজাইন দিয়ে শুরু করুন')),
+              (Icons.add_circle_outline, both('Get photos, stickers and backgrounds from Add', 'Add থেকে ছবি, স্টিকার ও পটভূমি আনুন')),
+              (Icons.touch_app_outlined, both('Tap anything to see its buttons', 'কিছু চাপলে তার বোতামগুলো আসবে')),
+              (Icons.ios_share, both('Export with the share button at the top', 'উপরের শেয়ার বোতামে ছবি বের করুন')),
             ])
               ListTile(leading: Icon(icon), title: Text(text)),
           ]),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('বুঝেছি')),
+              onPressed: () => Navigator.pop(c), child: Text(both('Got it', 'বুঝেছি'))),
         ],
       ),
     );
@@ -643,15 +695,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(title: Text(tr('Settings'))),
       body: ListView(
         children: [
-          title('ভাষা / Language'),
+          title(both('Language', 'ভাষা / Language')),
           choices(const [(false, 'English'), (true, 'বাংলা')], look.bangla,
               (v) => keep(() => look.bangla = v)),
-          title('থিম'),
+          title(both('Theme', 'থিম')),
           choices(
               [for (var i = 0; i < appThemes.length; i++) (i, appThemes[i].$1)],
               look.theme,
               (v) => keep(() => look.theme = v)),
-          title('রং'),
+          title(both('Colour', 'রং')),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Wrap(
@@ -673,29 +725,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
-          title('প্রথম পাতায় এক সারিতে কার্ড'),
-          choices(const [(2, '২টি'), (3, '৩টি')], look.columns,
+          title(both('Cards per row on the Home screen', 'প্রথম পাতায় এক সারিতে কার্ড')),
+          choices([(2, both('2', '২টি')), (3, both('3', '৩টি'))], look.columns,
               (v) => keep(() => look.columns = v)),
-          title('এডিটর'),
+          title(both('Editor', 'এডিটর')),
           SwitchListTile(
-            title: const Text('শুরুতে Grid চালু'),
+            title: Text(both('Grid on at start', 'শুরুতে Grid চালু')),
             value: look.grid,
             onChanged: (v) => keep(() => look.grid = v),
           ),
           SwitchListTile(
-            title: const Text('শুরুতে Ruler চালু'),
+            title: Text(both('Ruler on at start', 'শুরুতে Ruler চালু')),
             value: look.ruler,
             onChanged: (v) => keep(() => look.ruler = v),
           ),
-          title('নতুন লেখার ফন্ট'),
+          title(both('Font for new text', 'নতুন লেখার ফন্ট')),
           choices(
               [for (final f in textFonts) (f, f.isEmpty ? 'Default' : f)],
               look.font,
               (v) => keep(() => look.font = v)),
-          title('Version history: নিজে থেকে কপি রাখবে'),
-          choices(const [(5, '৫ মিনিট'), (10, '১০ মিনিট'), (30, '৩০ মিনিট')],
+          title(both('Version history: save a copy automatically', 'Version history: নিজে থেকে কপি রাখবে')),
+          choices([
+                (5, both('5 min', '৫ মিনিট')),
+                (10, both('10 min', '১০ মিনিট')),
+                (30, both('30 min', '৩০ মিনিট'))
+              ],
               look.versionMinutes, (v) => keep(() => look.versionMinutes = v)),
-          title('ফাইল'),
+          title(both('Files', 'ফাইল')),
           ListTile(
             leading: const Icon(Icons.straighten),
             title: Text(tr('Default new document size')),
@@ -718,7 +774,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.help_outline),
-            title: const Text('গাইড দেখুন'),
+            title: Text(both('Show guide', 'গাইড দেখুন')),
             onTap: () => showGuide(context),
           ),
           const ListTile(

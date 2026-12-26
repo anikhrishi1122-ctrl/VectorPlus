@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'editor.dart';
+import 'lang.dart';
 import 'paint.dart';
 
 // ---------- math ----------
@@ -326,7 +327,8 @@ Widget paletteRows(
             child: Row(children: [
               SizedBox(
                   width: 64,
-                  child: Text(name, style: const TextStyle(fontSize: 12))),
+                  child: Text(inEnglish(name),
+                      style: const TextStyle(fontSize: 12))),
               for (final v in colours)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'store.dart';
 import 'editor.dart';
+import 'lang.dart';
 
 class Brand {
   List<int> colors = [];
@@ -69,7 +70,7 @@ Future<String?> askName(BuildContext context, String title, String first) {
       content: TextFormField(
         initialValue: first,
         autofocus: true,
-        decoration: const InputDecoration(labelText: 'নাম'),
+        decoration: InputDecoration(labelText: both('Name', 'নাম')),
         onChanged: (v) => name = v,
       ),
       actions: [

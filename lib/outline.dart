@@ -374,6 +374,7 @@ Future<List<Shape>> outlineText(Shape s, int group) async {
       outline: 0,
       shadow: 0,
       blur: 0,
+      blurStyle: 0,
       blend: 0,
       color: s.color.withAlpha(255),
       noGradient: true,
@@ -477,6 +478,8 @@ Future<List<Shape>> outlineText(Shape s, int group) async {
         blend: s.blend,
         shadow: shadow ? s.shadow : 0,
         blur: shadow ? s.blur : 0,
+        blurStyle: s.blurStyle,
+        blurAmount: s.blurAmount,
         group: group);
     // turned texts: every piece turns around the middle of the old text
     final c = flat.box.center;

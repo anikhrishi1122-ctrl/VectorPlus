@@ -1,8 +1,14 @@
-// LANGUAGE FILE V1
-// The main buttons and menus in Bangla.
+// LANGUAGE FILE V2
+// English is the normal language; Bangla is chosen in Settings.
 import 'look.dart';
 
 String tr(String text) => look.bangla ? (_bangla[text] ?? text) : text;
+
+/// One sentence in both languages.
+String both(String english, String bangla) => look.bangla ? bangla : english;
+
+/// For names that are written in Bangla in the code (templates, sizes).
+String inEnglish(String name) => look.bangla ? name : (_english[name] ?? name);
 
 const _bangla = {
   // first screen
@@ -76,4 +82,61 @@ const _bangla = {
   'Resize design': 'মাপ বদল',
   'Save as template': 'টেমপ্লেট রাখুন',
   'Version history': 'আগের ভার্সন',
+  // shapes, photo in a shape, blur
+  'Shapes': 'আকৃতি',
+  'Pick a shape, then drag on the page': 'আকৃতি বেছে পাতায় আঙুল টানুন',
+  'Sides': 'বাহু',
+  'Done': 'হয়েছে',
+  'Adjust photo': 'ছবি সাজান',
+  'No photo': 'ছবি সরান',
+  'Zoom': 'জুম',
+  'Left / Right': 'বামে / ডানে',
+  'Up / Down': 'উপরে / নিচে',
+  'Blur': 'ঝাপসা',
+  'Strength': 'মাত্রা',
+  'None': 'কিছু না',
+  'Soft': 'নরম',
+  'Motion H': 'পাশে গতি',
+  'Motion V': 'খাড়া গতি',
+  'Spin': 'ঘূর্ণি',
+  'Glow': 'আভা',
+  'Dreamy': 'স্বপ্নিল',
+};
+
+const _english = {
+  'থাম্বনেইল': 'Thumbnails',
+  'লোগো': 'Logos',
+  'অন্যান্য': 'Others',
+  'ছবির জায়গা': 'Photo area',
+  'YouTube থাম্বনেইল': 'YouTube thumbnail',
+  'YouTube কভার': 'YouTube cover',
+  'Facebook কভার': 'Facebook cover',
+  'Facebook পোস্ট': 'Facebook post',
+  'Instagram পোস্ট': 'Instagram post',
+  'মোটিভেশন': 'Motivation',
+  'খেলার খবর': 'Sports news',
+  'মেগা সেল': 'Mega sale',
+  'চাকরির খবর': 'Job news',
+  'ছবি + শিরোনাম': 'Photo + title',
+  'রিঅ্যাকশন': 'Reaction',
+  'অফার + ছবি': 'Offer + photo',
+  'Story + ছবি': 'Story + photo',
+  'ব্রেকিং নিউজ': 'Breaking news',
+  'রান্না': 'Cooking',
+  'পড়াশোনা': 'Study',
+  'ভ্রমণ ভ্লগ': 'Travel vlog',
+  'টেক রিভিউ': 'Tech review',
+  'ইসলামিক': 'Islamic',
+  'গোল ব্যাজ': 'Round badge',
+  'শিল্ড': 'Shield',
+  'সিল': 'Seal',
+  'রিবন': 'Ribbon',
+  'দোকান': 'Shop',
+  'খাবার ঘর': 'Restaurant',
+  'টেক': 'Tech',
+  'ঈদ': 'Eid',
+  'বৈশাখ': 'Boishakh',
+  'পূজা': 'Puja',
+  'অফার': 'Offer',
+  'বাংলা': 'Bangla',
 };

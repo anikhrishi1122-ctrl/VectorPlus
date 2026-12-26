@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'store.dart';
 
 import 'editor.dart';
+import 'lang.dart';
 import 'textfx.dart';
 
 // ---------- curved text ----------
@@ -318,7 +319,7 @@ class _CutScreenState extends State<CutScreen> {
                 ),
               ),
             ),
-            const Text('বাকি থাকা ব্যাকগ্রাউন্ডে ট্যাপ করুন'),
+            Text(both('Tap the background that is left', 'বাকি থাকা ব্যাকগ্রাউন্ডে ট্যাপ করুন')),
             Slider(
               min: 5,
               max: 100,
@@ -498,7 +499,7 @@ class _EraseScreenState extends State<EraseScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            if (move) const Text('দুই আঙুলে zoom করুন, তারপর ব্রাশ আইকন চাপুন'),
+            if (move) Text(both('Zoom with two fingers, then press the brush icon', 'দুই আঙুলে zoom করুন, তারপর ব্রাশ আইকন চাপুন')),
             Expanded(
               child: InteractiveViewer(
                 transformationController: view,
@@ -546,9 +547,9 @@ class _EraseScreenState extends State<EraseScreen> {
               ),
             ),
             SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('মুছুন')),
-                ButtonSegment(value: true, label: Text('ফিরিয়ে আনুন')),
+              segments: [
+                ButtonSegment(value: false, label: Text(both('Erase', 'মুছুন'))),
+                ButtonSegment(value: true, label: Text(both('Restore', 'ফিরিয়ে আনুন'))),
               ],
               selected: {restore},
               onSelectionChanged: (v) => setState(() => restore = v.first),
@@ -619,7 +620,7 @@ class _PaletteState extends State<Palette> {
     runSpacing: 10,
     children: [
       ActionChip(
-        label: const Text('+ রং সেভ'),
+        label: Text(both('+ Save colour', '+ রং সেভ')),
         onPressed: () {
           final v = widget.current.toARGB32();
           if (!saved.contains(v)) store([...saved, v]);
