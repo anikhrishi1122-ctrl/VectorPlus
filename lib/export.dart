@@ -136,7 +136,8 @@ Doc onlyShapes(Doc d, List<Shape> chosen) {
       math.max(1.0, r.width.ceilToDouble()),
       math.max(1.0, r.height.ceilToDouble()),
       0,
-      [for (final s in chosen) s.shift(-r.topLeft)]);
+      [for (final s in chosen) s.shift(-r.topLeft)],
+      clear: d.clear);
 }
 
 /// The export panel: kind of file, size and what to include.
@@ -156,7 +157,8 @@ class _ExportPanelState extends State<ExportPanel> {
   String width = ''; // own width in pixels
   double quality = 92;
   int fresh = 0; // empties the width box when 1x, 2x, 4x is tapped
-  bool clear = false, only = false, busy = false;
+  late bool clear = widget.doc.clear;
+  bool only = false, busy = false;
 
   Doc get doc =>
       only ? onlyShapes(widget.doc, widget.chosen) : widget.doc;

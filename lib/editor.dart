@@ -1,4 +1,4 @@
-// EDITOR FILE V48
+// EDITOR FILE V49
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -898,7 +898,8 @@ class Shape {
 }
 
 class Doc {
-  Doc(this.id, this.w, this.h, this.time, this.shapes);
+  Doc(this.id, this.w, this.h, this.time, this.shapes, {this.clear = false});
+  final bool clear; // no white page behind the objects
   final String id;
   final double w, h;
   final int time;
@@ -934,6 +935,7 @@ Future<Doc> readDoc(String id, String text) async {
     (j['h'] as num).toDouble(),
     j['time'],
     [for (final s in j['s'] as List) Shape.fromJson(s, pictures)],
+    clear: j['t'] == true,
   );
 }
 
@@ -1137,10 +1139,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (size.height - widget.height * zoom) / 2);
   }
 
+  bool get clear => widget.doc?.clear ?? false;
+
   String encodeDoc() => jsonEncode({
         'w': widget.width,
         'h': widget.height,
         'time': DateTime.now().millisecondsSinceEpoch,
+        if (clear) 't': true,
         's': [for (final s in shapes) s.toJson()],
       });
 
@@ -1231,7 +1236,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void exportSheet() {
-    final doc = Doc(id, widget.width, widget.height, 0, [...shapes]);
+    final doc = Doc(id, widget.width, widget.height, 0, [...shapes],
+        clear: clear);
     final chosen = [
       for (final i in picked.toList()..sort())
         if (!shapes[i].hidden) shapes[i]
@@ -2333,6 +2339,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       await prefs.setString(
           key,
           jsonEncode({
+            if (clear) 't': true,
             'w': widget.width,
             'h': widget.height,
             'time': DateTime.now().millisecondsSinceEpoch,
@@ -3369,11 +3376,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
             child: Builder(builder: (inner) {
               // the status bar's room is read from the editor, because the
               // pop-up itself is not told about it
-              final most = MediaQuery.sizeOf(c).height -
-                  MediaQuery.paddingOf(context).top -
-                  MediaQuery.paddingOf(c).bottom -
-                  MediaQuery.viewInsetsOf(c).bottom -
-                  8;
+              final tall = MediaQuery.sizeOf(c).height;
+              final most = math.min(
+                  tall * 0.8,
+                  tall -
+                      MediaQuery.paddingOf(context).top -
+                      MediaQuery.paddingOf(c).bottom -
+                      MediaQuery.viewInsetsOf(c).bottom -
+                      8);
               sheetFull = full;
               return AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
@@ -3924,6 +3934,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       'w': w,
       'h': h,
       'time': DateTime.now().millisecondsSinceEpoch,
+      if (clear) 't': true,
       's': [for (final s in shapes) move(s).toJson()],
     });
     final prefs = await Store.getInstance();
@@ -5122,13 +5133,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
             ),
           ),
           'Place',
-          () => anchor(column, row));
+          () => anchor(column, row),
+          40);
 
       Widget arrow(IconData icon, String tip, double x, double y) => square(
           Icon(icon),
           tip,
           () => moveBy(Offset(x, y) * nudgeStep.toDouble()),
-          44);
+          40);
 
       final anchors = Column(children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
@@ -5142,13 +5154,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
             arrow(Icons.keyboard_arrow_up, 'Up', 0, -1),
             Row(mainAxisSize: MainAxisSize.min, children: [
               arrow(Icons.keyboard_arrow_left, 'Left', -1, 0),
-              const SizedBox(width: 48),
+              const SizedBox(width: 44),
               arrow(Icons.keyboard_arrow_right, 'Right', 1, 0),
             ]),
             arrow(Icons.keyboard_arrow_down, 'Down', 0, 1),
           ]),
         ]),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Wrap(
             spacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -5156,6 +5168,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               const Text('Step'),
               for (final n in const [1, 10, 50])
                 ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: Text('$n px'),
                     selected: nudgeStep == n,
                     onSelected: (_) => run(() => nudgeStep = n)),
@@ -5208,11 +5222,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
             for (final (i, name)
                 in const ['Anchors', 'One axis', 'Arrange'].indexed)
               ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   label: Text(name),
                   selected: moveTab == i,
                   onSelected: (_) => run(() => moveTab = i)),
           ]),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           [anchors, oneAxis, arrange][moveTab],
         ],
       );
@@ -6044,7 +6060,26 @@ class _EditorPainter extends CustomPainter {
     canvas.translate(state.pan.dx, state.pan.dy);
     canvas.scale(z);
     canvas.save();
-    ArtPainter(state.shapes, -1, kept: state.kept).paint(canvas, page);
+    if (state.clear) {
+      // squares show where the page is see-through; only those on screen
+      final seen = Rect.fromLTWH(0, 0, page.width, page.height).intersect(
+          Rect.fromLTWH(-state.pan.dx / z, -state.pan.dy / z, size.width / z,
+              size.height / z));
+      canvas.drawRect(seen, Paint()..color = Colors.white);
+      final cell = 10 / z;
+      final grey = Paint()..color = const Color(0xFFD0D0D4);
+      for (var i = (seen.left / cell).floor(); i * cell < seen.right; i++) {
+        for (var j = (seen.top / cell).floor(); j * cell < seen.bottom; j++) {
+          if ((i + j).isOdd) {
+            canvas.drawRect(
+                Rect.fromLTWH(i * cell, j * cell, cell, cell).intersect(seen),
+                grey);
+          }
+        }
+      }
+    }
+    ArtPainter(state.shapes, -1, background: !state.clear, kept: state.kept)
+        .paint(canvas, page);
     canvas.restore();
     for (final s in state.shapes) {
       if (s.name != photoSlot || s.hidden) continue;

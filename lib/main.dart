@@ -1,4 +1,4 @@
-// VERSION 43
+// VERSION 44
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -11,6 +11,7 @@ import 'editor.dart';
 import 'export.dart';
 import 'lang.dart';
 import 'look.dart';
+import 'newdoc.dart';
 import 'templates.dart';
 
 Future<void> main() async {
@@ -182,14 +183,33 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> customSize() async {
     final prefs = await Store.getInstance();
-    var w = prefs.getString('dw') ?? '1080';
-    var h = prefs.getString('dh') ?? '1080';
+    final w = toSize(prefs.getString('dw') ?? '1080');
+    final h = toSize(prefs.getString('dh') ?? '1080');
     if (!mounted) return;
-    final ok = await sizeDialog(context, 'New document ($unitName)', w, h, (a, b) {
-      w = a;
-      h = b;
-    });
-    if (ok) openCanvas(toSize(w), toSize(h));
+    final made = await Navigator.push<NewDoc>(
+        context, MaterialPageRoute(builder: (_) => NewDocScreen(w, h)));
+    if (made == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final shapes = <Shape>[
+      // an own colour is a locked background, as in Add > Background
+      if (made.fill != null)
+        Shape('rect', [Offset.zero, Offset(made.w, made.h)], made.fill!,
+            width: 0, locked: true, name: 'Background'),
+    ];
+    // saved at once, so the name and the background are never lost
+    await prefs.setString(
+        'doc_$now',
+        jsonEncode({
+          'w': made.w,
+          'h': made.h,
+          'time': now,
+          if (made.clear) 't': true,
+          's': [for (final s in shapes) s.toJson()],
+        }));
+    if (made.name.isNotEmpty) await prefs.setString('name_$now', made.name);
+    if (!mounted) return;
+    await openCanvas(made.w, made.h,
+        Doc('$now', made.w, made.h, now, shapes, clear: made.clear));
   }
 
   void say(String text) {
@@ -296,8 +316,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
-    if (choice == 'Export PNG') await exportPng(d);
-    if (choice == 'Export SVG') await exportSvg(d);
+    if (choice == 'Export PNG') await exportPng(d, transparent: d.clear);
+    if (choice == 'Export SVG') await exportSvg(d, background: !d.clear);
     if (choice == 'Rename') await rename(d);
     if (choice == 'Duplicate') await duplicateDoc(d);
     if (choice == 'Backup project') await backupProject(d);
