@@ -1,4 +1,4 @@
-// VERSION 39
+// VERSION 40
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -567,25 +567,205 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await saving;
   }
 
-  Widget title(String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-        child: Text(text,
-            style: TextStyle(
-                color: look.accent, fontWeight: FontWeight.bold)),
+  /// A small grey heading with its rows in one rounded card.
+  Widget section(String name, List<Widget> rows) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8),
+              child: Text(name,
+                  style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.2)),
+            ),
+            Material(
+              color: look.panel,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                  side: const BorderSide(color: Colors.white12),
+                  borderRadius: BorderRadius.circular(18)),
+              child: Column(children: [
+                for (final (i, w) in rows.indexed) ...[
+                  if (i > 0)
+                    const Divider(
+                        height: 1,
+                        indent: 68,
+                        endIndent: 16,
+                        color: Colors.white12),
+                  w,
+                ]
+              ]),
+            ),
+          ],
+        ),
       );
 
-  Widget choices<T>(
-          List<(T, String)> items, T now, ValueChanged<T> pick) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+  /// One line: tinted icon, words, and something on the right.
+  Widget row(IconData icon, String label,
+          {String? note,
+          String? value,
+          Widget? end,
+          VoidCallback? onTap,
+          Color? colour}) =>
+      InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                  color: (colour ?? look.accent).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10)),
+              child: Icon(icon, color: colour ?? look.accent, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(fontSize: 15)),
+                  if (note != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(note,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white54)),
+                    ),
+                ],
+              ),
+            ),
+            if (value != null) ...[
+              const SizedBox(width: 8),
+              Text(value,
+                  style:
+                      const TextStyle(fontSize: 13, color: Colors.white54)),
+              const Icon(Icons.unfold_more, size: 18, color: Colors.white54),
+            ],
+            if (end != null) end,
+          ]),
+        ),
+      );
+
+  /// A row that opens a short list to choose from.
+  Widget picker<T>(IconData icon, String label, List<(T, String)> items,
+          T now, ValueChanged<T> pick) =>
+      row(icon, label,
+          value: items.firstWhere((e) => e.$1 == now,
+              orElse: () => items.first).$2,
+          onTap: () => showModalBottomSheet<void>(
+                context: context,
+                backgroundColor: look.panel,
+                isScrollControlled: true,
+                builder: (c) => SafeArea(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(c).height * 0.7),
+                    child: ListView(shrinkWrap: true, children: [
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(label,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                      for (final (v, name) in items)
+                        ListTile(
+                          title: Text(name),
+                          trailing: v == now
+                              ? Icon(Icons.check, color: look.accent)
+                              : null,
+                          onTap: () {
+                            Navigator.pop(c);
+                            pick(v);
+                          },
+                        ),
+                    ]),
+                  ),
+                ),
+              ));
+
+  Widget toggle(IconData icon, String label, bool on,
+          ValueChanged<bool> change) =>
+      row(icon, label,
+          onTap: () => change(!on),
+          end: Switch(value: on, onChanged: change));
+
+  /// A tiny picture of the screen in each theme's own colours.
+  Widget themeCard(int i) {
+    final (name, page, panel) = appThemes[i];
+    final on = look.theme == i;
+    Widget bar(double width, Color colour) => Container(
+        width: width,
+        height: 6,
+        margin: const EdgeInsets.only(bottom: 6),
+        decoration: BoxDecoration(
+            color: colour, borderRadius: BorderRadius.circular(3)));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => keep(() => look.theme = i),
+        child: SizedBox(
+          width: 84,
+          child: Column(children: [
+            Container(
+              height: 70,
+              width: 84,
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: Color(page),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                    color: on ? look.accent : Colors.white24,
+                    width: on ? 2.5 : 1),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  bar(64, Color.lerp(Color(panel), Colors.white, 0.12)!),
+                  bar(46, Color.lerp(Color(panel), Colors.white, 0.12)!),
+                  const Spacer(),
+                  bar(28, look.accent),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: on ? FontWeight.bold : FontWeight.normal,
+                    color: on ? look.accent : Colors.white)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget colourDots() => Padding(
+        padding: const EdgeInsets.all(16),
         child: Wrap(
-          spacing: 8,
+          spacing: 14,
+          runSpacing: 12,
+          alignment: WrapAlignment.center,
           children: [
-            for (final (value, label) in items)
-              ChoiceChip(
-                label: Text(label),
-                selected: value == now,
-                onSelected: (_) => pick(value),
+            for (final c in accents)
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => keep(() => look.accentValue = c),
+                child: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: Color(c),
+                  child: c == look.accentValue
+                      ? const Icon(Icons.check, color: Colors.black)
+                      : null,
+                ),
               ),
           ],
         ),
@@ -694,95 +874,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(tr('Settings'))),
       body: ListView(
+        padding: EdgeInsets.only(
+            bottom: 24 + MediaQuery.paddingOf(context).bottom),
         children: [
-          title(both('Language', 'ভাষা / Language')),
-          choices(const [(false, 'English'), (true, 'বাংলা')], look.bangla,
-              (v) => keep(() => look.bangla = v)),
-          title(both('Theme', 'থিম')),
-          choices(
-              [for (var i = 0; i < appThemes.length; i++) (i, appThemes[i].$1)],
-              look.theme,
-              (v) => keep(() => look.theme = v)),
-          title(both('Colour', 'রং')),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final c in accents)
-                  InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => keep(() => look.accentValue = c),
-                    child: CircleAvatar(
-                      radius: 20,
-                      backgroundColor: Color(c),
-                      child: c == look.accentValue
-                          ? const Icon(Icons.check, color: Colors.black)
-                          : null,
-                    ),
-                  ),
-              ],
+          section(both('APPEARANCE', 'চেহারা'), [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (var i = 0; i < appThemes.length; i++) themeCard(i)
+                ]),
+              ),
             ),
-          ),
-          title(both('Cards per row on the Home screen', 'প্রথম পাতায় এক সারিতে কার্ড')),
-          choices([(2, both('2', '২টি')), (3, both('3', '৩টি'))], look.columns,
-              (v) => keep(() => look.columns = v)),
-          title(both('Editor', 'এডিটর')),
-          SwitchListTile(
-            title: Text(both('Grid on at start', 'শুরুতে Grid চালু')),
-            value: look.grid,
-            onChanged: (v) => keep(() => look.grid = v),
-          ),
-          SwitchListTile(
-            title: Text(both('Ruler on at start', 'শুরুতে Ruler চালু')),
-            value: look.ruler,
-            onChanged: (v) => keep(() => look.ruler = v),
-          ),
-          title(both('Font for new text', 'নতুন লেখার ফন্ট')),
-          choices(
-              [for (final f in textFonts) (f, f.isEmpty ? 'Default' : f)],
-              look.font,
-              (v) => keep(() => look.font = v)),
-          title(both('Version history: save a copy automatically', 'Version history: নিজে থেকে কপি রাখবে')),
-          choices([
-                (5, both('5 min', '৫ মিনিট')),
-                (10, both('10 min', '১০ মিনিট')),
-                (30, both('30 min', '৩০ মিনিট'))
-              ],
-              look.versionMinutes, (v) => keep(() => look.versionMinutes = v)),
-          title(both('Files', 'ফাইল')),
-          ListTile(
-            leading: const Icon(Icons.straighten),
-            title: Text(tr('Default new document size')),
-            onTap: () => defaultSize(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.backup_outlined),
-            title: Text(tr('Backup all documents')),
-            onTap: backup,
-          ),
-          ListTile(
-            leading: const Icon(Icons.restore),
-            title: Text(tr('Restore from backup')),
-            onTap: () => restore(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.delete_forever),
-            title: Text(tr('Delete all documents')),
-            onTap: () => deleteAll(context),
-          ),
-          ListTile(
-            leading: const Icon(Icons.help_outline),
-            title: Text(both('Show guide', 'গাইড দেখুন')),
-            onTap: () => showGuide(context),
-          ),
-          const ListTile(
-            leading: Icon(Icons.info_outline),
-            title: Text('VectorPlus'),
-            subtitle: Text(
-                'Long press a saved document to export, back up or delete'),
-          ),
+            colourDots(),
+            picker(Icons.translate, both('Language', 'ভাষা / Language'),
+                const [(false, 'English'), (true, 'বাংলা')], look.bangla,
+                (v) => keep(() => look.bangla = v)),
+            picker(
+                Icons.grid_view,
+                both('Cards per row on Home', 'এক সারিতে কার্ড'),
+                [(2, both('2', '২টি')), (3, both('3', '৩টি'))],
+                look.columns,
+                (v) => keep(() => look.columns = v)),
+          ]),
+          section(both('EDITOR', 'এডিটর'), [
+            toggle(Icons.grid_4x4, both('Grid on at start', 'শুরুতে Grid চালু'),
+                look.grid, (v) => keep(() => look.grid = v)),
+            toggle(
+                Icons.straighten,
+                both('Ruler on at start', 'শুরুতে Ruler চালু'),
+                look.ruler,
+                (v) => keep(() => look.ruler = v)),
+            picker(
+                Icons.text_fields,
+                both('Font for new text', 'নতুন লেখার ফন্ট'),
+                [for (final f in textFonts) (f, f.isEmpty ? 'Default' : f)],
+                look.font,
+                (v) => keep(() => look.font = v)),
+          ]),
+          section(both('DOCUMENTS', 'ডিজাইন ও ফাইল'), [
+            row(Icons.aspect_ratio, tr('Default new document size'),
+                end: const Icon(Icons.chevron_right),
+                onTap: () => defaultSize(context)),
+            picker(
+                Icons.history,
+                both('Auto-save versions', 'নিজে থেকে কপি রাখবে'),
+                [
+                  (5, both('5 min', '৫ মিনিট')),
+                  (10, both('10 min', '১০ মিনিট')),
+                  (30, both('30 min', '৩০ মিনিট'))
+                ],
+                look.versionMinutes,
+                (v) => keep(() => look.versionMinutes = v)),
+            row(Icons.backup_outlined, tr('Backup all documents'),
+                onTap: backup),
+            row(Icons.restore, tr('Restore from backup'),
+                onTap: () => restore(context)),
+            row(Icons.delete_forever, tr('Delete all documents'),
+                colour: Colors.redAccent, onTap: () => deleteAll(context)),
+          ]),
+          section(both('HELP', 'সাহায্য'), [
+            row(Icons.help_outline, both('Show guide', 'গাইড দেখুন'),
+                onTap: () => showGuide(context)),
+            row(Icons.info_outline, 'VectorPlus',
+                note: both(
+                    'Long press a saved document to export, back up or delete',
+                    'সেভ করা ডিজাইন চেপে ধরলে export, backup বা delete করা যায়')),
+          ]),
+          section(both('CREDITS', 'ক্রেডিট'), [
+            row(Icons.person_outline, 'Anik Wrishi',
+                note: both('Creator of VectorPlus', 'VectorPlus-এর নির্মাতা')),
+          ]),
         ],
       ),
     );

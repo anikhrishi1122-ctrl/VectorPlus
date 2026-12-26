@@ -1,4 +1,4 @@
-// EXPORT FILE V19
+// EXPORT FILE V20
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -308,6 +308,22 @@ String _curves(Shape s) {
 }
 
 /// The edge of a combined shape, written as many short lines.
+/// A box whose four corners may each have their own radius.
+String _boxPath(Shape s, Rect r) {
+  final b = s.rounded(r).scaleRadii();
+  String arc(double radius, double x, double y) =>
+      'A $radius $radius 0 0 1 $x $y ';
+  return 'M ${b.left + b.tlRadiusX} ${b.top} '
+      'H ${b.right - b.trRadiusX} '
+      '${arc(b.trRadiusX, b.right, b.top + b.trRadiusY)}'
+      'V ${b.bottom - b.brRadiusY} '
+      '${arc(b.brRadiusX, b.right - b.brRadiusX, b.bottom)}'
+      'H ${b.left + b.blRadiusX} '
+      '${arc(b.blRadiusX, b.left, b.bottom - b.blRadiusY)}'
+      'V ${b.top + b.tlRadiusY} '
+      '${arc(b.tlRadiusX, b.left + b.tlRadiusX, b.top)}Z';
+}
+
 String _outline(ui.Path path) {
   final d = StringBuffer();
   for (final part in path.computeMetrics()) {
@@ -480,8 +496,7 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
         final sx = s.points[1].dx < s.points[0].dx ? -1 : 1;
         final sy = s.points[1].dy < s.points[0].dy ? -1 : 1;
         final clip = 'c${gradient++}';
-        out.write('<clipPath id="$clip"><rect x="${r.left}" y="${r.top}" '
-            'width="${r.width}" height="${r.height}" rx="${s.radius}"/>'
+        out.write('<clipPath id="$clip"><path d="${_boxPath(s, r)}"/>'
             '</clipPath><g clip-path="url(#$clip)">');
         out.write('<g transform="translate(${r.center.dx} ${r.center.dy}) '
             'scale($sx $sy) translate(${-r.center.dx} ${-r.center.dy})">'
@@ -493,8 +508,7 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
             'xlink:href="data:$mime;base64,$data"/></svg></g></g>');
       }
       if (s.width > 0) {
-        out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
-            'height="${r.height}" rx="${s.radius}" fill="none" $border/>');
+        out.write('<path d="${_boxPath(s, r)}" fill="none" $border/>');
       }
     } else if (s.type == 'text') {
       final base = s.textPainter
@@ -543,12 +557,11 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
             '${border.replaceFirst('stroke-width="$width"', 'stroke-width="${s.width * 2}"')}/></g>');
       }
     } else if (s.type == 'rect') {
-      out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '
-          'height="${r.height}" rx="${s.radius}" $paint/>');
+      out.write('<path d="${_boxPath(s, r)}" $paint/>');
     } else if (s.type == 'oval') {
       out.write('<ellipse cx="${r.center.dx}" cy="${r.center.dy}" '
           'rx="${r.width / 2}" ry="${r.height / 2}" $paint/>');
-    } else if (s.type == 'poly' && s.radius > 0) {
+    } else if (s.type == 'poly' && s.isRound) {
       out.write('<path d="${_outline(s.path)}" $paint/>');
     } else if (s.type == 'pen') {
       out.write('<path d="${_curves(s)}" fill-rule="evenodd" $paint/>');

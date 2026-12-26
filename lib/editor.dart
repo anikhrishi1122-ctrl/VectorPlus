@@ -1,4 +1,4 @@
-// EDITOR FILE V39
+// EDITOR FILE V40
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -187,6 +187,7 @@ class Shape {
       this.lineHeight = 0,
       this.textAlign = 0,
       this.radius = 0,
+      this.radii = const [],
       this.dash = 0,
       this.join = 0,
       this.stops = const [],
@@ -261,6 +262,34 @@ class Shape {
   final TextFx fx; // more outlines, glow, 3D
   final Deco deco; // warp and pattern
   final double radius; // round corners of boxes and photos
+  // one radius for each corner; empty = every corner uses [radius]
+  final List<double> radii;
+
+  int get cornerCount => type == 'poly' ? points.length : 4;
+
+  /// Boxes: top left, top right, bottom right, bottom left. Polygons: by point.
+  List<double> get cornerRadii => radii.length == cornerCount
+      ? radii
+      : List.filled(cornerCount, radius);
+
+  bool get isRound => cornerRadii.any((v) => v > 0);
+
+  /// The same shape with these corner radii.
+  Shape withRadii(List<double> v) => v.every((x) => x == v.first)
+      ? copy(radius: v.first)
+      : copy(radii: v);
+
+  /// The box [r] with this shape's corners; a mirrored canvas swaps them.
+  RRect rounded(Rect r, {bool mirrorX = false, bool mirrorY = false}) {
+    var v = radii.length == 4 ? radii : List.filled(4, radius);
+    if (mirrorX) v = [v[1], v[0], v[3], v[2]];
+    if (mirrorY) v = [v[3], v[2], v[1], v[0]];
+    return RRect.fromRectAndCorners(r,
+        topLeft: Radius.circular(v[0]),
+        topRight: Radius.circular(v[1]),
+        bottomRight: Radius.circular(v[2]),
+        bottomLeft: Radius.circular(v[3]));
+  }
   final String font;
   final bool italic;
   final double shadow, blur; // shadow distance and softness
@@ -312,6 +341,7 @@ class Shape {
           double? lineHeight,
           int? textAlign,
           double? radius,
+          List<double>? radii,
           double? curve,
           List<Offset>? guide,
           double? slide,
@@ -376,6 +406,8 @@ class Shape {
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
           radius: radius ?? this.radius,
+          // a new radius for all corners replaces the separate ones
+          radii: radii ?? (radius != null ? const [] : this.radii),
           dash: dash ?? this.dash,
           join: join ?? this.join,
           // a new plain colour replaces the old gradient stops
@@ -517,19 +549,18 @@ class Shape {
     if (bent) return p..addRect(bentBounds(this).shift(points[0]));
     if (type == 'text') return p..addRect(points[0] & textPainter.size);
     if (type == 'rect' || type == 'image') {
-      return p
-        ..addRRect(RRect.fromRectAndRadius(
-            Rect.fromPoints(points[0], points[1]), Radius.circular(radius)));
+      return p..addRRect(rounded(Rect.fromPoints(points[0], points[1])));
     }
     if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
-    if (type == 'poly' && radius > 0) {
+    if (type == 'poly' && isRound) {
       final n = points.length;
+      final round = cornerRadii;
       for (var i = 0; i < n; i++) {
         final v = points[i];
         Offset toward(Offset o) {
           final d = o - v;
           if (d.distance == 0) return v;
-          return v + d / d.distance * math.min(radius, d.distance / 2);
+          return v + d / d.distance * math.min(round[i], d.distance / 2);
         }
 
         final a = toward(points[(i + n - 1) % n]);
@@ -600,7 +631,17 @@ class Shape {
           anchor +
               Offset((p.dx - anchor.dx) * sx, (p.dy - anchor.dy) * sy)
       ]);
+      if (radii.length == 4 && (type == 'rect' || type == 'image')) {
+        var v = radii;
+        if (sx < 0) v = [v[1], v[0], v[3], v[2]];
+        if (sy < 0) v = [v[3], v[2], v[1], v[0]];
+        return _keepPlace(next.copy(radii: v), anchor);
+      }
     }
+    return _keepPlace(next, anchor);
+  }
+
+  Shape _keepPlace(Shape next, Offset anchor) {
     final fix = turn(anchor, box.center, angle) -
         turn(anchor, next.box.center, angle);
     return next.shift(fix);
@@ -618,7 +659,16 @@ class Shape {
         : Offset(p.dx, 2 * center.dy - p.dy);
     final c = box.center;
     if (type == 'text') return shift(mirror(c) - c).copy(angle: -angle);
-    return copy(points: points.map(mirror).toList(), angle: -angle);
+    // box corners are named by where they are, so mirroring swaps them
+    List<double>? swapped;
+    if (radii.length == 4 && (type == 'rect' || type == 'image')) {
+      final v = radii;
+      swapped = horizontal
+          ? [v[1], v[0], v[3], v[2]]
+          : [v[3], v[2], v[1], v[0]];
+    }
+    return copy(
+        points: points.map(mirror).toList(), angle: -angle, radii: swapped);
   }
 
   /// Break a combined shape back into its parts.
@@ -735,6 +785,7 @@ class Shape {
         'lh': lineHeight,
         'al': textAlign,
         'rd': radius,
+        if (radii.isNotEmpty) 'rs': radii,
         'ds': dash,
         'jn': join,
         'gs': stops,
@@ -808,6 +859,7 @@ class Shape {
       headSize: (j['hs'] as num?)?.toDouble() ?? 1,
       profile: j['pf'] ?? 0,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
+      radii: [for (final v in j['rs'] ?? []) (v as num).toDouble()],
       picture: pictures?[j['img']],
       curve: (j['cv'] as num?)?.toDouble() ?? 0,
       slide: (j['sl'] as num?)?.toDouble() ?? 0,
@@ -1265,19 +1317,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final List<Offset> dots;
     if (x.type == 'poly') {
       final mid = x.points.reduce((a, b) => a + b) / x.points.length.toDouble();
+      final round = x.cornerRadii;
       dots = [
-        for (final v in x.points)
+        for (final (i, v) in x.points.indexed)
           v +
               (mid - v) /
                   math.max(1.0, (mid - v).distance) *
-                  math.min(math.max(x.radius, 28 / zoom),
+                  math.min(math.max(round[i], 28 / zoom),
                       (mid - v).distance * 0.6)
       ];
     } else {
-      final d =
-          math.min(math.max(x.radius, 22 / zoom), r.shortestSide / 2);
-      final inner = r.deflate(d);
-      dots = _corners(inner);
+      // every dot sits as deep as its own corner is round
+      final round = x.cornerRadii;
+      dots = [
+        for (var i = 0; i < 4; i++)
+          _corners(r.deflate(math.min(
+              math.max(round[i], 22 / zoom), r.shortestSide / 2)))[i]
+      ];
     }
     return [for (final p in dots) turn(p, r.center, x.angle)];
   }
@@ -1295,10 +1351,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final sx = node == 0 || node == 3 ? 1 : -1, sy = node < 2 ? 1 : -1;
       more = (d.dx * sx + d.dy * sy) / 2;
     }
-    final next = x.copy(
-        radius: (cornerFrom + more)
-            .clamp(0.0, x.box.shortestSide / 2)
-            .toDouble());
+    final value =
+        (cornerFrom + more).clamp(0.0, x.box.shortestSide / 2).toDouble();
+    // Alt: only the corner under the finger; otherwise all of them
+    final next = alt
+        ? x.withRadii([...x.cornerRadii]..[node] = value)
+        : x.copy(radius: value);
     // keep a turned shape in its place
     final k = c - next.box.center;
     shapes = [...before];
@@ -1392,7 +1450,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         for (var i = 0; i < dots.length; i++) {
           if ((dots[i] - start).distance < 18 / zoom) {
             node = i;
-            cornerFrom = shapes[picked.first].radius;
+            cornerFrom = shapes[picked.first].cornerRadii[i];
             drag = 'corner';
             return;
           }
@@ -2525,6 +2583,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               stroke: old.stroke,
               width: old.width,
               radius: old.radius,
+              radii: old.radii,
               angle: old.angle,
               opacity: old.opacity,
               group: old.group,
@@ -3103,6 +3162,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     next = next.copy(
         width: s.width * k,
         radius: s.radius * k,
+        radii: [for (final v in s.radii) v * k],
         shadow: s.shadow * k,
         blur: s.blur * k,
         // the text's edge is already made bigger by stretch
@@ -3990,15 +4050,50 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Future<void> cornerSheet() async {
     final old = shapes;
+    final first = shapes[picked.first];
+    final polygon = first.type == 'poly';
+    final count = first.cornerCount;
+    // the corners the slider changes
+    var chosen = {for (var i = 0; i < count; i++) i};
     await sheet((c, setSheet) {
       final s = shapes[picked.first];
       final most = math.max(1.0, s.box.shortestSide / 2);
-      return Padding(
+      Widget pick(String label, Set<int> corners) => ChoiceChip(
+          label: Text(label),
+          selected: chosen.length == corners.length &&
+              chosen.containsAll(corners),
+          onSelected: (_) => setSheet(() => chosen = {...corners}));
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: _slider('Corner', s.radius, 0, most, (v) {
-          setState(() => map((x) => x.copy(radius: v)));
-          setSheet(() {});
-        }),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Wrap(spacing: 8, alignment: WrapAlignment.center, children: [
+            pick(both('All', 'সব'), {for (var i = 0; i < count; i++) i}),
+            if (polygon)
+              for (var i = 0; i < count; i++)
+                pick(both('Corner ${i + 1}', 'কোনা ${i + 1}'), {i})
+            else ...[
+              pick(both('Top', 'উপরে'), {0, 1}),
+              pick(both('Bottom', 'নিচে'), {2, 3}),
+              pick(both('Left', 'বামে'), {0, 3}),
+              pick(both('Right', 'ডানে'), {1, 2}),
+              pick(both('Top left', 'উপরে-বামে'), {0}),
+              pick(both('Top right', 'উপরে-ডানে'), {1}),
+              pick(both('Bottom left', 'নিচে-বামে'), {3}),
+              pick(both('Bottom right', 'নিচে-ডানে'), {2}),
+            ],
+          ]),
+          _slider('Corner', s.cornerRadii[chosen.first], 0, most, (v) {
+            setState(() => map((x) => x.withRadii([
+                  for (final (i, was) in x.cornerRadii.indexed)
+                    chosen.contains(i) ? v : was
+                ])));
+            setSheet(() {});
+          }),
+          Text(
+              both('On the page: turn on Alt, then drag one dot',
+                  'পাতায় এক কোনা: Alt চালু করে ডটটি টানুন'),
+              style: const TextStyle(fontSize: 12, color: Colors.white54)),
+        ]),
       );
     });
     if (mounted) setState(() => commit(old));
@@ -5378,8 +5473,10 @@ class ArtPainter extends CustomPainter {
     canvas.scale(s.points[1].dx < s.points[0].dx ? -1 : 1,
         s.points[1].dy < s.points[0].dy ? -1 : 1);
     canvas.translate(-r.center.dx, -r.center.dy);
-    final rounded =
-        RRect.fromRectAndRadius(r, Radius.circular(s.radius));
+    // inside the mirrored canvas the corners are swapped back
+    final rounded = s.rounded(r,
+        mirrorX: s.points[1].dx < s.points[0].dx,
+        mirrorY: s.points[1].dy < s.points[0].dy);
     final from = Rect.fromLTRB(
         s.crop.left * image.width,
         s.crop.top * image.height,
@@ -5413,7 +5510,7 @@ class ArtPainter extends CustomPainter {
     canvas.restore();
     if (s.width > 0) {
       canvas.drawRRect(
-          rounded,
+          s.rounded(r),
           Paint()
             ..style = PaintingStyle.stroke
             ..color = s.stroke
