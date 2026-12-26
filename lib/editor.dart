@@ -1,4 +1,4 @@
-// EDITOR FILE V17
+// EDITOR FILE V18
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -1457,7 +1457,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final side = widget.width / 4;
     final sticker = Shape('text',
         [Offset(widget.width / 2 - side / 2, widget.height / 2 - side / 2)],
-        const Color(0xFF000000), const Color(0xFF000000), 0,
+        const Color(0xFF000000),
+        stroke: const Color(0xFF000000),
+        width: 0,
         text: pick, size: side);
     change([...shapes, sticker]);
     setState(() {
