@@ -1,4 +1,4 @@
-// EDITOR FILE V23
+// EDITOR FILE V24
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -1951,6 +1951,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> addSticker() async {
     final pick = await showModalBottomSheet<String>(
         context: context,
+        backgroundColor: _panel,
+        showDragHandle: true,
         builder: (c) => GridView.count(
               crossAxisCount: 6,
               children: [
@@ -2165,34 +2167,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
         () => picked = {for (var j = 0; j < parts.length; j++) i + j});
   }
 
-  void combineSheet() {
-    sheet((c, _) {
-      Widget button(IconData icon, String label, int op) =>
-          action(icon, label, () {
-            Navigator.pop(c);
-            combine(op);
-          });
-      return Padding(
-        padding: const EdgeInsets.all(12),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          children: [
-            button(Icons.join_full, 'Unite', 0),
-            button(Icons.join_left, 'Cut front', 1),
-            button(Icons.join_inner, 'Overlap', 2),
-            button(Icons.flip_to_front, 'Exclude', 3),
-            if (picked.length <= 4)
-              action(Icons.grid_view, 'Divide', () {
-                Navigator.pop(c);
-                divide();
-              }),
-          ],
-        ),
-      );
-    });
-  }
-
   void flip(bool horizontal) {
     final c = frame.$1.center;
     edit((s) => s.flip(c, horizontal));
@@ -2200,22 +2174,169 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   // ---------------- sheets ----------------
 
+  /// One clean look for every pop-up.
   Future<void> sheet(Widget Function(BuildContext, StateSetter) body) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: _panel,
-      barrierColor: Colors.black26,
+      barrierColor: Colors.black12,
       isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (c) => StatefulBuilder(
         builder: (c, setSheet) => SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(c).height * 0.55),
-            child: body(c, setSheet),
+          child: Theme(
+            data: Theme.of(c).copyWith(
+                sliderTheme: Theme.of(c).sliderTheme.copyWith(
+                    trackHeight: 2,
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 16))),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(c).height * 0.5),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 32,
+                      height: 4,
+                      margin: const EdgeInsets.symmetric(vertical: 8),
+                      decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2)),
+                    ),
+                  ),
+                  Flexible(child: body(c, setSheet)),
+                ],
+              ),
+            ),
           ),
         ),
       ),
     );
+  }
+
+  /// A small grid of buttons; tapping one closes it.
+  void menu(List<(IconData, String, VoidCallback, bool)> items) {
+    sheet((c, _) => SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            runSpacing: 4,
+            children: [
+              for (final (icon, label, run, on) in items)
+                action(icon, label, () {
+                  Navigator.pop(c);
+                  run();
+                }, active: on, width: 76),
+            ],
+          ),
+        ));
+  }
+
+  void drawMenu() => menu([
+        (Icons.edit, 'Pencil', () => choose('pencil'), tool == 'pencil'),
+        (Icons.gesture, 'Pen', () => choose('pen'), tool == 'pen'),
+        (Icons.brush, 'Brush', () => choose('brush'), tool == 'brush'),
+      ]);
+
+  void addMenu() => menu([
+        (Icons.image_outlined, 'Photo', addImage, false),
+        (Icons.emoji_emotions_outlined, 'Sticker', addSticker, false),
+        (Icons.file_open_outlined, 'SVG file', bringSvg, false),
+      ]);
+
+  void combineMenu() {
+    final n = picked.length;
+    final one = n == 1 ? shapes[picked.first] : null;
+    final items = <(IconData, String, VoidCallback, bool)>[
+      if (n > 1) ...[
+        (Icons.join_full, 'Unite', () => combine(0), false),
+        (Icons.join_left, 'Cut front', () => combine(1), false),
+        (Icons.join_inner, 'Overlap', () => combine(2), false),
+        (Icons.flip_to_front, 'Exclude', () => combine(3), false),
+        if (n <= 4) (Icons.grid_view, 'Divide', divide, false),
+        if (n <= 4) (Icons.gesture, 'Builder', startBuilder, false),
+        if (n == 2) (Icons.gradient, 'Blend', blendSheet, false),
+        (Icons.filter_b_and_w, 'Mask', makeMask, false),
+      ],
+      if (one != null && one.isContainer)
+        (Icons.call_split, 'Separate', separate, false),
+    ];
+    if (items.isEmpty) {
+      message('আগে Multi বোতাম চেপে আরেকটি শেপ বাছুন');
+      return;
+    }
+    menu(items);
+  }
+
+  void editMenu() {
+    final first = shapes[picked.first];
+    final one = picked.length == 1 ? first : null;
+    menu([
+      if (one?.type == 'text') ...[
+        (Icons.edit_note, 'Edit text', editText, false),
+        (Icons.font_download_outlined, 'Font', fontSheet, false),
+        (Icons.text_format, 'Style', textStyleSheet, false),
+        (Icons.looks, 'Curve', curveSheet, false),
+        (Icons.wallpaper, 'Photo fill', photoFill, false),
+        if (one?.picture != null)
+          (
+            Icons.hide_image_outlined,
+            'No photo',
+            () => edit((s) => s.copy(noPicture: true)),
+            false
+          ),
+      ],
+      if (picked.length == 2 &&
+          picked.where((i) => shapes[i].type == 'text').length == 1)
+        (Icons.route, 'On path', textOnPath, false),
+      if (one?.type == 'image') ...[
+        (Icons.crop, 'Crop', cropPhoto, false),
+        (Icons.content_cut, 'Remove BG', removeBackground, false),
+        (Icons.cleaning_services, 'Eraser', erasePhoto, false),
+        if (one?.picture != null)
+          (Icons.auto_fix_high, 'Trace', traceSheet, false),
+      ],
+      (Icons.content_cut, 'Cut', cutSheet, false),
+      (Icons.filter_none, 'Offset', offsetSheet, false),
+      if (!const ['text', 'image', 'clip'].contains(first.type))
+        (
+          Icons.line_style,
+          'Dash',
+          () {
+            final on = !first.dash;
+            edit((x) =>
+                x.copy(dash: on, width: on && x.width == 0 ? 4 : x.width));
+          },
+          first.dash
+        ),
+      (Icons.copy_all, 'Repeat', repeatSheet, false),
+      if (one?.type == 'rect' || one?.type == 'image')
+        (Icons.rounded_corner, 'Corner', cornerSheet, false),
+      if (one != null && one.hasNodes)
+        (
+          Icons.control_point,
+          'Points',
+          () => setState(() => nodeMode = !nodeMode),
+          nodeMode
+        ),
+    ]);
+  }
+
+  void effectMenu() {
+    final first = shapes[picked.first];
+    final one = picked.length == 1 ? first : null;
+    menu([
+      (Icons.filter_drama_outlined, 'Shadow', shadowSheet, first.hasShadow),
+      (Icons.auto_awesome, 'Effects', effectSheet, false),
+      if (one?.type == 'image' || one?.picture != null)
+        (Icons.auto_fix_high, 'Filter', filterSheet, false),
+    ]);
   }
 
   void pickShape() {
@@ -2227,31 +2348,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
       return ListView(
         shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         children: [
           Wrap(
             alignment: WrapAlignment.center,
             children: [
               for (final e in _shapeTools.entries)
-                action(e.value.$1, e.value.$2, () {
-                  Navigator.pop(c);
-                  choose(e.key);
-                  setState(() => shapeTool = e.key);
-                }, active: tool == e.key),
+                if (e.key != 'brush')
+                  action(e.value.$1, e.value.$2, () {
+                    choose(e.key);
+                    update(() => shapeTool = e.key);
+                    // polygon and star stay open to set the number of sides
+                    if (e.key != 'polygon' && e.key != 'star') {
+                      Navigator.pop(c);
+                    }
+                  }, active: tool == e.key, width: 72),
             ],
           ),
-          _slider('Sides $sides', sides.toDouble(), 3, 12,
-              (v) => update(() => sides = v.round())),
-          _slider('Star $tips', tips.toDouble(), 3, 20,
-              (v) => update(() => tips = v.round())),
-          SwitchListTile(
-              title: const Text('Grid + Snap'),
-              value: grid,
-              onChanged: (v) => update(() => grid = v)),
-          SwitchListTile(
-              title: const Text('Mirror'),
-              value: mirror,
-              onChanged: (v) => update(() => mirror = v)),
+          if (tool == 'polygon')
+            _slider('Sides $sides', sides.toDouble(), 3, 12,
+                (v) => update(() => sides = v.round())),
+          if (tool == 'star')
+            _slider('Star $tips', tips.toDouble(), 3, 20,
+                (v) => update(() => tips = v.round())),
         ],
       );
     });
@@ -2304,6 +2423,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> colorSheet([int open = 0]) async {
     final old = shapes;
     var part = open; // 0 = fill, 1 = border, 2 = gradient end
+    var more = false; // show the fine colour sliders
     await sheet((c, setSheet) {
       final s = picked.isEmpty ? null : shapes[picked.first];
       final lineOnly = s?.isLine ?? false;
@@ -2409,8 +2529,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 ),
             ],
           ),
-          const SizedBox(height: 8),
-          slider('Color', hsv.hue, 360, (v) {
+          TextButton.icon(
+            onPressed: () => setSheet(() => more = !more),
+            icon: Icon(more ? Icons.expand_less : Icons.expand_more),
+            label: const Text('আরও রং'),
+          ),
+          if (more) slider('Color', hsv.hue, 360, (v) {
             paint(HSVColor.fromAHSV(
                     1,
                     v,
@@ -2418,9 +2542,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     hsv.value < 0.1 ? 0.9 : hsv.value)
                 .toColor());
           }),
-          slider('Strength', hsv.saturation, 1,
+          if (more) slider('Strength', hsv.saturation, 1,
               (v) => paint(hsv.withSaturation(v).toColor())),
-          slider('Light', hsv.value, 1,
+          if (more) slider('Light', hsv.value, 1,
               (v) => paint(hsv.withValue(v).toColor())),
           const Divider(),
           slider(
@@ -2559,15 +2683,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Widget _slider(String label, double value, double min, double max,
           ValueChanged<double> onChanged) =>
-      Row(children: [
-        SizedBox(width: 72, child: Text(label)),
-        Expanded(
-            child: Slider(
-                min: min,
-                max: max,
-                value: value.clamp(min, max).toDouble(),
-                onChanged: onChanged)),
-      ]);
+      SizedBox(
+        height: 40,
+        child: Row(children: [
+          SizedBox(
+              width: 88,
+              child: Text(label, style: const TextStyle(fontSize: 12))),
+          Expanded(
+              child: Slider(
+                  min: min,
+                  max: max,
+                  value: value.clamp(min, max).toDouble(),
+                  onChanged: onChanged)),
+        ]),
+      );
 
   /// Outline, gaps and alignment of text.
   Future<void> textStyleSheet() async {
@@ -2712,6 +2841,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
             button(Icons.arrow_downward, 'Backward', () => order(-1)),
             button(Icons.flip_to_back, 'To back', () => order(-2)),
           ]),
+          if (picked.length > 1)
+            Center(
+              child: button(isGroup ? Icons.link_off : Icons.link,
+                  isGroup ? 'Ungroup' : 'Group', toggleGroup),
+            ),
           const Text('Turn'),
           Wrap(children: [
             button(Icons.flip, 'Flip ↔', () => flip(true)),
@@ -2816,14 +2950,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Widget action(IconData icon, String label, VoidCallback onTap,
-      {bool active = false}) {
+      {bool active = false, double width = 58}) {
     final color = active ? _orange : Colors.white;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: SizedBox(
-        width: 58,
-        height: 56,
+        width: width,
+        height: 52,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -2994,95 +3128,44 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
+  /// The six things to do with a selection.
   Widget selectionBar() {
-    final one = picked.length == 1 ? shapes[picked.first] : null;
-    return SizedBox(
-      height: 56,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
-          if (picked.length == 1 &&
-              shapes[picked.first].type == 'image' &&
-              shapes[picked.first].picture != null)
-            action(Icons.auto_fix_high, 'Trace', traceSheet),
-          action(Icons.copy_all, 'Repeat', repeatSheet),
-          action(Icons.content_cut, 'Cut', cutSheet),
-          action(Icons.filter_none, 'Offset', offsetSheet),
-          if (picked.length == 2) action(Icons.gradient, 'Blend', blendSheet),
-          if (picked.length >= 2 && picked.length <= 4)
-            action(Icons.gesture, 'Builder', startBuilder),
-          if (!const ['text', 'image', 'clip']
-              .contains(shapes[picked.first].type))
-            action(Icons.line_style, 'Dash', () {
-              final on = !shapes[picked.first].dash;
-              edit((x) => x.copy(
-                  dash: on, width: on && x.width == 0 ? 4 : x.width));
-            }, active: shapes[picked.first].dash),
-          action(Icons.filter_drama_outlined, 'Shadow', shadowSheet,
-              active: shapes[picked.first].hasShadow),
-          action(Icons.auto_awesome, 'Effect', effectSheet),
-          action(Icons.library_add_check_outlined, 'Multi',
-              () => setState(() => many = !many),
-              active: many),
-          if (picked.length == 2 &&
-              picked.where((i) => shapes[i].type == 'text').length == 1)
-            action(Icons.route, 'On path', textOnPath),
-          if (one?.type == 'image' || (one?.picture != null))
-            action(Icons.auto_fix_high, 'Filter', filterSheet),
-          if (one?.type == 'image')
-            action(Icons.content_cut, 'Remove BG', removeBackground),
-          if (one?.type == 'image')
-            action(Icons.cleaning_services, 'Eraser', erasePhoto),
-          if (picked.length > 1)
-            action(Icons.join_full, 'Combine', combineSheet),
-          if (picked.length > 1)
-            action(Icons.filter_b_and_w, 'Mask', makeMask),
-          if (one != null && one.isContainer)
-            action(Icons.call_split, 'Separate', separate),
-          if (one?.type == 'image')
-            action(Icons.crop, 'Crop', cropPhoto),
-          if (picked.length > 1)
-            action(isGroup ? Icons.link_off : Icons.link,
-                isGroup ? 'Ungroup' : 'Group', toggleGroup),
-          if (one?.type == 'text') ...[
-            action(Icons.edit_note, 'Edit text', editText),
-            action(Icons.font_download_outlined, 'Font', fontSheet),
-            action(Icons.text_format, 'Style', textStyleSheet),
-            action(Icons.looks, 'Curve', curveSheet),
-            action(Icons.wallpaper, 'Photo fill', photoFill),
-            if (one?.picture != null)
-              action(Icons.hide_image_outlined, 'No photo',
-                  () => edit((s) => s.copy(noPicture: true))),
-          ],
-          if (one?.type == 'rect' || one?.type == 'image')
-            action(Icons.rounded_corner, 'Corner', cornerSheet),
-          if (one != null && one.hasNodes)
-            action(Icons.control_point, 'Points',
-                () => setState(() => nodeMode = !nodeMode),
-                active: nodeMode),
-        ],
-      ),
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(16),
+      child: Row(children: [
+        for (final (icon, label, run) in <(IconData, String, VoidCallback)>[
+          (Icons.copy, 'Copy', duplicate),
+          (Icons.delete_outline, 'Delete', deletePicked),
+          (Icons.join_full, 'Combine', combineMenu),
+          (Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
+          (Icons.tune, 'Edit', editMenu),
+          (Icons.auto_awesome, 'Effect', effectMenu),
+        ])
+          Expanded(child: action(icon, label, run)),
+      ]),
     );
   }
 
   Widget toolBar() {
     final shape = _shapeTools[shapeTool]!;
+    final drawing = const ['pencil', 'pen', 'brush'].contains(tool);
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        action(Icons.near_me, 'Select', () => choose('select'),
-            active: tool == 'select'),
-        action(shape.$1, 'Shape', pickShape,
-            active: _shapeTools.containsKey(tool)),
-        action(Icons.edit, 'Pencil', () => choose('pencil'),
-            active: tool == 'pencil'),
-        action(Icons.gesture, 'Pen', () => choose('pen'),
-            active: tool == 'pen'),
-        action(Icons.title, 'Text', () => choose('text'),
-            active: tool == 'text'),
-        action(Icons.image_outlined, 'Photo', addImage),
-        action(Icons.emoji_emotions_outlined, 'Sticker', addSticker),
+        for (final (icon, label, run, on)
+            in <(IconData, String, VoidCallback, bool)>[
+          (Icons.near_me, 'Select', () => choose('select'), tool == 'select'),
+          (
+            shape.$1,
+            'Shape',
+            pickShape,
+            _shapeTools.containsKey(tool) && !drawing
+          ),
+          (Icons.edit, 'Draw', drawMenu, drawing),
+          (Icons.title, 'Text', () => choose('text'), tool == 'text'),
+          (Icons.add_circle_outline, 'Add', addMenu, false),
+        ])
+          Expanded(child: action(icon, label, run, active: on)),
       ],
     );
   }
@@ -3121,7 +3204,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         );
 
     return Container(
-      height: 48,
+      height: 44,
       color: _panel,
       child: Row(
         children: [
@@ -3164,7 +3247,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ),
       );
 
-  /// Shift and Alt on the left, quick actions and undo on the right.
+  /// Shift and Alt on the left, Done and Multi on the right.
   Widget floatingButtons() {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -3186,23 +3269,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       nodeMode = false;
                       many = false;
                     })),
-            IconButton(
-                icon: const Icon(Icons.copy, color: Colors.lightBlueAccent),
-                onPressed: duplicate),
-            IconButton(
-                icon:
-                    const Icon(Icons.delete_outline, color: Colors.redAccent),
-                onPressed: deletePicked),
+            TextButton.icon(
+                style: TextButton.styleFrom(
+                    foregroundColor: many ? _orange : Colors.white),
+                onPressed: () => setState(() => many = !many),
+                icon: const Icon(Icons.library_add_check_outlined, size: 20),
+                label: const Text('Multi')),
           ]),
-        const SizedBox(width: 6),
-        floating([
-          IconButton(
-              icon: const Icon(Icons.undo),
-              onPressed: () => history(undoList, redoList)),
-          IconButton(
-              icon: const Icon(Icons.redo),
-              onPressed: () => history(redoList, undoList)),
-        ]),
       ],
     );
   }
@@ -3213,23 +3286,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       appBar: AppBar(
-        titleSpacing: 0,
-        title: Text('${widget.width.toInt()} × ${widget.height.toInt()}',
-            style: const TextStyle(fontSize: 16)),
         actions: [
-          TextButton(
-              onPressed: () => setState(() => fit(viewSize!)),
-              child: Text('${(zoom * 100).round()}%')),
           IconButton(
-              icon: Icon(Icons.straighten, color: ruler ? _orange : null),
-              onPressed: () => setState(() => ruler = !ruler)),
+              icon: const Icon(Icons.undo),
+              onPressed: () => history(undoList, redoList)),
           IconButton(
-              icon: const Icon(Icons.auto_awesome_motion),
-              onPressed: pagesSheet),
+              icon: const Icon(Icons.redo),
+              onPressed: () => history(redoList, undoList)),
           IconButton(
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
           PopupMenuButton<String>(
             icon: const Icon(Icons.ios_share),
+            color: _panel,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14)),
             onSelected: (v) {
               final doc =
                   Doc(id, widget.width, widget.height, 0, [...shapes]);
@@ -3239,7 +3309,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
               if (v == 'clear') exportPng(doc, transparent: true);
               if (v == 'svg') exportSvg(doc);
               if (v == 'jpg') exportJpg(doc);
-              if (v == 'import') bringSvg();
               if (v == 'pdf') exportPdf(doc);
               if (v == 'gallery') {
                 saveToGallery(doc).then((note) {
@@ -3247,17 +3316,53 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 });
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'png', child: Text('Export PNG')),
-              PopupMenuItem(value: 'gallery', child: Text('Save to Gallery')),
-              PopupMenuItem(value: 'jpg', child: Text('Export JPG')),
-              PopupMenuItem(value: 'pdf', child: Text('Export PDF')),
-              PopupMenuItem(value: 'x2', child: Text('PNG, 2x size')),
-              PopupMenuItem(value: 'x4', child: Text('PNG, 4x size')),
+            itemBuilder: (_) => [
+              for (final (value, label) in const [
+                ('gallery', 'Save to Gallery'),
+                ('png', 'PNG'),
+                ('jpg', 'JPG'),
+                ('pdf', 'PDF'),
+                ('svg', 'SVG'),
+                ('x2', 'PNG, 2x size'),
+                ('x4', 'PNG, 4x size'),
+                ('clear', 'PNG, no background'),
+              ])
+                PopupMenuItem(value: value, height: 40, child: Text(label)),
+            ],
+          ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            color: _panel,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14)),
+            onSelected: (v) {
+              if (v == 'pages') {
+                pagesSheet();
+                return;
+              }
+              setState(() {
+                if (v == 'ruler') ruler = !ruler;
+                if (v == 'grid') grid = !grid;
+                if (v == 'mirror') mirror = !mirror;
+                if (v == 'fit') fit(viewSize!);
+              });
+            },
+            itemBuilder: (_) => [
+              CheckedPopupMenuItem(
+                  value: 'ruler', checked: ruler, child: const Text('Ruler')),
+              CheckedPopupMenuItem(
+                  value: 'grid',
+                  checked: grid,
+                  child: const Text('Grid + Snap')),
+              CheckedPopupMenuItem(
+                  value: 'mirror',
+                  checked: mirror,
+                  child: const Text('Mirror')),
+              const PopupMenuDivider(),
+              const PopupMenuItem(value: 'pages', child: Text('Artboard')),
               PopupMenuItem(
-                  value: 'clear', child: Text('PNG, no background')),
-              PopupMenuItem(value: 'svg', child: Text('Export SVG')),
-              PopupMenuItem(value: 'import', child: Text('Import SVG')),
+                  value: 'fit',
+                  child: Text('Fit screen (${(zoom * 100).round()}%)')),
             ],
           ),
         ],
@@ -3312,32 +3417,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     label: const Text('Tap a colour on the page')),
               ),
             Positioned(
-                left: 8, right: 8, bottom: 8, child: floatingButtons()),
+                left: 8, right: 8, bottom: 66, child: floatingButtons()),
+            // lies over the canvas, so the canvas never changes size
+            if (picked.isNotEmpty)
+              Positioned(
+                  left: 6, right: 6, bottom: 6, child: selectionBar()),
           ],
         );
       })),
       ]),
       bottomNavigationBar: ColoredBox(
         color: _panel,
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // always the same height, so the page does not jump
-              SizedBox(
-                height: 56,
-                child: picked.isNotEmpty
-                    ? selectionBar()
-                    : const Center(
-                        child: Text('Two fingers: zoom and move',
-                            style: TextStyle(
-                                color: Colors.white38, fontSize: 12))),
-              ),
-              const Divider(height: 1),
-              toolBar(),
-            ],
-          ),
-        ),
+        child: SafeArea(child: toolBar()),
       ),
     );
   }
