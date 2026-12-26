@@ -9,6 +9,7 @@ import 'package:gal/gal.dart';
 import 'package:image/image.dart' as img;
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
+import 'paint.dart';
 
 Future<void> _share(Uint8List bytes, String name, String mime) async {
   await SharePlus.instance.share(ShareParams(
@@ -228,7 +229,7 @@ Future<void> exportSvg(Doc d) async {
     final border = width > 0
         ? 'stroke="${_hex(s.stroke)}" stroke-opacity="${s.stroke.a}" '
             'stroke-width="$width" '
-            'stroke-linecap="${s.join == 0 || s.dash >= 3 ? 'round' : 'butt'}" '
+            'stroke-linecap="${s.cap == 0 || s.dash >= 3 ? 'round' : (s.cap == 1 ? 'butt' : 'square')}" '
             'stroke-linejoin="${const ['round', 'miter', 'bevel'][s.join]}"'
             '${s.dash > 0 ? ' stroke-dasharray="${linePatterns[s.dash].map((v) => v * math.max(s.width, 2)).join(' ')}"' : ''}'
         : '';
@@ -251,14 +252,19 @@ Future<void> exportSvg(Doc d) async {
       final how = s.radial
           ? 'r="0.7"'
           : 'gradientTransform="rotate(${s.turnColor} 0.5 0.5)"';
-      out.write('<$tag id="$name" $how>'
-          '<stop offset="0" stop-color="${_hex(s.color)}" '
-          'stop-opacity="${s.color.a}"/>'
-          '<stop offset="1" stop-color="${_hex(second)}" '
-          'stop-opacity="${second.a}"/></$tag>');
+      out.write('<$tag id="$name" $how>');
+      for (final (at, c) in s.stopList) {
+        out.write('<stop offset="$at" stop-color="${_hex(c)}" '
+            'stop-opacity="${c.a}"/>');
+      }
+      out.write('</$tag>');
       fill = 'fill="url(#$name)"';
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
+    for (final head in lineHeads(s)) {
+      out.write('<path d="${_outline(head)}" fill="${_hex(s.stroke)}" '
+          'fill-opacity="${s.stroke.a}"/>');
+    }
     final flat = baked[s];
     if (flat != null) {
       final (a, data) = flat;
@@ -322,6 +328,29 @@ Future<void> exportSvg(Doc d) async {
             'font-style="${s.italic ? 'italic' : 'normal'}" '
             'font-weight="${s.bold ? 'bold' : 'normal'}" '
             'font-size="${s.size}" $fill>$safe</text>');
+      }
+    } else if (s.width > 0 &&
+        (s.profile > 0 || (s.side != 0 && !s.isLine)) &&
+        const ['rect', 'oval', 'poly', 'pen', 'line', 'pencil', 'combo']
+            .contains(s.type)) {
+      final d = _outline(s.path);
+      if (!s.isLine) out.write('<path d="$d" $fill/>');
+      if (s.profile > 0) {
+        for (final part in profileShapes(s)) {
+          final points = part.map((p) => '${p.dx},${p.dy}').join(' ');
+          out.write('<polygon points="$points" fill="${_hex(s.stroke)}" '
+              'fill-opacity="${s.stroke.a}"/>');
+        }
+      } else {
+        final name = 'b${gradient++}';
+        final b = s.box.inflate(s.width * 4);
+        final area = s.side == 1
+            ? d
+            : 'M${b.left} ${b.top}H${b.right}V${b.bottom}H${b.left}Z $d';
+        out.write('<clipPath id="$name">'
+            '<path d="$area" clip-rule="evenodd"/></clipPath>'
+            '<g clip-path="url(#$name)"><path d="$d" fill="none" '
+            '${border.replaceFirst('stroke-width="$width"', 'stroke-width="${s.width * 2}"')}/></g>');
       }
     } else if (s.type == 'rect') {
       out.write('<rect x="${r.left}" y="${r.top}" width="${r.width}" '

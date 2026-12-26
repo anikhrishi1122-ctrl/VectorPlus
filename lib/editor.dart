@@ -1,4 +1,4 @@
-// EDITOR FILE V25
+// EDITOR FILE V27
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -12,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'export.dart';
 import 'extras.dart';
+import 'paint.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -172,6 +173,13 @@ class Shape {
       this.radius = 0,
       this.dash = 0,
       this.join = 0,
+      this.stops = const [],
+      this.cap = 0,
+      this.side = 0,
+      this.headA = 0,
+      this.headB = 0,
+      this.headSize = 1,
+      this.profile = 0,
       this.curve = 0,
       this.guide = const [],
       this.slide = 0,
@@ -189,10 +197,29 @@ class Shape {
   final double turnColor; // direction of the gradient, in degrees
   final bool radial;
 
+  final List<double> stops; // gradient: place, colour, place, colour...
+  final int cap; // 0 round, 1 butt, 2 square
+  final int side; // border: 0 centre, 1 inside, 2 outside
+  final int headA, headB; // line ends
+  final double headSize;
+  final int profile; // border shape: 0 even, 1-3 taper, 4 swell
+
+  List<(double, Color)> get stopList => stops.isEmpty
+      ? [(0.0, color), (1.0, color2 ?? color)]
+      : [
+          for (var i = 0; i < stops.length; i += 2)
+            (stops[i], Color(stops[i + 1].toInt()))
+        ];
+
   Shader gradientIn(Rect r) => radial
-      ? RadialGradient(radius: 0.7, colors: [color, color2!]).createShader(r)
+      ? RadialGradient(
+              radius: 0.7,
+              colors: [for (final e in stopList) e.$2],
+              stops: [for (final e in stopList) e.$1])
+          .createShader(r)
       : LinearGradient(
-              colors: [color, color2!],
+              colors: [for (final e in stopList) e.$2],
+              stops: [for (final e in stopList) e.$1],
               transform: GradientRotation(turnColor * math.pi / 180))
           .createShader(r);
 
@@ -264,6 +291,13 @@ class Shape {
           bool? radial,
           int? dash,
           int? join,
+          List<double>? stops,
+          int? cap,
+          int? side,
+          int? headA,
+          int? headB,
+          double? headSize,
+          int? profile,
           Picture? picture,
           bool noPicture = false,
           Rect? crop}) =>
@@ -305,6 +339,17 @@ class Shape {
           radius: radius ?? this.radius,
           dash: dash ?? this.dash,
           join: join ?? this.join,
+          // a new plain colour replaces the old gradient stops
+          stops: stops ??
+              (color != null || color2 != null || noGradient
+                  ? const []
+                  : this.stops),
+          cap: cap ?? this.cap,
+          side: side ?? this.side,
+          headA: headA ?? this.headA,
+          headB: headB ?? this.headB,
+          headSize: headSize ?? this.headSize,
+          profile: profile ?? this.profile,
           crop: crop ?? this.crop);
 
   bool get isLine =>
@@ -579,6 +624,13 @@ class Shape {
         'rd': radius,
         'ds': dash,
         'jn': join,
+        'gs': stops,
+        'cp': cap,
+        'sd': side,
+        'ha': headA,
+        'hb': headB,
+        'hs': headSize,
+        'pf': profile,
         'cv': curve,
         'sl': slide,
         'fi': filter,
@@ -629,6 +681,13 @@ class Shape {
       textAlign: j['al'] ?? 0,
       dash: j['ds'] is int ? j['ds'] : (j['ds'] == true ? 1 : 0),
       join: j['jn'] ?? 0,
+      stops: [for (final v in j['gs'] ?? []) (v as num).toDouble()],
+      cap: j['cp'] ?? 0,
+      side: j['sd'] ?? 0,
+      headA: j['ha'] ?? 0,
+      headB: j['hb'] ?? 0,
+      headSize: (j['hs'] as num?)?.toDouble() ?? 1,
+      profile: j['pf'] ?? 0,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
       curve: (j['cv'] as num?)?.toDouble() ?? 0,
@@ -2322,7 +2381,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   // ---------------- sheets ----------------
 
   /// One clean look for every pop-up.
-  Future<void> sheet(Widget Function(BuildContext, StateSetter) body) {
+  Future<void> sheet(Widget Function(BuildContext, StateSetter) body,
+      {bool tall = false}) {
     return showModalBottomSheet(
       context: context,
       backgroundColor: _panel,
@@ -2331,7 +2391,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (c) => StatefulBuilder(
-        builder: (c, setSheet) => SafeArea(
+        builder: (c, setSheet) => Padding(
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
+          child: SafeArea(
           child: Theme(
             data: Theme.of(c).copyWith(
                 sliderTheme: Theme.of(c).sliderTheme.copyWith(
@@ -2342,7 +2405,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         const RoundSliderOverlayShape(overlayRadius: 16))),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(c).height * 0.5),
+                  maxHeight:
+                      MediaQuery.sizeOf(c).height * (tall ? 0.68 : 0.5)),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2362,6 +2426,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -2574,23 +2639,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ]);
   }
 
+  /// open: 0 = fill, 1 = border
   Future<void> colorSheet([int open = 0]) async {
     final old = shapes;
-    var part = open; // 0 = fill, 1 = border, 2 = gradient end
-    var more = false; // show the fine colour sliders
-    await sheet((c, setSheet) {
+    final part = open;
+    var tab = 0; // fill: colour, linear, radial; border: colour, options
+    var at = 0; // chosen gradient stop
+    if (part == 0 && picked.isNotEmpty) {
+      final x = shapes[picked.first];
+      if (x.color2 != null) tab = x.radial ? 2 : 1;
+    }
+    await sheet(tall: true, (c, setSheet) {
       final s = picked.isEmpty ? null : shapes[picked.first];
       final lineOnly = s?.isLine ?? false;
-      final nowFill = s?.color ?? fill;
-      final nowSecond = s == null ? fill2 : s.color2;
-      final nowStroke = s?.stroke ?? stroke;
-      final current = switch (part) {
-        1 => nowStroke,
-        2 => nowSecond ?? Colors.white,
-        _ => lineOnly ? nowStroke : nowFill,
-      };
-      final hsv = HSVColor.fromColor(current.withValues(alpha: 1));
-
       void apply(VoidCallback defaults, Shape Function(Shape) action) {
         setState(() {
           defaults();
@@ -2599,146 +2660,286 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setSheet(() {});
       }
 
-      void paint(Color color) => apply(() => paintPart(part, color), (x) => x);
+      void paint(Color v) => apply(() => paintPart(part, v), (x) => x);
 
-      Widget slider(String label, double value, double max,
-              ValueChanged<double> onChanged) =>
+      Widget chips(List<String> names, int now, ValueChanged<int> pick) => Wrap(
+            spacing: 6,
+            children: [
+              for (final (i, name) in names.indexed)
+                ChoiceChip(
+                    showCheckmark: false,
+                    selectedColor: _orange.withValues(alpha: 0.3),
+                    label: Text(name),
+                    selected: now == i,
+                    onSelected: (_) => pick(i)),
+            ],
+          );
+
+      Widget labelled(String label, Widget child) => Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(children: [
+              SizedBox(
+                  width: 56,
+                  child: Text(label, style: const TextStyle(fontSize: 12))),
+              Expanded(child: child),
+            ]),
+          );
+
+      final width = s?.width ?? lineWidth;
+      final colour = part == 1 || lineOnly
+          ? (s?.stroke ?? stroke)
+          : (s?.color ?? fill);
+
+      List<Widget> solid() => [
+            ColorPicker(colour, paint, key: const ValueKey('solid')),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final v in const [
+                0x00000000, 0xFF000000, 0xFF4A4A52, 0xFF8E8E96, 0xFFFFFFFF, //
+                0xFFE53935, 0xFFE8551B, 0xFFF5A623, 0xFFF4D026, 0xFF46A75A,
+                0xFF13A594, 0xFF2B7FFF, 0xFF4A4FCF, 0xFF9B51E0, 0xFFE0449A,
+                0xFF8B5E3C, 0xFFF2C8B0,
+              ])
+                GestureDetector(
+                  onTap: () => paint(Color(v)),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                        color: Color(v),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white24)),
+                    child: v == 0
+                        ? const Icon(Icons.block, size: 18, color: Colors.red)
+                        : null,
+                  ),
+                ),
+              IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.colorize),
+                  onPressed: () {
+                    setState(() => picking = part);
+                    Navigator.pop(c);
+                  }),
+            ]),
+            const SizedBox(height: 10),
+            Palette(colour, paint),
+            FutureBuilder<List<int>>(
+              future: recentColours(),
+              builder: (_, got) => Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (got.data?.isNotEmpty ?? false) const Text('Recent'),
+                  for (final v in got.data ?? <int>[]) dot(v, paint),
+                ]),
+              ),
+            ),
+          ];
+
+      List<Widget> gradient() {
+        if (s == null) return [const Text('আগে একটি শেপ সিলেক্ট করুন')];
+        final list = s.stopList;
+        if (at >= list.length) at = 0;
+        void put(List<(double, Color)> next, [int? keep]) {
+          final sorted = [...next]..sort((a, b) => a.$1.compareTo(b.$1));
+          if (keep != null) at = sorted.indexOf(next[keep]);
+          apply(() {}, (x) => x.copy(
+              color: sorted.first.$2,
+              color2: sorted.last.$2,
+              radial: tab == 2,
+              stops: [
+                for (final e in sorted) ...[e.$1, e.$2.toARGB32().toDouble()]
+              ]));
+        }
+
+        return [
+          Container(
+              height: 36,
+              decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  gradient: LinearGradient(
+                      colors: [for (final e in list) e.$2],
+                      stops: [for (final e in list) e.$1]))),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            for (final g in gradientSets)
+              GestureDetector(
+                onTap: () {
+                  at = 0;
+                  put([(0.0, Color(g[0])), (1.0, Color(g[1]))]);
+                },
+                child: Container(
+                    width: 44,
+                    height: 30,
+                    decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        gradient: LinearGradient(
+                            colors: [Color(g[0]), Color(g[1])]))),
+              ),
+          ]),
           Row(children: [
-            SizedBox(width: 64, child: Text(label)),
             Expanded(
-                child: Slider(
-                    max: max,
-                    value: value.clamp(0, max).toDouble(),
-                    onChanged: onChanged)),
-          ]);
+              child: Wrap(spacing: 6, children: [
+                for (final (i, e) in list.indexed)
+                  ChoiceChip(
+                      showCheckmark: false,
+                      avatar: CircleAvatar(backgroundColor: e.$2),
+                      label: Text('${(e.$1 * 100).round()}%'),
+                      selected: at == i,
+                      onSelected: (_) => setSheet(() => at = i)),
+              ]),
+            ),
+            IconButton(
+                icon: const Icon(Icons.add),
+                onPressed: list.length >= 6
+                    ? null
+                    : () => put(
+                        [...list, (0.5, list[at].$2)], list.length)),
+            IconButton(
+                icon: const Icon(Icons.swap_horiz),
+                onPressed: () =>
+                    put([for (final e in list) (1 - e.$1, e.$2)])),
+            IconButton(
+                icon: const Icon(Icons.delete_outline),
+                onPressed: list.length <= 2
+                    ? null
+                    : () => put([...list]..removeAt(at))),
+          ]),
+          _slider('Position', list[at].$1, 0, 1,
+              (v) => put([...list]..[at] = (v, list[at].$2), at)),
+          if (tab == 1) ...[
+            _slider('Angle ${s.turnColor.round()}°', s.turnColor, 0, 360,
+                (v) => apply(() {}, (x) => x.copy(turnColor: v))),
+            chips(const ['→', '↘', '↓', '↙', '←', '↑'],
+                const [0, 45, 90, 135, 180, 270].indexOf(s.turnColor.round()),
+                (i) => apply(
+                    () {},
+                    (x) => x.copy(
+                        turnColor: const [0.0, 45.0, 90.0, 135.0, 180.0, 270.0][i]))),
+          ],
+          const SizedBox(height: 8),
+          ColorPicker(list[at].$2,
+              (v) => put([...list]..[at] = (list[at].$1, v), at),
+              key: ValueKey('stop$at')),
+        ];
+      }
+
+      List<Widget> options() => [
+            _slider('${width.round()} px', width, 0, 60,
+                (v) => apply(() => lineWidth = v, (x) => x.copy(width: v))),
+            if (s != null)
+              labelled(
+                  'Width',
+                  chips(
+                      const [
+                        'Even',
+                        'Taper both',
+                        'Taper start',
+                        'Taper end',
+                        'Swell'
+                      ],
+                      s.profile,
+                      (i) => apply(
+                          () {},
+                          (x) => x.copy(
+                              profile: i,
+                              width: x.width == 0 ? 8 : x.width)))),
+            labelled(
+                'Line',
+                chips(
+                    const ['Solid', 'Dash', 'Long', 'Dots', 'Dash-dot'],
+                    s?.dash ?? lineStyle,
+                    (i) => apply(
+                        () => lineStyle = i,
+                        (x) => x.copy(
+                            dash: i, width: x.width == 0 ? 4 : x.width)))),
+            labelled(
+                'Corner',
+                chips(const ['Round', 'Miter', 'Bevel'], s?.join ?? lineJoin,
+                    (i) => apply(() => lineJoin = i, (x) => x.copy(join: i)))),
+            if (s != null) ...[
+              labelled(
+                  'Cap',
+                  chips(const ['Round', 'Butt', 'Square'], s.cap,
+                      (i) => apply(() {}, (x) => x.copy(cap: i)))),
+              if (!lineOnly)
+                labelled(
+                    'Side',
+                    chips(const ['Center', 'Inside', 'Outside'], s.side,
+                        (i) => apply(() {}, (x) => x.copy(side: i))))
+              else ...[
+                for (final start in [true, false])
+                  labelled(
+                      start ? 'Start' : 'End',
+                      chips(
+                          const ['—', '▶', '●', '■', '◆'],
+                          start ? s.headA : s.headB,
+                          (i) => apply(
+                              () {},
+                              (x) => start
+                                  ? x.copy(headA: i)
+                                  : x.copy(headB: i)))),
+                _slider('End ${(s.headSize * 100).round()}%', s.headSize, 0.5, 3,
+                    (v) => apply(() {}, (x) => x.copy(headSize: v))),
+              ],
+            ],
+          ];
 
       return ListView(
         shrinkWrap: true,
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: 0, label: Text('Fill')),
-              ButtonSegment(value: 1, label: Text('Border')),
-              ButtonSegment(value: 2, label: Text('Gradient')),
-            ],
-            selected: {part},
-            onSelectionChanged: (v) => setSheet(() => part = v.first),
-          ),
-          if (part == 1) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, children: [
-              for (final (i, name)
-                  in const ['Solid', 'Dash', 'Long', 'Dots', 'Dash-dot']
-                      .indexed)
-                ChoiceChip(
-                    label: Text(name),
-                    selected: (s?.dash ?? lineStyle) == i,
-                    onSelected: (_) => apply(
-                        () => lineStyle = i,
-                        (x) => x.copy(
-                            dash: i, width: x.width == 0 ? 4 : x.width))),
-            ]),
-            Wrap(spacing: 6, children: [
-              for (final (i, name)
-                  in const ['Round', 'Sharp', 'Bevel'].indexed)
-                ChoiceChip(
-                    label: Text(name),
-                    selected: (s?.join ?? lineJoin) == i,
-                    onSelected: (_) =>
-                        apply(() => lineJoin = i, (x) => x.copy(join: i))),
-            ]),
-          ],
-          const SizedBox(height: 12),
-          Palette(current, paint),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              GestureDetector(
-                onTap: () {
-                  setState(() => picking = part);
-                  Navigator.pop(c);
-                },
-                child: const CircleAvatar(
-                    radius: 17,
-                    backgroundColor: Colors.white24,
-                    child: Icon(Icons.colorize, color: Colors.white)),
-              ),
-              GestureDetector(
-                onTap: () {
-                  if (part == 1) {
-                    apply(() => lineWidth = 0, (x) => x.copy(width: 0));
-                  } else if (part == 2) {
-                    apply(() => fill2 = null,
-                        (x) => x.copy(noGradient: true));
-                  } else {
-                    paint(const Color(0x00000000));
-                  }
-                },
-                child: const CircleAvatar(
-                    radius: 17,
-                    backgroundColor: Colors.white24,
-                    child: Icon(Icons.block, color: Colors.white)),
-              ),
-              for (final color in const [
-                Color(0xFF000000),
-                Color(0xFFFFFFFF),
-                Color(0xFF9E9E9E),
-                Color(0xFFF44336),
-                _orange,
-                Color(0xFFFFC83D),
-                Color(0xFF4CAF50),
-                Color(0xFF009688),
-                Color(0xFF2196F3),
-                Color(0xFF2456D6),
-                Color(0xFF6C3FD1),
-                Color(0xFFE91E63),
-              ])
-                GestureDetector(
-                  onTap: () => paint(color),
-                  child: CircleAvatar(
-                      radius: 17,
-                      backgroundColor: Colors.white54,
-                      child:
-                          CircleAvatar(radius: 15, backgroundColor: color)),
-                ),
-            ],
-          ),
-          TextButton.icon(
-            onPressed: () => setSheet(() => more = !more),
-            icon: Icon(more ? Icons.expand_less : Icons.expand_more),
-            label: const Text('আরও রং'),
-          ),
-          if (more) slider('Color', hsv.hue, 360, (v) {
-            paint(HSVColor.fromAHSV(
-                    1,
-                    v,
-                    hsv.saturation < 0.1 ? 0.8 : hsv.saturation,
-                    hsv.value < 0.1 ? 0.9 : hsv.value)
-                .toColor());
-          }),
-          if (more) slider('Strength', hsv.saturation, 1,
-              (v) => paint(hsv.withSaturation(v).toColor())),
-          if (more) slider('Light', hsv.value, 1,
-              (v) => paint(hsv.withValue(v).toColor())),
-          const Divider(),
-          slider(
-              'Border',
-              s?.width ?? lineWidth,
-              60,
-              (v) => apply(() => lineWidth = v, (x) => x.copy(width: v))),
-          slider(
-              'Opacity',
-              s?.opacity ?? opacity,
-              1,
-              (v) => apply(() => opacity = v, (x) => x.copy(opacity: v))),
+          Row(children: [
+            Expanded(
+                child: Text(part == 0 ? 'Fill' : 'Border',
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold))),
+            FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: _orange, foregroundColor: Colors.black),
+                onPressed: () => Navigator.pop(c),
+                child: const Text('Done')),
+          ]),
+          if (part == 1 || !lineOnly)
+            chips(
+                part == 0
+                    ? const ['Color', 'Linear', 'Radial']
+                    : const ['Color', 'Stroke options'],
+                tab, (i) {
+              tab = i;
+              if (part == 0 && s != null) {
+                apply(
+                    () {},
+                    (x) => i == 0
+                        ? x.copy(noGradient: true)
+                        : x.copy(
+                            color2: x.color2 ?? Colors.white,
+                            stops: x.color2 == null
+                                ? [
+                                    0.0,
+                                    x.color.toARGB32().toDouble(),
+                                    1.0,
+                                    0xFFFFFFFF.toDouble()
+                                  ]
+                                : x.stops,
+                            radial: i == 2));
+              } else {
+                setSheet(() {});
+              }
+            }),
+          const SizedBox(height: 10),
+          ...(part == 1 ? (tab == 0 ? solid() : options()) : (tab == 0 || lineOnly ? solid() : gradient())),
+          if (part == 0)
+            _slider('Opacity', s?.opacity ?? opacity, 0, 1,
+                (v) => apply(() => opacity = v, (x) => x.copy(opacity: v))),
         ],
       );
     });
-    if (mounted) setState(() => commit(old));
+    if (!mounted) return;
+    addRecent(part == 1
+        ? (picked.isEmpty ? stroke : shapes[picked.first].stroke)
+        : (picked.isEmpty ? fill : shapes[picked.first].color));
+    setState(() => commit(old));
   }
 
   /// Pick .ttf / .otf files from the phone and keep them in the app.
@@ -3844,18 +4045,36 @@ class ArtPainter extends CustomPainter {
           canvas.drawPath(s.path, paint);
         }
         if (s.isLine || s.width > 0) {
-          canvas.drawPath(
+          final w = s.isLine ? math.max(s.width, 2).toDouble() : s.width;
+          final shifted = !s.isLine && s.side != 0 && s.profile == 0;
+          if (shifted) {
+            // draw twice as wide and keep only one half
+            canvas.save();
+            canvas.clipPath(s.side == 1
+                ? s.path
+                : Path.combine(PathOperation.difference,
+                    Path()..addRect(s.box.inflate(w * 4)), s.path));
+          }
+          for (final part in s.profile > 0 ? profileShapes(s) : const <List<Offset>>[]) {
+            canvas.drawPath(
+                Path()..addPolygon(part, true), Paint()..color = s.stroke);
+          }
+          if (s.profile == 0) canvas.drawPath(
               s.dash > 0
                   ? _dashed(s.path, math.max(s.width, 2), s.dash)
                   : s.path,
               Paint()
                 ..style = PaintingStyle.stroke
-                ..strokeCap = s.join == 0 || s.dash >= 3
+                ..strokeCap = s.cap == 0 || s.dash >= 3
                     ? StrokeCap.round
-                    : StrokeCap.butt
+                    : (s.cap == 1 ? StrokeCap.butt : StrokeCap.square)
                 ..strokeJoin = StrokeJoin.values[[1, 0, 2][s.join]]
                 ..color = s.stroke
-                ..strokeWidth = s.isLine ? math.max(s.width, 2) : s.width);
+                ..strokeWidth = shifted ? w * 2 : w);
+          if (shifted) canvas.restore();
+          for (final head in lineHeads(s)) {
+            canvas.drawPath(head, Paint()..color = s.stroke);
+          }
         }
       }
       if (s.opacity < 1) canvas.restore();
