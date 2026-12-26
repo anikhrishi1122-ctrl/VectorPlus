@@ -1,4 +1,4 @@
-// EDITOR FILE V27
+// EDITOR FILE V28
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -843,6 +843,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   int lineStyle = 0, lineJoin = 0;
   bool direct = false; // Direct Select: edit single points
   double cornerFrom = 0;
+  int moveTab = 0, nudgeStep = 10;
 
   // view (zoom and move)
   double zoom = 1;
@@ -3193,47 +3194,149 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
-  void arrangeSheet() {
+  /// Move the selection; locked shapes stay where they are.
+  void moveBy(Offset d) {
+    if (d == Offset.zero) return;
+    edit((x) => x.locked ? x : x.shift(d));
+  }
+
+  /// column and row: 0, 1, 2 = a place on the page.
+  void anchor(int column, int row) {
+    final r = picked
+        .map((i) => shapes[i].visual)
+        .reduce((a, b) => a.expandToInclude(b));
+    moveBy(Offset((widget.width - r.width) * column / 2 - r.left,
+        (widget.height - r.height) * row / 2 - r.top));
+  }
+
+  /// Move: place on the page, one direction only, nudge, order and turn.
+  void moveSheet() {
     sheet((c, setSheet) {
-      Widget button(IconData icon, String label, VoidCallback run) =>
-          action(icon, label, () {
-            run();
-            setSheet(() {});
-          });
+      void run(VoidCallback f) {
+        f();
+        setSheet(() {});
+      }
+
+      Widget button(IconData icon, String label, VoidCallback f) =>
+          action(icon, label, () => run(f), width: 72);
+
+      Widget square(Widget child, String tip, VoidCallback f,
+              [double size = 48]) =>
+          Padding(
+            padding: const EdgeInsets.all(2),
+            child: Tooltip(
+              message: tip,
+              child: Material(
+                color: Colors.white10,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => run(f),
+                  child: SizedBox(
+                      width: size, height: size, child: Center(child: child)),
+                ),
+              ),
+            ),
+          );
+
+      // a small page with the object drawn where it will go
+      Widget place(int column, int row) => square(
+          Container(
+            width: 26,
+            height: 26,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+                border: Border.all(color: Colors.white38),
+                borderRadius: BorderRadius.circular(3)),
+            child: Align(
+              alignment: Alignment(column - 1, row - 1),
+              child: Container(width: 8, height: 8, color: _orange),
+            ),
+          ),
+          'Place',
+          () => anchor(column, row));
+
+      Widget arrow(IconData icon, String tip, double x, double y) => square(
+          Icon(icon),
+          tip,
+          () => moveBy(Offset(x, y) * nudgeStep.toDouble()),
+          44);
+
+      final anchors = Column(children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            for (var row = 0; row < 3; row++)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                for (var column = 0; column < 3; column++) place(column, row),
+              ]),
+          ]),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            arrow(Icons.keyboard_arrow_up, 'Up', 0, -1),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              arrow(Icons.keyboard_arrow_left, 'Left', -1, 0),
+              const SizedBox(width: 48),
+              arrow(Icons.keyboard_arrow_right, 'Right', 1, 0),
+            ]),
+            arrow(Icons.keyboard_arrow_down, 'Down', 0, 1),
+          ]),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('Step'),
+              for (final n in const [1, 10, 50])
+                ChoiceChip(
+                    label: Text('$n px'),
+                    selected: nudgeStep == n,
+                    onSelected: (_) => run(() => nudgeStep = n)),
+            ]),
+      ]);
+
+      final oneAxis = Column(children: [
+        Wrap(children: [
+          button(Icons.align_horizontal_left, 'Left', () => align(0)),
+          button(Icons.align_horizontal_center, 'Center', () => align(1)),
+          button(Icons.align_horizontal_right, 'Right', () => align(2)),
+        ]),
+        Wrap(children: [
+          button(Icons.align_vertical_top, 'Top', () => align(3)),
+          button(Icons.align_vertical_center, 'Middle', () => align(4)),
+          button(Icons.align_vertical_bottom, 'Bottom', () => align(5)),
+        ]),
+      ]);
+
+      final arrange = Wrap(alignment: WrapAlignment.center, children: [
+        button(Icons.flip_to_front, 'To front', () => order(2)),
+        button(Icons.arrow_upward, 'Forward', () => order(1)),
+        button(Icons.arrow_downward, 'Backward', () => order(-1)),
+        button(Icons.flip_to_back, 'To back', () => order(-2)),
+        button(Icons.flip, 'Flip ↔', () => flip(true)),
+        button(Icons.swap_vert, 'Flip ↕', () => flip(false)),
+        button(Icons.rotate_90_degrees_cw, 'Turn 90°', () {
+          final center = frame.$1.center;
+          edit((s) => s.spin(center, math.pi / 2));
+        }),
+        if (picked.length > 1)
+          button(isGroup ? Icons.link_off : Icons.link,
+              isGroup ? 'Ungroup' : 'Group', toggleGroup),
+      ]);
+
       return ListView(
         shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
         children: [
-          const Text('Align'),
-          Wrap(children: [
-            button(Icons.align_horizontal_left, 'Left', () => align(0)),
-            button(Icons.align_horizontal_center, 'Center', () => align(1)),
-            button(Icons.align_horizontal_right, 'Right', () => align(2)),
-            button(Icons.align_vertical_top, 'Top', () => align(3)),
-            button(Icons.align_vertical_center, 'Middle', () => align(4)),
-            button(Icons.align_vertical_bottom, 'Bottom', () => align(5)),
+          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+            for (final (i, name)
+                in const ['Anchors', 'One axis', 'Arrange'].indexed)
+              ChoiceChip(
+                  label: Text(name),
+                  selected: moveTab == i,
+                  onSelected: (_) => run(() => moveTab = i)),
           ]),
-          const Text('Order'),
-          Wrap(children: [
-            button(Icons.flip_to_front, 'To front', () => order(2)),
-            button(Icons.arrow_upward, 'Forward', () => order(1)),
-            button(Icons.arrow_downward, 'Backward', () => order(-1)),
-            button(Icons.flip_to_back, 'To back', () => order(-2)),
-          ]),
-          if (picked.length > 1)
-            Center(
-              child: button(isGroup ? Icons.link_off : Icons.link,
-                  isGroup ? 'Ungroup' : 'Group', toggleGroup),
-            ),
-          const Text('Turn'),
-          Wrap(children: [
-            button(Icons.flip, 'Flip ↔', () => flip(true)),
-            button(Icons.swap_vert, 'Flip ↕', () => flip(false)),
-            button(Icons.rotate_90_degrees_cw, 'Turn 90°', () {
-              final center = frame.$1.center;
-              edit((s) => s.spin(center, math.pi / 2));
-            }),
-          ]),
+          const SizedBox(height: 8),
+          [anchors, oneAxis, arrange][moveTab],
         ],
       );
     });
@@ -3539,7 +3642,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           (Icons.copy, 'Copy', duplicate),
           (Icons.delete_outline, 'Delete', deletePicked),
           (Icons.join_full, 'Combine', combineMenu),
-          (Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
+          (Icons.open_with, 'Move', moveSheet),
           (Icons.tune, 'Edit', editMenu),
           (Icons.auto_awesome, 'Effect', effectMenu),
         ])
