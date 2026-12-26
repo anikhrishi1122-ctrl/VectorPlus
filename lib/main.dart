@@ -1,4 +1,4 @@
-// VERSION 40
+// VERSION 41
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -341,24 +341,21 @@ class _HomeScreenState extends State<HomeScreen> {
           label: Text(tr('New document')),
         ),
         heading(tr('QUICK START')),
-        Wrap(
-          spacing: 8,
-          children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
             for (final s in const [
               ('Square', 1080.0, 1080.0),
               ('Landscape', 1920.0, 1080.0),
               ...readySizes,
             ])
-              ActionChip(
-                label: Text(tr(inEnglish(s.$1))),
-                onPressed: () => openCanvas(s.$2, s.$3),
-              ),
-          ],
+              sizeCard(tr(inEnglish(s.$1)), s.$2, s.$3),
+          ]),
         ),
         heading(tr('TEMPLATES')),
-        Wrap(
-          spacing: 8,
-          children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
             for (final (value, label) in [
               (null, both('All', 'সব')),
               (thumbGroup, inEnglish(thumbGroup)),
@@ -366,12 +363,20 @@ class _HomeScreenState extends State<HomeScreen> {
               (otherGroup, inEnglish(otherGroup)),
               ('mine', both('My templates', 'আমার টেমপ্লেট')),
             ])
-              ChoiceChip(
-                label: Text(label),
-                selected: group == value,
-                onSelected: (_) => setState(() => group = value),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(label),
+                  selected: group == value,
+                  showCheckmark: false,
+                  shape: const StadiumBorder(),
+                  selectedColor: look.accent,
+                  labelStyle: TextStyle(
+                      color: group == value ? Colors.black : Colors.white),
+                  onSelected: (_) => setState(() => group = value),
+                ),
               ),
-          ],
+          ]),
         ),
         const SizedBox(height: 12),
         if (group == 'mine' && mine.isEmpty)
@@ -405,9 +410,62 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget heading(String text) => Padding(
-        padding: const EdgeInsets.only(top: 28, bottom: 12),
-        child: Text(text),
+        padding: const EdgeInsets.only(left: 4, top: 22, bottom: 10),
+        child: Text(text,
+            style: const TextStyle(
+                color: Colors.white54,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2)),
       );
+
+  /// A ready size, drawn in its own shape.
+  Widget sizeCard(String name, double w, double h) {
+    final k = 44 / (w > h ? w : h);
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: look.panel,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Colors.white12),
+            borderRadius: BorderRadius.circular(16)),
+        child: InkWell(
+          onTap: () => openCanvas(w, h),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: SizedBox(
+              width: 80,
+              child: Column(children: [
+                SizedBox(
+                  height: 48,
+                  child: Center(
+                    child: Container(
+                      width: w * k,
+                      height: h * k,
+                      decoration: BoxDecoration(
+                          color: look.accent.withValues(alpha: 0.14),
+                          border: Border.all(color: look.accent, width: 1.5),
+                          borderRadius: BorderRadius.circular(4)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 34,
+                  child: Text(name,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget tile(String name, double w, double h, List<Shape> shapes,
       VoidCallback onTap,

@@ -1,4 +1,4 @@
-// EDITOR FILE V40
+// EDITOR FILE V41
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -2845,40 +2845,121 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// A small grid of buttons; tapping one closes it.
-  void menu(String title, List<(IconData, String, VoidCallback, bool)> items) {
+  /// Which group a choice of the Edit menu belongs to:
+  /// 0 = what is inside, 1 = the outline's form, 2 = the rest.
+  static int editGroup(String label) {
+    if (const ['Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points']
+        .contains(label)) {
+      return 1;
+    }
+    return const ['Offset', 'Stroke', 'Repeat'].contains(label) ? 2 : 0;
+  }
+
+  /// The second group's colour must stay apart from the accent.
+  Color groupColour(int group) {
+    if (group == 2) return Colors.white70;
+    if (group == 0) return _orange;
+    final blue = const [0xFF60A5FA, 0xFF22D3EE].contains(look.accentValue);
+    return Color(blue ? 0xFFF472B6 : 0xFF60A5FA);
+  }
+
+  void menu(String title, List<(IconData, String, VoidCallback, bool)> items,
+      {bool grouped = false}) {
+    // keeps the order inside each group
+    final shown = grouped
+        ? [
+            for (var g = 0; g < 3; g++)
+              ...items.where((e) => editGroup(e.$2) == g)
+          ]
+        : items;
+    // four even columns; five when that fills the rows exactly
+    final columns = shown.length < 4
+        ? shown.length
+        : (shown.length % 5 == 0 ? 5 : 4);
+    Widget legend(int group, String label) => Padding(
+          padding: const EdgeInsets.only(left: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(radius: 4, backgroundColor: groupColour(group)),
+            const SizedBox(width: 4),
+            Text(label,
+                style: const TextStyle(fontSize: 11, color: Colors.white60)),
+          ]),
+        );
     sheet((c, _) => SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           child: LayoutBuilder(builder: (c, limits) {
-            // four even columns, two when there are only two choices
-            final columns = items.length < 4 ? items.length : 4;
-            final wide = (limits.maxWidth - 8 * (columns - 1)) / columns;
+            final wide = (limits.maxWidth / columns).floorToDouble();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(left: 4, bottom: 8),
-                  child: Text(tr(title),
-                      style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.bold)),
-                ),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final (icon, label, run, on) in items)
-                    Material(
-                      color: on
-                          ? _orange.withValues(alpha: 0.18)
-                          : Colors.white10,
-                      borderRadius: BorderRadius.circular(12),
-                      child: action(icon, label, () {
-                        Navigator.pop(c);
-                        run();
-                      }, active: on, width: wide.floorToDouble()),
+                  padding: const EdgeInsets.only(left: 4, bottom: 10),
+                  child: Row(children: [
+                    Text(tr(title),
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.bold)),
+                    Expanded(
+                      child: !grouped
+                          ? const SizedBox()
+                          : FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Row(children: [
+                                if (shown.any((e) => editGroup(e.$2) == 0))
+                                  legend(0, both('Content', 'ভেতরে')),
+                                legend(1, both('Form', 'আকৃতি')),
+                                legend(2, both('More', 'অন্যান্য')),
+                              ]),
+                            ),
                     ),
+                  ]),
+                ),
+                Wrap(runSpacing: 10, children: [
+                  for (final (icon, label, run, on) in shown)
+                    menuTile(
+                        icon,
+                        label,
+                        grouped ? groupColour(editGroup(label)) : _orange,
+                        on,
+                        wide, () {
+                      Navigator.pop(c);
+                      run();
+                    }),
                 ]),
               ],
             );
           }),
         ));
   }
+
+  /// A tinted icon with its name below; filled when it is switched on.
+  Widget menuTile(IconData icon, String label, Color colour, bool on,
+          double width, VoidCallback onTap) =>
+      InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: width,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                  color: on ? colour : colour.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(13)),
+              child: Icon(icon, size: 22, color: on ? Colors.black : colour),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 16,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(tr(label), style: const TextStyle(fontSize: 11)),
+              ),
+            ),
+          ]),
+        ),
+      );
 
   void selectMenu() {
     void use(bool value) {
@@ -3381,7 +3462,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               }),
           nodeMode
         ),
-    ]);
+    ], grouped: true);
   }
 
   void effectMenu() {
@@ -4879,11 +4960,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(children: [
               Container(
-                width: 28,
-                height: 28,
+                width: 26,
+                height: 26,
                 decoration: BoxDecoration(
                   color: ring ? null : color,
-                  borderRadius: BorderRadius.circular(8),
+                  shape: BoxShape.circle,
                   border: Border.all(
                       color: ring ? color : Colors.white38,
                       width: ring ? 6 : 1),
@@ -4895,21 +4976,37 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ),
         );
 
+    Widget step(IconData icon, double by) => IconButton(
+        visualDensity: VisualDensity.compact,
+        iconSize: 18,
+        icon: Icon(icon),
+        onPressed: () => setWidth(width + by));
+
     return Container(
-      height: 44,
-      color: _panel,
+      height: 48,
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+          color: _panel,
+          border: Border.all(color: Colors.white12),
+          borderRadius: BorderRadius.circular(16)),
       child: Row(
         children: [
           swatch('Fill', s?.color ?? fill, false, 0),
           swatch('Border', s?.stroke ?? stroke, true, 1),
           const Spacer(),
-          IconButton(
-              icon: const Icon(Icons.remove),
-              onPressed: () => setWidth(width - 1)),
-          Text('${width.round()} px'),
-          IconButton(
-              icon: const Icon(Icons.add),
-              onPressed: () => setWidth(width + 1)),
+          Container(
+            height: 36,
+            decoration: BoxDecoration(
+                color: Colors.white10,
+                borderRadius: BorderRadius.circular(18)),
+            child: Row(children: [
+              step(Icons.remove, -1),
+              Text('${width.round()} px',
+                  style: const TextStyle(fontSize: 12)),
+              step(Icons.add, 1),
+            ]),
+          ),
         ],
       ),
     );
@@ -4917,24 +5014,28 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Widget floating(List<Widget> children) => Material(
         color: _panel,
-        borderRadius: BorderRadius.circular(14),
-        child: Row(mainAxisSize: MainAxisSize.min, children: children),
+        shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+            height: 36,
+            child: Row(mainAxisSize: MainAxisSize.min, children: children)),
       );
 
-  Widget key(String label, bool on, VoidCallback toggle) => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: SizedBox(
-          width: 64,
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: on ? _orange : _panel,
-              foregroundColor: on ? Colors.black : Colors.white,
-              padding: EdgeInsets.zero,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
+  Widget key(String label, bool on, VoidCallback toggle) => Material(
+        color: on ? _orange : _panel,
+        shape: const StadiumBorder(side: BorderSide(color: Colors.white12)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => setState(toggle),
+          child: SizedBox(
+            width: 52,
+            height: 36,
+            child: Center(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: on ? Colors.black : Colors.white)),
             ),
-            onPressed: () => setState(toggle),
-            child: Text(label),
           ),
         ),
       );
@@ -4945,12 +5046,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         key('Shift', shift, () => shift = !shift),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         key('Alt', alt, () => alt = !alt),
         const Spacer(),
         if (picked.isNotEmpty)
           floating([
             IconButton(
+                padding: EdgeInsets.zero,
+                iconSize: 20,
                 icon: const Icon(Icons.check, color: Colors.greenAccent),
                 onPressed: () => setState(() {
                       picked = {};
@@ -4959,9 +5062,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     })),
             TextButton.icon(
                 style: TextButton.styleFrom(
-                    foregroundColor: many ? _orange : Colors.white),
+                    foregroundColor: many ? _orange : Colors.white,
+                    textStyle: const TextStyle(fontSize: 12)),
                 onPressed: () => setState(() => many = !many),
-                icon: const Icon(Icons.library_add_check_outlined, size: 20),
+                icon: const Icon(Icons.library_add_check_outlined, size: 18),
                 label: const Text('Multi')),
           ]),
       ],
