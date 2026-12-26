@@ -1,4 +1,4 @@
-// EDITOR FILE V19
+// EDITOR FILE V20
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -689,6 +689,7 @@ const _shapeTools = {
   'polygon': (Icons.hexagon_outlined, 'Polygon'),
   'star': (Icons.star_outline, 'Star'),
   'arrow': (Icons.arrow_right_alt, 'Arrow'),
+  'brush': (Icons.brush, 'Brush'),
 };
 
 /// The same line, cut into pieces.
@@ -1280,17 +1281,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
       'polygon' => ('poly', ring(r, sides)),
       'star' => ('poly', ring(r, tips * 2, 0.45)),
       'arrow' => ('poly', arrow(from, to)),
+      'brush' => ('pencil', [from, to]),
       _ => (tool, [from, to]),
     };
     return Shape(type, points, fill,
-        stroke: tool == 'pencil' || tool == 'line' ? fill : stroke,
+        stroke: const ['pencil', 'brush', 'line'].contains(tool) ? fill : stroke,
         color2: fill2,
         opacity: opacity,
         width: lineWidth);
   }
 
   void draw(Offset p) {
-    if (tool == 'pencil') {
+    if (tool == 'pencil' || tool == 'brush') {
       final points = shapes.length > before.length
           ? [...shapes.last.points, p]
           : [start, p];
@@ -1344,6 +1346,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shapes = before;
       }
       final drawn = drag == 'draw' && shapes.length > before.length;
+      if (drawn && tool == 'brush') {
+        shapes = [...before, brushStroke(shapes.last)];
+      }
       if (drawn && mirror) {
         final centre = Offset(widget.width / 2, widget.height / 2);
         shapes = [...shapes, shapes.last.flip(centre, true)];
@@ -1351,7 +1356,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       drag = '';
       commit(before);
       // select the new shape so it can be changed right away
-      if (drawn && tool != 'pencil') {
+      if (drawn && tool != 'pencil' && tool != 'brush') {
         tool = 'select';
         picked = {shapes.length - (mirror ? 2 : 1)};
       }
@@ -1359,6 +1364,220 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   // ---------------- actions ----------------
+
+  /// Calligraphy pen: a flat nib held at 45 degrees, thin at both ends.
+  Shape brushStroke(Shape line) {
+    final p = line.points;
+    final half = math.max(line.width, 6.0) * 1.2;
+    final left = <Offset>[], right = <Offset>[];
+    for (var i = 0; i < p.length; i++) {
+      final end = math.min(i, p.length - 1 - i);
+      final o = const Offset(0.707, -0.707) *
+          (half * math.min(1.0, 0.15 + end / 6));
+      left.add(p[i] + o);
+      right.add(p[i] - o);
+    }
+    return Shape('poly', [...left, ...right.reversed], line.color,
+        stroke: line.color, width: 0, opacity: line.opacity);
+  }
+
+  bool canEdit(Shape x) =>
+      !x.locked && !const ['text', 'image', 'clip'].contains(x.type);
+
+  void cutSheet() {
+    var at = 0.5;
+    sheet((c, setSheet) {
+      Widget button(IconData icon, String label, bool vertical) =>
+          action(icon, label, () {
+            Navigator.pop(c);
+            cutShapes(at, vertical);
+          });
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        children: [
+          _slider('Position ${(at * 100).round()}%', at, 0.1, 0.9,
+              (v) => setSheet(() => at = v)),
+          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+            button(Icons.vertical_split, 'Vertical', true),
+            button(Icons.horizontal_split, 'Horizontal', false),
+          ]),
+        ],
+      );
+    });
+  }
+
+  /// Points along the first outline of a shape.
+  List<Offset> outlinePoints(Shape x, int count) {
+    for (final m in x.worldPath.computeMetrics()) {
+      return [
+        for (var i = 0; i < count; i++)
+          m.getTangentForOffset(m.length * i / (count - 1))!.position
+      ];
+    }
+    return [];
+  }
+
+  List<Shape> cutOne(Shape x, double at, bool vertical) {
+    final r = x.worldPath.getBounds();
+    final line = vertical ? r.left + r.width * at : r.top + r.height * at;
+    final gap = vertical ? const Offset(24, 0) : const Offset(0, 24);
+    final out = <Shape>[];
+    if (x.isLine) {
+      var run = <Offset>[];
+      bool? side;
+      void close() {
+        if (run.length > 1) {
+          final piece = Shape('pencil', run, x.color,
+              stroke: x.stroke,
+              width: x.width,
+              opacity: x.opacity,
+              dash: x.dash);
+          out.add(side! ? piece.shift(gap) : piece);
+        }
+        run = [];
+      }
+
+      for (final p in outlinePoints(x, 200)) {
+        final now = (vertical ? p.dx : p.dy) > line;
+        if (now != side) close();
+        side = now;
+        run.add(p);
+      }
+      close();
+    } else {
+      final far = r.inflate(x.width + 10);
+      for (final second in [false, true]) {
+        final half = Rect.fromLTRB(
+            vertical && second ? line : far.left,
+            !vertical && second ? line : far.top,
+            vertical && !second ? line : far.right,
+            !vertical && !second ? line : far.bottom);
+        final parts = [
+          x,
+          Shape('rect', [half.topLeft, half.bottomRight], x.color)
+        ];
+        final b = combinePaths(parts, 2).getBounds();
+        if (b.isEmpty) continue;
+        final piece = Shape('combo', [b.topLeft, b.bottomRight], x.color,
+            stroke: x.stroke,
+            width: x.width,
+            color2: x.color2,
+            opacity: x.opacity,
+            shadow: x.shadow,
+            blur: x.blur,
+            kids: parts,
+            op: 2,
+            source: b);
+        out.add(second ? piece.shift(gap) : piece);
+      }
+    }
+    return out;
+  }
+
+  void cutShapes(double at, bool vertical) {
+    if (!picked.any((i) => canEdit(shapes[i]))) {
+      message('Text, photos and locked shapes cannot be cut');
+      return;
+    }
+    change([
+      for (var i = 0; i < shapes.length; i++)
+        if (picked.contains(i) && canEdit(shapes[i]))
+          ...cutOne(shapes[i], at, vertical)
+        else
+          shapes[i]
+    ]);
+    setState(() => picked = {});
+  }
+
+  /// A wider copy behind the shape, like the white edge of a sticker.
+  void offsetSheet() {
+    var far = 20.0;
+    sheet((c, setSheet) {
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        children: [
+          _slider('Distance ${far.round()}', far, 5, 80,
+              (v) => setSheet(() => far = v)),
+          Wrap(alignment: WrapAlignment.center, spacing: 12, children: [
+            for (final colour in const [
+              Colors.white,
+              Colors.black,
+              Colors.red,
+              Colors.yellow,
+              Colors.blue
+            ])
+              IconButton(
+                  icon: const Icon(Icons.circle, size: 36),
+                  color: colour,
+                  onPressed: () {
+                    Navigator.pop(c);
+                    change([
+                      for (var i = 0; i < shapes.length; i++) ...[
+                        if (picked.contains(i) && canEdit(shapes[i]))
+                          shapes[i].copy(
+                              color: colour,
+                              stroke: colour,
+                              noGradient: true,
+                              dash: false,
+                              group: 0,
+                              width: shapes[i].width + far * 2),
+                        shapes[i]
+                      ]
+                    ]);
+                    setState(() => picked = {});
+                  }),
+          ]),
+        ],
+      );
+    });
+  }
+
+  void blendSheet() {
+    var steps = 5;
+    sheet((c, setSheet) {
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        children: [
+          _slider('Steps $steps', steps.toDouble(), 1, 20,
+              (v) => setSheet(() => steps = v.round())),
+          action(Icons.gradient, 'Blend', () {
+            Navigator.pop(c);
+            blend(steps);
+          }),
+        ],
+      );
+    });
+  }
+
+  void blend(int steps) {
+    final two = picked.toList()..sort();
+    if (two.length != 2 || !two.every((i) => canEdit(shapes[i]))) {
+      message('Select two shapes (not text or photos)');
+      return;
+    }
+    final a = shapes[two[0]], b = shapes[two[1]];
+    final pa = outlinePoints(a, 90), pb = outlinePoints(b, 90);
+    if (pa.isEmpty || pb.isEmpty) return;
+    change([
+      ...shapes.sublist(0, two[0] + 1),
+      for (var k = 1; k <= steps; k++)
+        Shape(
+            a.isLine && b.isLine ? 'pencil' : 'poly',
+            [
+              for (var i = 0; i < 90; i++)
+                Offset.lerp(pa[i], pb[i], k / (steps + 1))!
+            ],
+            Color.lerp(a.color, b.color, k / (steps + 1))!,
+            stroke: Color.lerp(a.stroke, b.stroke, k / (steps + 1))!,
+            width: a.width + (b.width - a.width) * k / (steps + 1),
+            opacity: a.opacity + (b.opacity - a.opacity) * k / (steps + 1)),
+      ...shapes.sublist(two[0] + 1),
+    ]);
+    setState(() => picked = {});
+  }
 
   Future<String?> askText(String old) {
     var value = old;
@@ -2542,6 +2761,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         children: [
           action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
           action(Icons.copy_all, 'Repeat', repeatSheet),
+          action(Icons.content_cut, 'Cut', cutSheet),
+          action(Icons.filter_none, 'Offset', offsetSheet),
+          if (picked.length == 2) action(Icons.gradient, 'Blend', blendSheet),
           if (!const ['text', 'image', 'clip']
               .contains(shapes[picked.first].type))
             action(Icons.line_style, 'Dash', () {
