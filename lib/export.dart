@@ -228,8 +228,9 @@ Future<void> exportSvg(Doc d) async {
     final border = width > 0
         ? 'stroke="${_hex(s.stroke)}" stroke-opacity="${s.stroke.a}" '
             'stroke-width="$width" '
-            'stroke-linecap="round" stroke-linejoin="round"'
-            '${s.dash ? ' stroke-dasharray="${math.max(s.width, 2) * 2.5} ${math.max(s.width, 2) * 2.5}"' : ''}'
+            'stroke-linecap="${s.join == 0 || s.dash >= 3 ? 'round' : 'butt'}" '
+            'stroke-linejoin="${const ['round', 'miter', 'bevel'][s.join]}"'
+            '${s.dash > 0 ? ' stroke-dasharray="${linePatterns[s.dash].map((v) => v * math.max(s.width, 2)).join(' ')}"' : ''}'
         : '';
     var fill = 'fill="${_hex(s.color)}" fill-opacity="${s.color.a}"';
     if (s.hasShadow) {
@@ -328,6 +329,8 @@ Future<void> exportSvg(Doc d) async {
     } else if (s.type == 'oval') {
       out.write('<ellipse cx="${r.center.dx}" cy="${r.center.dy}" '
           'rx="${r.width / 2}" ry="${r.height / 2}" $paint/>');
+    } else if (s.type == 'poly' && s.radius > 0) {
+      out.write('<path d="${_outline(s.path)}" $paint/>');
     } else if (s.type == 'pen') {
       out.write('<path d="${_curves(s)}" $paint/>');
     } else if (s.type == 'combo') {

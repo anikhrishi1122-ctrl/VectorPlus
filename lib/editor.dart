@@ -1,4 +1,4 @@
-// EDITOR FILE V24
+// EDITOR FILE V25
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -170,7 +170,8 @@ class Shape {
       this.lineHeight = 0,
       this.textAlign = 0,
       this.radius = 0,
-      this.dash = false,
+      this.dash = 0,
+      this.join = 0,
       this.curve = 0,
       this.guide = const [],
       this.slide = 0,
@@ -183,7 +184,8 @@ class Shape {
       this.radial = false,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
   final int blend; // index in blendModes
-  final bool dash; // broken border line
+  final int dash; // 0 solid, 1 dash, 2 long, 3 dots, 4 dash-dot
+  final int join; // 0 round, 1 sharp, 2 bevel
   final double turnColor; // direction of the gradient, in degrees
   final bool radial;
 
@@ -260,7 +262,8 @@ class Shape {
           int? blend,
           double? turnColor,
           bool? radial,
-          bool? dash,
+          int? dash,
+          int? join,
           Picture? picture,
           bool noPicture = false,
           Rect? crop}) =>
@@ -301,6 +304,7 @@ class Shape {
           textAlign: textAlign ?? this.textAlign,
           radius: radius ?? this.radius,
           dash: dash ?? this.dash,
+          join: join ?? this.join,
           crop: crop ?? this.crop);
 
   bool get isLine =>
@@ -402,6 +406,23 @@ class Shape {
             Rect.fromPoints(points[0], points[1]), Radius.circular(radius)));
     }
     if (type == 'oval') return p..addOval(Rect.fromPoints(points[0], points[1]));
+    if (type == 'poly' && radius > 0) {
+      final n = points.length;
+      for (var i = 0; i < n; i++) {
+        final v = points[i];
+        Offset toward(Offset o) {
+          final d = o - v;
+          if (d.distance == 0) return v;
+          return v + d / d.distance * math.min(radius, d.distance / 2);
+        }
+
+        final a = toward(points[(i + n - 1) % n]);
+        final b = toward(points[(i + 1) % n]);
+        i == 0 ? p.moveTo(a.dx, a.dy) : p.lineTo(a.dx, a.dy);
+        p.quadraticBezierTo(v.dx, v.dy, b.dx, b.dy);
+      }
+      return p..close();
+    }
     p.moveTo(points[0].dx, points[0].dy);
     if (type == 'pen') {
       void curve(Offset a, Offset b, Offset end) =>
@@ -557,6 +578,7 @@ class Shape {
         'al': textAlign,
         'rd': radius,
         'ds': dash,
+        'jn': join,
         'cv': curve,
         'sl': slide,
         'fi': filter,
@@ -605,7 +627,8 @@ class Shape {
       spacing: (j['ls'] as num?)?.toDouble() ?? 0,
       lineHeight: (j['lh'] as num?)?.toDouble() ?? 0,
       textAlign: j['al'] ?? 0,
-      dash: j['ds'] ?? false,
+      dash: j['ds'] is int ? j['ds'] : (j['ds'] == true ? 1 : 0),
+      join: j['jn'] ?? 0,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       picture: pictures?[j['img']],
       curve: (j['cv'] as num?)?.toDouble() ?? 0,
@@ -694,13 +717,26 @@ const _shapeTools = {
   'brush': (Icons.brush, 'Brush'),
 };
 
+/// Dash and gap lengths, counted in line widths.
+const linePatterns = [
+  <double>[],
+  [2.5, 2.5],
+  [5.0, 2.5],
+  [0.01, 2.0],
+  [4.0, 2.0, 0.01, 2.0],
+];
+
 /// The same line, cut into pieces.
-Path _dashed(Path path, double w) {
+Path _dashed(Path path, double w, int style) {
+  final parts = linePatterns[style];
   final out = Path();
   for (final m in path.computeMetrics()) {
-    for (var d = 0.0; d < m.length; d += w * 5) {
+    var d = 0.0;
+    for (var k = 0; d < m.length; k += 2) {
+      final on = parts[k % parts.length] * w;
       out.addPath(
-          m.extractPath(d, math.min(d + w * 2.5, m.length)), Offset.zero);
+          m.extractPath(d, math.min(d + on, m.length)), Offset.zero);
+      d += on + parts[(k + 1) % parts.length] * w;
     }
   }
   return out;
@@ -745,6 +781,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Color? fill2;
   double lineWidth = 6;
   double opacity = 1;
+  int lineStyle = 0, lineJoin = 0;
+  bool direct = false; // Direct Select: edit single points
+  double cornerFrom = 0;
 
   // view (zoom and move)
   double zoom = 1;
@@ -928,6 +967,93 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ];
   }
 
+  /// Round-corner dots inside a box, photo or polygon.
+  List<Offset> get cornerDots {
+    if (picked.length != 1 || nodeMode || tool != 'select') return [];
+    final x = shapes[picked.first];
+    final r = x.box;
+    if (x.locked ||
+        !const ['rect', 'image', 'poly'].contains(x.type) ||
+        r.shortestSide * zoom < 70) {
+      return [];
+    }
+    final List<Offset> dots;
+    if (x.type == 'poly') {
+      final mid = x.points.reduce((a, b) => a + b) / x.points.length.toDouble();
+      dots = [
+        for (final v in x.points)
+          v +
+              (mid - v) /
+                  math.max(1.0, (mid - v).distance) *
+                  math.min(math.max(x.radius, 28 / zoom),
+                      (mid - v).distance * 0.6)
+      ];
+    } else {
+      final d =
+          math.min(math.max(x.radius, 22 / zoom), r.shortestSide / 2);
+      final inner = r.deflate(d);
+      dots = _corners(inner);
+    }
+    return [for (final p in dots) turn(p, r.center, x.angle)];
+  }
+
+  void dragCorner(Offset p) {
+    final x = before[picked.first];
+    final c = x.box.center;
+    final d = turn(p, c, -x.angle) - turn(start, c, -x.angle);
+    double more;
+    if (x.type == 'poly') {
+      final mid = x.points.reduce((a, b) => a + b) / x.points.length.toDouble();
+      final in_ = mid - x.points[node];
+      more = (d.dx * in_.dx + d.dy * in_.dy) / math.max(1.0, in_.distance);
+    } else {
+      final sx = node == 0 || node == 3 ? 1 : -1, sy = node < 2 ? 1 : -1;
+      more = (d.dx * sx + d.dy * sy) / 2;
+    }
+    final next = x.copy(
+        radius: (cornerFrom + more)
+            .clamp(0.0, x.box.shortestSide / 2)
+            .toDouble());
+    // keep a turned shape in its place
+    final k = c - next.box.center;
+    shapes = [...before];
+    shapes[picked.first] = next.shift(k - turn(k, Offset.zero, x.angle));
+  }
+
+  /// Boxes and circles become point shapes for Direct Select.
+  Shape withPoints(Shape x) {
+    if (x.type != 'rect' && x.type != 'oval') return x;
+    final r = Rect.fromPoints(x.points[0], x.points[1]);
+    final List<Offset> list;
+    if (x.type == 'rect') {
+      list = _corners(r);
+    } else {
+      final h = Offset(r.width * 0.276, 0), v = Offset(0, r.height * 0.276);
+      list = [
+        for (final (a, t) in [
+          (r.topCenter, h),
+          (r.centerRight, v),
+          (r.bottomCenter, -h),
+          (r.centerLeft, -v),
+        ]) ...[a, a - t, a + t]
+      ];
+    }
+    final j = x.toJson();
+    j['t'] = x.type == 'rect' ? 'poly' : 'pen';
+    j['z'] = true;
+    j['p'] = [for (final q in list) ...[q.dx, q.dy]];
+    return Shape.fromJson(j);
+  }
+
+  void makeEditable(int i) {
+    final x = withPoints(shapes[i]);
+    if (identical(x, shapes[i])) return;
+    final old = shapes;
+    shapes = [...shapes]..[i] = x;
+    commit(old);
+    before = shapes;
+  }
+
   // ---------------- touch ----------------
 
   void down(PointerDownEvent e) {
@@ -973,6 +1099,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
           return;
         }
       } else if (!picked.any((i) => shapes[i].locked)) {
+        final dots = cornerDots;
+        for (var i = 0; i < dots.length; i++) {
+          if ((dots[i] - start).distance < 18 / zoom) {
+            node = i;
+            cornerFrom = shapes[picked.first].radius;
+            drag = 'corner';
+            return;
+          }
+        }
         final h = handles;
         for (var i = 0; i < h.length; i++) {
           if ((h[i] - start).distance < 24 / zoom) {
@@ -990,6 +1125,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     nodeMode = false;
     final found = groupOf(i);
+    if (direct && !many) {
+      picked = {i};
+      makeEditable(i);
+      nodeMode = shapes[i].hasNodes;
+      node = nodeMode ? shapes[i].nodeAt(start, 22 / zoom) : -1;
+      drag = node != -1 ? 'node' : 'move';
+      return;
+    }
     if (many) {
       picked = picked.contains(i)
           ? picked.difference(found)
@@ -1073,6 +1216,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           resize(p);
         case 'rotate':
           rotate(p);
+        case 'corner':
+          dragCorner(p);
         case 'node':
           shapes = [...before];
           shapes[picked.first] = before[picked.first].moveNode(node, p);
@@ -1300,6 +1445,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         stroke: const ['pencil', 'brush', 'line'].contains(tool) ? fill : stroke,
         color2: fill2,
         opacity: opacity,
+        dash: lineStyle,
+        join: lineJoin,
         width: lineWidth);
   }
 
@@ -1757,7 +1904,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                               color: colour,
                               stroke: colour,
                               noGradient: true,
-                              dash: false,
+                              dash: 0,
                               group: 0,
                               width: shapes[i].width + far * 2),
                         shapes[i]
@@ -2238,6 +2385,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ));
   }
 
+  void selectMenu() {
+    void use(bool value) {
+      choose('select');
+      setState(() {
+        direct = value;
+        if (!value || picked.length != 1) return;
+        makeEditable(picked.first);
+        nodeMode = shapes[picked.first].hasNodes;
+      });
+    }
+
+    menu([
+      (Icons.near_me, 'Select', () => use(false), !direct),
+      (Icons.near_me_outlined, 'Direct', () => use(true), direct),
+    ]);
+  }
+
   void drawMenu() => menu([
         (Icons.edit, 'Pencil', () => choose('pencil'), tool == 'pencil'),
         (Icons.gesture, 'Pen', () => choose('pen'), tool == 'pen'),
@@ -2304,19 +2468,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
       ],
       (Icons.content_cut, 'Cut', cutSheet, false),
       (Icons.filter_none, 'Offset', offsetSheet, false),
-      if (!const ['text', 'image', 'clip'].contains(first.type))
-        (
-          Icons.line_style,
-          'Dash',
-          () {
-            final on = !first.dash;
-            edit((x) =>
-                x.copy(dash: on, width: on && x.width == 0 ? 4 : x.width));
-          },
-          first.dash
-        ),
+      (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
       (Icons.copy_all, 'Repeat', repeatSheet, false),
-      if (one?.type == 'rect' || one?.type == 'image')
+      if (const ['rect', 'image', 'poly'].contains(one?.type))
         (Icons.rounded_corner, 'Corner', cornerSheet, false),
       if (one != null && one.hasNodes)
         (
@@ -2472,6 +2626,30 @@ class _CanvasScreenState extends State<CanvasScreen> {
             selected: {part},
             onSelectionChanged: (v) => setSheet(() => part = v.first),
           ),
+          if (part == 1) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, children: [
+              for (final (i, name)
+                  in const ['Solid', 'Dash', 'Long', 'Dots', 'Dash-dot']
+                      .indexed)
+                ChoiceChip(
+                    label: Text(name),
+                    selected: (s?.dash ?? lineStyle) == i,
+                    onSelected: (_) => apply(
+                        () => lineStyle = i,
+                        (x) => x.copy(
+                            dash: i, width: x.width == 0 ? 4 : x.width))),
+            ]),
+            Wrap(spacing: 6, children: [
+              for (final (i, name)
+                  in const ['Round', 'Sharp', 'Bevel'].indexed)
+                ChoiceChip(
+                    label: Text(name),
+                    selected: (s?.join ?? lineJoin) == i,
+                    onSelected: (_) =>
+                        apply(() => lineJoin = i, (x) => x.copy(join: i))),
+            ]),
+          ],
           const SizedBox(height: 12),
           Palette(current, paint),
           const SizedBox(height: 12),
@@ -2872,6 +3050,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
       return ReorderableListView(
         shrinkWrap: true,
+        buildDefaultDragHandles: false,
         onReorderItem: (from, to) => refresh(() {
           final top = shapes.reversed.toList();
           final item = top.removeAt(from);
@@ -2885,7 +3064,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
               key: ValueKey(i),
               selected: picked.contains(i),
               selectedColor: _orange,
-              contentPadding: const EdgeInsets.only(left: 16, right: 8),
+              contentPadding: const EdgeInsets.only(left: 12, right: 4),
+              leading: ReorderableDragStartListener(
+                  index: shapes.length - 1 - i,
+                  child: const Icon(Icons.drag_handle)),
               title: Text(
                 shapes[i].type == 'text'
                     ? shapes[i].text
@@ -2908,7 +3090,24 @@ class _CanvasScreenState extends State<CanvasScreen> {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  for (final (icon, step) in const [
+                    (Icons.keyboard_arrow_up, 1),
+                    (Icons.keyboard_arrow_down, -1),
+                  ])
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(icon),
+                      onPressed: i + step < 0 || i + step >= shapes.length
+                          ? null
+                          : () => refresh(() {
+                                final next = [...shapes];
+                                next.insert(i + step, next.removeAt(i));
+                                picked = {i + step};
+                                change(next);
+                              }),
+                    ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(shapes[i].hidden
                         ? Icons.visibility_off
                         : Icons.visibility),
@@ -2920,6 +3119,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     }),
                   ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(
                         shapes[i].locked ? Icons.lock : Icons.lock_open),
                     onPressed: () => refresh(() {
@@ -3154,7 +3354,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       children: [
         for (final (icon, label, run, on)
             in <(IconData, String, VoidCallback, bool)>[
-          (Icons.near_me, 'Select', () => choose('select'), tool == 'select'),
+          (
+            direct ? Icons.near_me_outlined : Icons.near_me,
+            direct ? 'Direct' : 'Select',
+            selectMenu,
+            tool == 'select'
+          ),
           (
             shape.$1,
             'Shape',
@@ -3252,13 +3457,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            key('Shift', shift, () => shift = !shift),
-            key('Alt', alt, () => alt = !alt),
-          ],
-        ),
+        key('Shift', shift, () => shift = !shift),
+        const SizedBox(width: 8),
+        key('Alt', alt, () => alt = !alt),
         const Spacer(),
         if (picked.isNotEmpty)
           floating([
@@ -3417,7 +3618,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     label: const Text('Tap a colour on the page')),
               ),
             Positioned(
-                left: 8, right: 8, bottom: 66, child: floatingButtons()),
+                left: 8,
+                right: 8,
+                bottom: picked.isEmpty ? 6 : 66,
+                child: floatingButtons()),
             // lies over the canvas, so the canvas never changes size
             if (picked.isNotEmpty)
               Positioned(
@@ -3537,6 +3741,11 @@ class _EditorPainter extends CustomPainter {
           for (final p in h) {
             dot(p);
           }
+          for (final p in state.cornerDots) {
+            canvas.drawCircle(p, 6 / z, white);
+            canvas.drawCircle(p, 6 / z, line);
+            canvas.drawCircle(p, 2 / z, solid);
+          }
         }
       }
     }
@@ -3636,11 +3845,15 @@ class ArtPainter extends CustomPainter {
         }
         if (s.isLine || s.width > 0) {
           canvas.drawPath(
-              s.dash ? _dashed(s.path, math.max(s.width, 2)) : s.path,
+              s.dash > 0
+                  ? _dashed(s.path, math.max(s.width, 2), s.dash)
+                  : s.path,
               Paint()
                 ..style = PaintingStyle.stroke
-                ..strokeCap = StrokeCap.round
-                ..strokeJoin = StrokeJoin.round
+                ..strokeCap = s.join == 0 || s.dash >= 3
+                    ? StrokeCap.round
+                    : StrokeCap.butt
+                ..strokeJoin = StrokeJoin.values[[1, 0, 2][s.join]]
                 ..color = s.stroke
                 ..strokeWidth = s.isLine ? math.max(s.width, 2) : s.width);
         }
