@@ -1,5 +1,6 @@
-// EDITOR FILE V21
+// EDITOR FILE V23
 import 'svg.dart';
+import 'trace.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -934,6 +935,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (fingers.length > 1) {
       if (!pinching) cancelDrag();
       pinching = true;
+      trail.clear();
+      touched.clear();
       return;
     }
     before = shapes;
@@ -942,6 +945,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     start = toCanvas(downAt);
     drag = '';
     if (picking != -1) return;
+    if (tool == 'builder') {
+      setState(() => builderTouch(start));
+      return;
+    }
     var onGuide = false;
     setState(() => onGuide = guideDown());
     if (onGuide) return;
@@ -1048,6 +1055,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (!moved && (e.localPosition - downAt).distance < 6) return;
     moved = true;
     final p = toCanvas(e.localPosition);
+    if (tool == 'builder') {
+      setState(() => builderTouch(p));
+      return;
+    }
     setState(() {
       switch (drag) {
         case 'vguide':
@@ -1313,6 +1324,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
       pickColor(toCanvas(e.localPosition));
       return;
     }
+    if (tool == 'builder') {
+      builderEnd();
+      return;
+    }
     if (drag.endsWith('guide')) {
       setState(() {
         final upright = drag == 'vguide';
@@ -1366,6 +1381,37 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   // ---------------- actions ----------------
 
+  void traceSheet() {
+    var level = 0.5;
+    final photo = shapes[picked.first];
+    sheet((c, setSheet) {
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.all(12),
+        children: [
+          _slider('Detail ${(level * 100).round()}', level, 0.1, 0.9,
+              (v) => setSheet(() => level = v)),
+          action(Icons.auto_fix_high, 'Trace', () {
+            Navigator.pop(c);
+            try {
+              final made = traceImage(photo, level);
+              if (made.isEmpty) {
+                message('Nothing found. Move the slider and try again');
+                return;
+              }
+              final group = newGroup();
+              // the photo stays; the drawing goes on top of it
+              change([...shapes, for (final x in made) x.copy(group: group)]);
+              setState(() => picked = {});
+            } catch (_) {
+              message('This photo could not be traced');
+            }
+          }),
+        ],
+      );
+    });
+  }
+
   Future<void> bringSvg() async {
     try {
       final made = await importSvg(widget.width, widget.height);
@@ -1383,11 +1429,80 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Shape Builder: cut overlapping shapes into separate pieces.
   void divide() {
+    final pieces = makePieces();
+    if (pieces != null) setState(() => picked = {});
+  }
+
+  // Shape Builder: drag across pieces to join them, with Alt to remove them
+  final builderPieces = <Shape>{};
+  final touched = <Shape>{};
+  final trail = <Offset>[];
+
+  void startBuilder() {
+    final pieces = makePieces();
+    if (pieces == null) return;
+    builderPieces
+      ..clear()
+      ..addAll(pieces);
+    choose('builder');
+    message('Drag across pieces to join them. Turn on Alt to remove.');
+  }
+
+  void builderTouch(Offset to) {
+    final from = trail.isEmpty ? to : trail.last;
+    final steps = math.max(1, ((to - from).distance / 4).ceil());
+    for (var i = 1; i <= steps; i++) {
+      final p = Offset.lerp(from, to, i / steps)!;
+      for (final x in shapes.reversed) {
+        if (builderPieces.contains(x) && x.worldPath.contains(p)) {
+          touched.add(x);
+          break;
+        }
+      }
+    }
+    trail.add(to);
+  }
+
+  void builderEnd() {
+    final found = [
+      for (final x in shapes)
+        if (touched.contains(x)) x
+    ];
+    final first = touched.isEmpty ? null : touched.first;
+    trail.clear();
+    touched.clear();
+    if (first == null || (!alt && found.length < 2)) {
+      setState(() {});
+      return;
+    }
+    Shape? joined;
+    if (!alt) {
+      final b = combinePaths(found, 0).getBounds();
+      joined = Shape('combo', [b.topLeft, b.bottomRight], first.color,
+          stroke: first.stroke,
+          width: first.width,
+          color2: first.color2,
+          opacity: first.opacity,
+          kids: found,
+          op: 0,
+          source: b);
+      builderPieces.add(joined);
+    }
+    change([
+      for (final x in shapes)
+        if (identical(x, found.first) && joined != null)
+          joined
+        else if (!found.contains(x))
+          x
+    ]);
+  }
+
+  List<Shape>? makePieces() {
     final chosen = picked.toList()..sort();
     final parts = [for (final i in chosen) shapes[i]];
     if (!parts.every((x) => canEdit(x) && !x.isLine)) {
       message('Text, photos, lines and locked shapes cannot be divided');
-      return;
+      return null;
     }
     Shape join(List<Shape> kids, int op, Shape style) {
       final b = combinePaths(kids, op).getBounds();
@@ -1420,7 +1535,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         if (!picked.contains(i)) shapes[i],
       ...pieces
     ]);
-    setState(() => picked = {});
+    return pieces;
   }
 
   /// Artboards: every page is saved as its own design, under one name.
@@ -2067,6 +2182,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
             button(Icons.join_left, 'Cut front', 1),
             button(Icons.join_inner, 'Overlap', 2),
             button(Icons.flip_to_front, 'Exclude', 3),
+            if (picked.length <= 4)
+              action(Icons.grid_view, 'Divide', () {
+                Navigator.pop(c);
+                divide();
+              }),
           ],
         ),
       );
@@ -2882,12 +3002,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
         scrollDirection: Axis.horizontal,
         children: [
           action(Icons.dashboard_customize_outlined, 'Arrange', arrangeSheet),
+          if (picked.length == 1 &&
+              shapes[picked.first].type == 'image' &&
+              shapes[picked.first].picture != null)
+            action(Icons.auto_fix_high, 'Trace', traceSheet),
           action(Icons.copy_all, 'Repeat', repeatSheet),
           action(Icons.content_cut, 'Cut', cutSheet),
           action(Icons.filter_none, 'Offset', offsetSheet),
           if (picked.length == 2) action(Icons.gradient, 'Blend', blendSheet),
           if (picked.length >= 2 && picked.length <= 4)
-            action(Icons.join_inner, 'Divide', divide),
+            action(Icons.gesture, 'Builder', startBuilder),
           if (!const ['text', 'image', 'clip']
               .contains(shapes[picked.first].type))
             action(Icons.line_style, 'Dash', () {
@@ -3162,6 +3286,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 ),
               ),
             ),
+            if (tool == 'builder')
+              Positioned(
+                top: 8,
+                left: 8,
+                child: FilledButton(
+                    onPressed: () => choose('select'),
+                    child: const Text('Done')),
+              ),
             if (penIndex != -1)
               Positioned(
                 top: 8,
@@ -3226,6 +3358,20 @@ class _EditorPainter extends CustomPainter {
     canvas.save();
     ArtPainter(state.shapes, -1).paint(canvas, page);
     canvas.restore();
+
+    if (state.tool == 'builder') {
+      for (final x in state.touched) {
+        canvas.drawPath(x.worldPath, Paint()..color = const Color(0x66FF7A3D));
+      }
+      if (state.trail.length > 1) {
+        canvas.drawPath(
+            Path()..addPolygon(state.trail, false),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3 / z
+              ..color = state.alt ? Colors.red : Colors.black);
+      }
+    }
 
     final faint = Paint()
       ..color = const Color(0x332196F3)
