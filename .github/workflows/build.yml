@@ -81,6 +81,18 @@ jobs:
           sed -i 's/android:label="vector_plus"/android:label="VectorPlus"/' $MANIFEST
           sed -i 's#@mipmap/ic_launcher#@drawable/app_icon#' $MANIFEST
           cp app_icon.xml android/app/src/main/res/drawable/app_icon.xml
+          # Android 8 and newer: the phone cuts the icon to its own shape
+          if [ -f app_icon_fg.xml ]; then
+            cp app_icon_fg.xml android/app/src/main/res/drawable/app_icon_fg.xml
+            mkdir -p android/app/src/main/res/drawable-anydpi-v26
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="utf-8"?>' \
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">' \
+              '  <background><shape><solid android:color="#1C1C20"/></shape></background>' \
+              '  <foreground android:drawable="@drawable/app_icon_fg"/>' \
+              '</adaptive-icon>' \
+              > android/app/src/main/res/drawable-anydpi-v26/app_icon.xml
+          fi
 
       - name: Skip the Android lint check (it crashes the build)
         run: |
