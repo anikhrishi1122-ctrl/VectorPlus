@@ -1,4 +1,4 @@
-// EDITOR FILE V38
+// EDITOR FILE V39
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -9,7 +9,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'store.dart';
 import 'export.dart';
 import 'extras.dart';
 import 'paint.dart';
@@ -18,6 +18,7 @@ import 'logo.dart';
 import 'versions.dart';
 import 'deco.dart';
 import 'brand.dart';
+import 'lang.dart';
 import 'look.dart';
 import 'templates.dart';
 import 'outline.dart';
@@ -129,7 +130,7 @@ Future<void> _register(String family, Uint8List bytes) async {
 Future<void> loadMyFonts() async {
   if (_fontsLoaded) return;
   _fontsLoaded = true;
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await Store.getInstance();
   for (final key in prefs.getKeys().where((k) => k.startsWith('font_'))) {
     try {
       final family = key.substring(5);
@@ -838,7 +839,7 @@ class Doc {
 
 Future<List<Doc>> loadDocs() async {
   await loadMyFonts();
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await Store.getInstance();
   final docs = <Doc>[];
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
     docs.add(await readDoc(key.substring(4), prefs.getString(key)!));
@@ -869,9 +870,10 @@ Future<Doc> readDoc(String id, String text) async {
 }
 
 Future<void> deleteDoc(String id) async {
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await Store.getInstance();
   await prefs.remove('doc_$id');
   await prefs.remove('ver_$id');
+  await prefs.remove('name_$id');
 }
 
 const _shapeTools = {
@@ -982,7 +984,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void initState() {
     super.initState();
     if (widget.doc != null) keepVersion('Opened');
-    SharedPreferences.getInstance().then((prefs) {
+    Store.getInstance().then((prefs) {
       final data = prefs.getString('guides_$id');
       if (data == null || !mounted) return;
       final j = jsonDecode(data);
@@ -996,7 +998,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Future<void> saveGuides() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.setString('guides_$id', jsonEncode([vGuides, hGuides]));
   }
 
@@ -1060,7 +1062,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Future<void> save() async {
     final data = encodeDoc();
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.setString('doc_$id', data);
     // a copy every few minutes of work (see Settings)
     if (DateTime.now().difference(lastVersion).inMinutes >= look.versionMinutes) {
@@ -1073,7 +1075,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> keepVersion(String label) async {
     lastVersion = DateTime.now();
     final data = encodeDoc();
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     if (label == 'Opened' && !prefs.containsKey('doc_$id')) return;
     final next = addVersion(prefs.getString('ver_$id'), data,
         lastVersion.millisecondsSinceEpoch, label);
@@ -1081,7 +1083,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Future<void> versionSheet() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     Future<List<(Map<String, dynamic>, Doc)>> load() async => [
           for (final v in readVersions(prefs.getString('ver_$id')))
             (v, await readDoc(id, v['d'] as String))
@@ -2038,7 +2040,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> pagesSheet() async {
     final root = id.split('_p').first;
     await save();
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     int number(String key) =>
         key == 'doc_$root' ? 1 : int.parse(key.split('_p').last);
     final mine = RegExp('^doc_$root(_p\\d+)?\$');
@@ -2763,7 +2765,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(left: 4, bottom: 8),
-                  child: Text(title,
+                  child: Text(tr(title),
                       style: const TextStyle(
                           fontSize: 14, fontWeight: FontWeight.bold)),
                 ),
@@ -3080,7 +3082,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (name == null || !mounted) return;
     final data = jsonDecode(encodeDoc()) as Map<String, dynamic>;
     data['name'] = name.isEmpty ? 'Template' : name;
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.setString(
         'tpl_${DateTime.now().millisecondsSinceEpoch}', jsonEncode(data));
     if (mounted) message('প্রথম পাতার "আমার টেমপ্লেট"-এ রাখা হয়েছে');
@@ -3132,15 +3134,64 @@ class _CanvasScreenState extends State<CanvasScreen> {
       'time': DateTime.now().millisecondsSinceEpoch,
       's': [for (final s in shapes) move(s).toJson()],
     });
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.setString('doc_$next', data);
     final doc = await readDoc(next, data);
     if (mounted) Navigator.pop(context, doc);
   }
 
+  /// Ready colour washes for the whole page.
+  void backgroundSheet() {
+    sheet((c, _) => GridView.count(
+          shrinkWrap: true,
+          crossAxisCount: 4,
+          padding: const EdgeInsets.all(16),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          children: [
+            for (final (a, b) in backgrounds)
+              InkWell(
+                onTap: () {
+                  Navigator.pop(c);
+                  setBackground(a, b);
+                },
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white24),
+                    gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(a), Color(b)]),
+                  ),
+                ),
+              ),
+          ],
+        ));
+  }
+
+  /// Goes under everything and is locked, so it is not moved by mistake.
+  /// Choosing another one takes its place.
+  void setBackground(int a, int b) {
+    final made = Shape(
+        'rect', [Offset.zero, Offset(widget.width, widget.height)], Color(a),
+        color2: Color(b),
+        turnColor: 45,
+        width: 0,
+        locked: true,
+        name: 'Background');
+    final had = shapes.isNotEmpty && shapes.first.name == 'Background';
+    setState(() {
+      picked = {};
+      nodeMode = false;
+    });
+    change([made, ...shapes.skip(had ? 1 : 0)]);
+  }
+
   void addMenu() => menu('Add', [
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
+        (Icons.wallpaper, 'Background', backgroundSheet, false),
         (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
         (Icons.file_open_outlined, 'SVG file', bringSvg, false),
       ]);
@@ -3632,7 +3683,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     try {
       final files = await openFiles();
       if (files.isEmpty) return;
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await Store.getInstance();
       var added = 0;
       for (final file in files) {
         final bytes = await file.readAsBytes();
@@ -3662,7 +3713,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Future<void> removeFont(String family) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.remove('font_$family');
     myFonts.remove(family);
   }
@@ -4264,7 +4315,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         child: Row(children: [
           Icon(icon, size: 22, color: on ? _orange : Colors.white),
           const SizedBox(width: 12),
-          Expanded(child: Text(label)),
+          Expanded(child: Text(tr(label))),
           if (on) Icon(Icons.check, size: 20, color: _orange),
         ]),
       );
@@ -4294,7 +4345,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           children: [
             Icon(icon, color: color, size: 22),
             const SizedBox(height: 4),
-            Text(label,
+            Text(tr(label),
                 maxLines: 1,
                 overflow: TextOverflow.clip,
                 style: TextStyle(color: color, fontSize: 11)),
@@ -4405,6 +4456,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Wrap(spacing: 8, children: [
+            ActionChip(
+                avatar: const Icon(Icons.auto_fix_high, size: 18),
+                label: const Text('ছবি উজ্জ্বল করুন'),
+                onPressed: () => apply((x) =>
+                    x.copy(bright: 0.05, contrast: 0.15, satur: 0.2))),
+            ActionChip(
+                avatar: const Icon(Icons.refresh, size: 18),
+                label: const Text('আগের মতো'),
+                onPressed: () => apply((x) =>
+                    x.copy(filter: 0, bright: 0, contrast: 0, satur: 0))),
             for (var i = 0; i < filterNames.length; i++)
               ChoiceChip(
                   label: Text(filterNames[i]),

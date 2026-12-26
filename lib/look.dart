@@ -3,7 +3,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'store.dart';
 
 /// (name, page colour, panel colour). All are dark, so white icons stay clear.
 const appThemes = [
@@ -33,6 +33,7 @@ class Look {
   String font = '';
   int versionMinutes = 10;
   int columns = 2; // cards in one row on the first screen
+  bool bangla = false;
 
   Color get accent => Color(accentValue);
   Color get page => Color(appThemes[theme].$2);
@@ -46,6 +47,7 @@ class Look {
         'font': font,
         'versionMinutes': versionMinutes,
         'columns': columns,
+        'bangla': bangla,
       });
 
   /// Damaged or old values fall back to the normal ones.
@@ -61,6 +63,7 @@ class Look {
       if (textFonts.contains(j['font'])) font = j['font'] as String;
       if (const [5, 10, 30].contains(m)) versionMinutes = m as int;
       columns = j['columns'] == 3 ? 3 : 2;
+      bangla = j['bangla'] == true;
     } catch (_) {
       // keep the normal settings
     }
@@ -73,14 +76,14 @@ final look = Look();
 final lookChanged = ValueNotifier<int>(0);
 
 Future<void> loadLook() async {
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await Store.getInstance();
   look.read(prefs.getString('look'));
 }
 
 Future<void> changeLook(VoidCallback change) async {
   change();
   lookChanged.value++;
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await Store.getInstance();
   await prefs.setString('look', look.toJson());
 }
 

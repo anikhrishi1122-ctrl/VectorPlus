@@ -34,7 +34,11 @@ String packProject(Map<String, String> saved, String id) {
     'vectorplus_project': 1,
     'pages': [
       for (final i in ids)
-        {'doc': saved['doc_$i'], 'guides': saved['guides_$i']}
+        {
+          'doc': saved['doc_$i'],
+          'guides': saved['guides_$i'],
+          'name': saved['name_$i']
+        }
     ],
     'fonts': {
       for (final f in used)
@@ -70,6 +74,8 @@ Map<String, String> unpackProject(
     }
     doc['time'] = now - i; // shows first in My Document, page 1 before 2
     out['doc_$name'] = jsonEncode(doc);
+    final title = pages[i]['name'];
+    if (title is String) out['name_$name'] = title;
     final guides = pages[i]['guides'];
     if (guides != null) {
       final g = jsonDecode(guides as String) as List;
@@ -108,7 +114,7 @@ Map<String, String> planRestore(Map<String, String> saved,
   for (final e in backup.entries) {
     final cut = e.key.indexOf('_');
     final kind = cut < 0 ? '' : e.key.substring(0, cut);
-    if (kind == 'doc' || kind == 'guides') {
+    if (kind == 'doc' || kind == 'guides' || kind == 'name') {
       final name = e.key.substring(cut + 1);
       final root = projectOf(name);
       final next = renamed[root];

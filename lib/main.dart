@@ -1,14 +1,15 @@
-// VERSION 38
+// VERSION 39
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'store.dart';
 import 'backup.dart';
 import 'brand.dart';
 import 'editor.dart';
 import 'export.dart';
+import 'lang.dart';
 import 'look.dart';
 import 'templates.dart';
 
@@ -27,14 +28,14 @@ Future<void> main() async {
 }
 
 /// Everything the app has stored as text.
-Map<String, String> allSaved(SharedPreferences prefs) => {
+Map<String, String> allSaved(Store prefs) => {
       for (final k in prefs.getKeys())
         if (prefs.get(k) is String) k: prefs.getString(k)!
     };
 
 /// Store the given items. Added fonts can be used right away.
 Future<void> store(
-    SharedPreferences prefs, Map<String, String> items) async {
+    Store prefs, Map<String, String> items) async {
   for (final e in items.entries) {
     await prefs.setString(e.key, e.value);
     if (!e.key.startsWith('font_')) continue;
@@ -74,20 +75,33 @@ class _HomeScreenState extends State<HomeScreen> {
   String? group; // which kind of template is shown, null = all
   List<Doc> docs = [];
   List<Mine> mine = [];
+  Map<String, String> names = {}; // design id -> the name the person gave
+  String search = '';
 
   @override
   void initState() {
     super.initState();
     refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final prefs = await Store.getInstance();
+      if (prefs.containsKey('seen_guide') || !mounted) return;
+      await showGuide(context);
+      await prefs.setString('seen_guide', '1');
+    });
   }
 
   Future<void> refresh() async {
     final list = await loadDocs();
     final own = await loadMine();
+    final prefs = await Store.getInstance();
     if (mounted) {
       setState(() {
         docs = list;
         mine = own;
+        names = {
+          for (final k in prefs.getKeys())
+            if (k.startsWith('name_')) k.substring(5): prefs.getString(k)!
+        };
       });
     }
   }
@@ -121,13 +135,42 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
     if (yes != true) return;
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.remove(t.key);
     await refresh();
   }
 
+  Future<void> rename(Doc d) async {
+    final name = await askName(context, 'ডিজাইনের নাম', names[d.id] ?? '');
+    if (name == null) return;
+    final prefs = await Store.getInstance();
+    name.isEmpty
+        ? await prefs.remove('name_${d.id}')
+        : await prefs.setString('name_${d.id}', name);
+    await refresh();
+  }
+
+  Future<void> duplicateDoc(Doc d) async {
+    final prefs = await Store.getInstance();
+    final text = prefs.getString('doc_${d.id}');
+    if (text == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final data = jsonDecode(text) as Map<String, dynamic>;
+    data['time'] = now;
+    await prefs.setString('doc_$now', jsonEncode(data));
+    final name = names[d.id];
+    if (name != null) await prefs.setString('name_$now', '$name (copy)');
+    final guides = prefs.getString('guides_${d.id}');
+    if (guides != null) await prefs.setString('guides_$now', guides);
+    await refresh();
+  }
+
+  String docLabel(Doc d) =>
+      '${names[d.id] ?? '${d.w.toInt()} × ${d.h.toInt()}'}'
+      '${pageOf(d.id) > 1 ? ' · Page ${pageOf(d.id)}' : ''}';
+
   Future<void> customSize() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     var w = prefs.getString('dw') ?? '1080';
     var h = prefs.getString('dh') ?? '1080';
     if (!mounted) return;
@@ -145,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> backupProject(Doc d) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await Store.getInstance();
       await shareJson(packProject(allSaved(prefs), d.id),
           'VectorPlus_project_${stamp()}.json');
     } catch (_) {
@@ -158,7 +201,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final file = await openFile();
       if (file == null) return;
       final text = utf8.decode(await file.readAsBytes());
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await Store.getInstance();
       final items = unpackProject(text, prefs.getKeys(),
           DateTime.now().millisecondsSinceEpoch, Shape.fromJson);
       await store(prefs, items);
@@ -179,11 +222,13 @@ class _HomeScreenState extends State<HomeScreen> {
             for (final item in [
               'Export PNG',
               'Export SVG',
+              'Rename',
+              'Duplicate',
               'Backup project',
               'Delete'
             ])
               ListTile(
-                title: Text(item),
+                title: Text(tr(item)),
                 onTap: () => Navigator.pop(c, item),
               ),
           ],
@@ -192,6 +237,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (choice == 'Export PNG') await exportPng(d);
     if (choice == 'Export SVG') await exportSvg(d);
+    if (choice == 'Rename') await rename(d);
+    if (choice == 'Duplicate') await duplicateDoc(d);
     if (choice == 'Backup project') await backupProject(d);
     if (choice == 'Delete') {
       await deleteDoc(d.id);
@@ -219,9 +266,11 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: (i) => setState(() => tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.folder), label: 'My Document'),
+        destinations: [
+          NavigationDestination(
+              icon: const Icon(Icons.home), label: tr('Home')),
+          NavigationDestination(
+              icon: const Icon(Icons.folder), label: tr('My Document')),
         ],
       ),
     );
@@ -239,9 +288,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           onPressed: customSize,
           icon: const Icon(Icons.add),
-          label: const Text('New document'),
+          label: Text(tr('New document')),
         ),
-        heading('QUICK START'),
+        heading(tr('QUICK START')),
         Wrap(
           spacing: 8,
           children: [
@@ -251,12 +300,12 @@ class _HomeScreenState extends State<HomeScreen> {
               ...readySizes,
             ])
               ActionChip(
-                label: Text(s.$1),
+                label: Text(tr(s.$1)),
                 onPressed: () => openCanvas(s.$2, s.$3),
               ),
           ],
         ),
-        heading('TEMPLATES'),
+        heading(tr('TEMPLATES')),
         Wrap(
           spacing: 8,
           children: [
@@ -338,6 +387,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget documents() {
+    final wanted = search.trim().toLowerCase();
+    final shown = [
+      for (final d in docs)
+        if (docLabel(d).toLowerCase().contains(wanted)) d
+    ];
     return Column(
       children: [
         Padding(
@@ -347,23 +401,34 @@ class _HomeScreenState extends State<HomeScreen> {
             child: OutlinedButton.icon(
               onPressed: importProject,
               icon: const Icon(Icons.file_open_outlined),
-              label: const Text('Import project'),
+              label: Text(tr('Import project')),
             ),
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: TextFormField(
+            initialValue: search,
+            decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search), hintText: 'নাম দিয়ে খুঁজুন'),
+            onChanged: (v) => setState(() => search = v),
+          ),
+        ),
         Expanded(
-          child: docs.isEmpty
-              ? const Center(child: Text('No saved documents yet'))
+          child: shown.isEmpty
+              ? Center(
+                  child: Text(docs.isEmpty
+                      ? tr('No saved documents yet')
+                      : 'কিছু পাওয়া যায়নি'))
               : GridView.count(
                   crossAxisCount: look.columns,
                   padding: const EdgeInsets.all(16),
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
                   children: [
-                    for (final d in docs)
+                    for (final d in shown)
                       tile(
-                          '${d.w.toInt()} × ${d.h.toInt()}'
-                          '${pageOf(d.id) > 1 ? ' · Page ${pageOf(d.id)}' : ''}',
+                          docLabel(d),
                           d.w,
                           d.h,
                           d.shapes,
@@ -376,6 +441,28 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+
+Future<void> showGuide(BuildContext context) => showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('VectorPlus-এ স্বাগতম'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final (icon, text) in const [
+              (Icons.dashboard_outlined, 'টেমপ্লেট বা নতুন ডিজাইন দিয়ে শুরু করুন'),
+              (Icons.add_circle_outline, 'Add থেকে ছবি, স্টিকার ও পটভূমি আনুন'),
+              (Icons.touch_app_outlined, 'কিছু চাপলে তার বোতামগুলো আসবে'),
+              (Icons.ios_share, 'উপরের শেয়ার বোতামে ছবি বের করুন'),
+            ])
+              ListTile(leading: Icon(icon), title: Text(text)),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c), child: const Text('বুঝেছি')),
+        ],
+      ),
+    );
 
 double toSize(String v) =>
     (int.tryParse(v) ?? 1080).clamp(16, 4096).toDouble();
@@ -453,7 +540,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
 
   Future<void> defaultSize(BuildContext context) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     if (!context.mounted) return;
     var w = prefs.getString('dw') ?? '1080';
     var h = prefs.getString('dh') ?? '1080';
@@ -472,12 +559,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       key.startsWith('font_') ||
       key.startsWith('guides_') ||
       key.startsWith('tpl_') ||
+      key.startsWith('name_') ||
       key == 'brand' ||
       key == 'look' ||
       key == 'palette';
 
   Future<void> backup() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     final data = {
       for (final e in allSaved(prefs).entries)
         if (_ours(e.key)) e.key: e.value
@@ -508,7 +596,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           throw const FormatException('damaged');
         }
       }
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await Store.getInstance();
       await store(
           prefs,
           planRestore(allSaved(prefs), items,
@@ -552,9 +640,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(tr('Settings'))),
       body: ListView(
         children: [
+          title('ভাষা / Language'),
+          choices(const [(false, 'English'), (true, 'বাংলা')], look.bangla,
+              (v) => keep(() => look.bangla = v)),
           title('থিম'),
           choices(
               [for (var i = 0; i < appThemes.length; i++) (i, appThemes[i].$1)],
@@ -607,23 +698,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           title('ফাইল'),
           ListTile(
             leading: const Icon(Icons.straighten),
-            title: const Text('Default new document size'),
+            title: Text(tr('Default new document size')),
             onTap: () => defaultSize(context),
           ),
           ListTile(
             leading: const Icon(Icons.backup_outlined),
-            title: const Text('Backup all documents'),
+            title: Text(tr('Backup all documents')),
             onTap: backup,
           ),
           ListTile(
             leading: const Icon(Icons.restore),
-            title: const Text('Restore from backup'),
+            title: Text(tr('Restore from backup')),
             onTap: () => restore(context),
           ),
           ListTile(
             leading: const Icon(Icons.delete_forever),
-            title: const Text('Delete all documents'),
+            title: Text(tr('Delete all documents')),
             onTap: () => deleteAll(context),
+          ),
+          ListTile(
+            leading: const Icon(Icons.help_outline),
+            title: const Text('গাইড দেখুন'),
+            onTap: () => showGuide(context),
           ),
           const ListTile(
             leading: Icon(Icons.info_outline),

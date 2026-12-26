@@ -7,7 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'store.dart';
 
 import 'editor.dart';
 import 'textfx.dart';
@@ -599,7 +599,7 @@ class _PaletteState extends State<Palette> {
   @override
   void initState() {
     super.initState();
-    SharedPreferences.getInstance().then((p) {
+    Store.getInstance().then((p) {
       final data = p.getString('palette');
       if (data != null && mounted) {
         setState(() => saved = List<int>.from(jsonDecode(data)));
@@ -609,7 +609,7 @@ class _PaletteState extends State<Palette> {
 
   Future<void> store(List<int> next) async {
     setState(() => saved = next);
-    final p = await SharedPreferences.getInstance();
+    final p = await Store.getInstance();
     await p.setString('palette', jsonEncode(next));
   }
 

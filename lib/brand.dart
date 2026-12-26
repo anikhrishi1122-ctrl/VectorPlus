@@ -2,7 +2,7 @@
 // The person's own templates and brand kit (logo, colours, font).
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'store.dart';
 import 'editor.dart';
 
 class Brand {
@@ -11,7 +11,7 @@ class Brand {
   List<dynamic> logo = []; // the logo's shapes, as saved text
 
   static Future<Brand> load() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     final out = Brand();
     try {
       final j = jsonDecode(prefs.getString('brand') ?? '{}') as Map;
@@ -25,7 +25,7 @@ class Brand {
   }
 
   Future<void> save() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await Store.getInstance();
     await prefs.setString(
         'brand', jsonEncode({'colors': colors, 'font': font, 'logo': logo}));
   }
@@ -41,7 +41,7 @@ class Brand {
 typedef Mine = ({String key, String name, Doc doc});
 
 Future<List<Mine>> loadMine() async {
-  final prefs = await SharedPreferences.getInstance();
+  final prefs = await Store.getInstance();
   final out = <Mine>[];
   for (final key in prefs.getKeys().where((k) => k.startsWith('tpl_'))) {
     try {

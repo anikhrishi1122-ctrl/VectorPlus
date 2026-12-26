@@ -1,0 +1,110 @@
+// STORE FILE V1
+// Keeps everything the app saves, one file for each item.
+// Older versions kept it all in the phone's settings; that is copied once
+// and the old copy is left there untouched.
+import 'dart:convert';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class Store {
+  Store._(this._dir, this._old, this._all);
+
+  final Directory? _dir; // null: files cannot be used, stay with settings
+  final SharedPreferences? _old;
+  final Map<String, String> _all;
+  Future<void> _queue = Future.value();
+
+  static Future<Store>? _ready;
+  static Future<Store> getInstance() => _ready ??= _open();
+
+  static Future<Store> _open() async {
+    final prefs = await SharedPreferences.getInstance();
+    Directory dir;
+    try {
+      final base = await getApplicationDocumentsDirectory();
+      dir = Directory('${base.path}/vp_data');
+      await dir.create(recursive: true);
+      final moved = File('${base.path}/vp_moved');
+      if (!await moved.exists()) {
+        for (final key in prefs.getKeys()) {
+          final value = prefs.get(key);
+          if (value is! String) continue;
+          await _write(dir, key, value);
+          if (await _file(dir, key).readAsString() != '$key\n$value') {
+            throw const FileSystemException('copy is not the same');
+          }
+        }
+        // written last: a copy that stopped half way is done again
+        await moved.writeAsString('1', flush: true);
+      }
+    } catch (_) {
+      return Store._(null, prefs, {
+        for (final k in prefs.getKeys())
+          if (prefs.get(k) is String) k: prefs.getString(k)!
+      });
+    }
+    final all = <String, String>{};
+    await for (final item in dir.list()) {
+      if (item is! File || item.path.endsWith('.tmp')) continue;
+      try {
+        final text = await item.readAsString();
+        final cut = text.indexOf('\n');
+        if (cut > 0) all[text.substring(0, cut)] = text.substring(cut + 1);
+      } catch (_) {
+        // one damaged file must not hide the others
+      }
+    }
+    return Store._(dir, null, all);
+  }
+
+  static File _file(Directory dir, String key) {
+    var name = base64Url.encode(utf8.encode(key));
+    if (name.length > 180) {
+      var hash = 0x811c9dc5;
+      for (final unit in name.codeUnits) {
+        hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+      }
+      name = '${name.substring(0, 160)}~${hash.toRadixString(16)}';
+    }
+    return File('${dir.path}/$name');
+  }
+
+  /// Writes a new file first, so a half written one never replaces the old.
+  static Future<void> _write(Directory dir, String key, String value) async {
+    final file = _file(dir, key);
+    final next = File('${file.path}.tmp');
+    await next.writeAsString('$key\n$value', flush: true);
+    await next.rename(file.path);
+  }
+
+  /// One change at a time, in the order they were asked for.
+  Future<bool> _later(Future<void> Function() job) {
+    final done = _queue.then((_) => job()).then((_) => true,
+        onError: (Object _) => false);
+    _queue = done;
+    return done;
+  }
+
+  Set<String> getKeys() => {..._all.keys};
+  String? getString(String key) => _all[key];
+  Object? get(String key) => _all[key];
+  bool containsKey(String key) => _all.containsKey(key);
+
+  Future<bool> setString(String key, String value) {
+    _all[key] = value;
+    final dir = _dir;
+    if (dir == null) return _old!.setString(key, value);
+    return _later(() => _write(dir, key, value));
+  }
+
+  Future<bool> remove(String key) {
+    _all.remove(key);
+    final dir = _dir;
+    if (dir == null) return _old!.remove(key);
+    return _later(() async {
+      final file = _file(dir, key);
+      if (await file.exists()) await file.delete();
+    });
+  }
+}

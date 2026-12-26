@@ -1,4 +1,4 @@
-// VERSION 38
+// VERSION 39
 // Ready designs for the first screen.
 import 'package:flutter/material.dart';
 import 'editor.dart';
@@ -10,6 +10,15 @@ const otherGroup = 'অন্যান্য';
 
 /// A box with this layer name is a place for the person's own photo.
 const photoSlot = 'ছবির জায়গা';
+
+const backgrounds = [
+  (0xFF0F2027, 0xFF2C5364), (0xFF141E30, 0xFF243B55),
+  (0xFF000000, 0xFF434343), (0xFFFFFFFF, 0xFFE6E9F0),
+  (0xFFFF512F, 0xFFDD2476), (0xFFF7971E, 0xFFFFD200),
+  (0xFF11998E, 0xFF38EF7D), (0xFF2193B0, 0xFF6DD5ED),
+  (0xFF4A00E0, 0xFF8E2DE2), (0xFFB31217, 0xFFE52D27),
+  (0xFF134E5E, 0xFF71B280), (0xFFFFECD2, 0xFFFCB69F),
+];
 
 const readySizes = [
   ('YouTube থাম্বনেইল', 1280.0, 720.0),
@@ -68,6 +77,46 @@ Template _logo(String name, List<Shape> Function() build) =>
     Template(name, 1080, 1080, build, logoGroup);
 
 final templates = <Template>[
+  _thumb(
+      'মোটিভেশন',
+      () => [
+            box(0, 0, 1280, 720, 0xFF141E30).copy(color2: const Color(0xFF243B55)),
+            fit('হাল ছেড়ো না', 80, 190, 1120, 180, 0xFFFFD166,
+                font: 'Galada', center: true),
+            box(440, 505, 840, 517, 0xFFFFFFFF),
+            fit('সফলতা আসবেই', 80, 550, 1120, 80, 0xFFFFFFFF, center: true),
+          ]),
+  _thumb(
+      'খেলার খবর',
+      () => [
+            box(0, 0, 1280, 720, 0xFF06281F),
+            box(0, 500, 1280, 720, 0xFF11998E),
+            fit('টান টান ম্যাচ', 60, 90, 1160, 90, 0xFFFFFFFF, center: true),
+            fit('শেষ ওভারে জয়!', 60, 230, 1160, 150, 0xFFFFD200,
+                center: true, edge: 8),
+            fit('হাইলাইটস দেখুন', 60, 560, 1160, 70, 0xFFFFFFFF,
+                center: true),
+          ]),
+  _thumb(
+      'মেগা সেল',
+      () => [
+            box(0, 0, 1280, 720, 0xFFFFD200),
+            box(780, 110, 1260, 590, 0xFFB31217, 'oval'),
+            fit('৭০%', 830, 190, 380, 160, 0xFFFFFFFF, center: true),
+            fit('পর্যন্ত ছাড়', 830, 410, 380, 60, 0xFFFFD200, center: true),
+            fit('মেগা সেল', 60, 160, 690, 170, 0xFFB31217),
+            fit('সীমিত সময়ের অফার', 65, 450, 690, 70, 0xFF1E1E22),
+          ]),
+  _thumb(
+      'চাকরির খবর',
+      () => [
+            box(0, 0, 1280, 720, 0xFFF4F7FB),
+            box(0, 0, 1280, 170, 0xFF2456D6),
+            fit('নিয়োগ বিজ্ঞপ্তি', 60, 20, 1160, 80, 0xFFFFFFFF, center: true),
+            fit('নতুন চাকরি', 60, 240, 1160, 170, 0xFF0F172A, center: true),
+            box(340, 530, 940, 650, 0xFFD7263D),
+            fit('আবেদন চলছে', 360, 545, 560, 60, 0xFFFFFFFF, center: true),
+          ]),
   _thumb(
       'ছবি + শিরোনাম',
       () => [

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'store.dart';
 import 'editor.dart';
 
 const gradientSets = [
@@ -72,7 +72,7 @@ List<List<Offset>> profileShapes(Shape s) {
 
 /// The last colours that were used.
 Future<List<int>> recentColours() async {
-  final p = await SharedPreferences.getInstance();
+  final p = await Store.getInstance();
   return List<int>.from(jsonDecode(p.getString('recent') ?? '[]'));
 }
 
@@ -82,7 +82,7 @@ Future<void> addRecent(Color c) async {
   list
     ..remove(v)
     ..insert(0, v);
-  final p = await SharedPreferences.getInstance();
+  final p = await Store.getInstance();
   await p.setString('recent', jsonEncode(list.take(10).toList()));
 }
 
