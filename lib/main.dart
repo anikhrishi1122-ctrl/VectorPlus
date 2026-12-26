@@ -1,9 +1,11 @@
-// VERSION 10
+// VERSION 11
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'backup.dart';
 import 'editor.dart';
 import 'export.dart';
 
@@ -19,6 +21,42 @@ void main() => runApp(MaterialApp(
         scaffoldBackgroundColor: bg,
       ),
       home: const HomeScreen(),
+    ));
+
+/// Everything the app has stored as text.
+Map<String, String> allSaved(SharedPreferences prefs) => {
+      for (final k in prefs.getKeys())
+        if (prefs.get(k) is String) k: prefs.getString(k)!
+    };
+
+/// Store the given items. Added fonts can be used right away.
+Future<void> store(
+    SharedPreferences prefs, Map<String, String> items) async {
+  for (final e in items.entries) {
+    await prefs.setString(e.key, e.value);
+    if (!e.key.startsWith('font_')) continue;
+    try {
+      final family = e.key.substring(5);
+      final loader = FontLoader(family)
+        ..addFont(Future.value(
+            ByteData.sublistView(base64Decode(e.value))));
+      await loader.load();
+      myFonts[family] = e.value;
+    } catch (_) {
+      // a broken font file is skipped
+    }
+  }
+}
+
+String stamp() {
+  final t = DateTime.now().toIso8601String();
+  return '${t.substring(0, 10)}_${t.substring(11, 13)}${t.substring(14, 16)}';
+}
+
+Future<void> shareJson(String text, String name) =>
+    SharePlus.instance.share(ShareParams(
+      files: [XFile.fromData(utf8.encode(text), mimeType: 'application/json')],
+      fileNameOverrides: [name],
     ));
 
 Shape box(double l, double t, double r, double b, int color,
@@ -173,6 +211,37 @@ class _HomeScreenState extends State<HomeScreen> {
     if (ok) openCanvas(toSize(w), toSize(h));
   }
 
+  void say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> backupProject(Doc d) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await shareJson(packProject(allSaved(prefs), d.id),
+          'VectorPlus_project_${stamp()}.json');
+    } catch (_) {
+      say('Could not make the backup file');
+    }
+  }
+
+  Future<void> importProject() async {
+    try {
+      final file = await openFile();
+      if (file == null) return;
+      final text = utf8.decode(await file.readAsBytes());
+      final prefs = await SharedPreferences.getInstance();
+      final items = unpackProject(text, prefs.getKeys(),
+          DateTime.now().millisecondsSinceEpoch, Shape.fromJson);
+      await store(prefs, items);
+      await refresh();
+      say('Project imported');
+    } catch (_) {
+      say('Not a project file. For a full backup use Settings > Restore');
+    }
+  }
+
   Future<void> showMenuFor(Doc d) async {
     final choice = await showModalBottomSheet<String>(
       context: context,
@@ -180,7 +249,12 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final item in ['Export PNG', 'Export SVG', 'Delete'])
+            for (final item in [
+              'Export PNG',
+              'Export SVG',
+              'Backup project',
+              'Delete'
+            ])
               ListTile(
                 title: Text(item),
                 onTap: () => Navigator.pop(c, item),
@@ -191,6 +265,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     if (choice == 'Export PNG') await exportPng(d);
     if (choice == 'Export SVG') await exportSvg(d);
+    if (choice == 'Backup project') await backupProject(d);
     if (choice == 'Delete') {
       await deleteDoc(d.id);
       refresh();
@@ -306,18 +381,40 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget documents() {
-    if (docs.isEmpty) {
-      return const Center(child: Text('No saved documents yet'));
-    }
-    return GridView.count(
-      crossAxisCount: 2,
-      padding: const EdgeInsets.all(16),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
+    return Column(
       children: [
-        for (final d in docs)
-          tile('${d.w.toInt()} × ${d.h.toInt()}', d.w, d.h, d.shapes,
-              () => openCanvas(d.w, d.h, d), () => showMenuFor(d)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: importProject,
+              icon: const Icon(Icons.file_open_outlined),
+              label: const Text('Import project'),
+            ),
+          ),
+        ),
+        Expanded(
+          child: docs.isEmpty
+              ? const Center(child: Text('No saved documents yet'))
+              : GridView.count(
+                  crossAxisCount: 2,
+                  padding: const EdgeInsets.all(16),
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  children: [
+                    for (final d in docs)
+                      tile(
+                          '${d.w.toInt()} × ${d.h.toInt()}'
+                          '${pageOf(d.id) > 1 ? ' · Page ${pageOf(d.id)}' : ''}',
+                          d.w,
+                          d.h,
+                          d.shapes,
+                          () => openCanvas(d.w, d.h, d),
+                          () => showMenuFor(d)),
+                  ],
+                ),
+        ),
       ],
     );
   }
@@ -387,37 +484,41 @@ class SettingsScreen extends StatelessWidget {
   Future<void> backup() async {
     final prefs = await SharedPreferences.getInstance();
     final data = {
-      for (final k in prefs.getKeys().where(_ours)) k: prefs.getString(k)
+      for (final e in allSaved(prefs).entries)
+        if (_ours(e.key)) e.key: e.value
     };
-    final day = DateTime.now().toIso8601String().substring(0, 10);
-    await SharePlus.instance.share(ShareParams(
-      files: [
-        XFile.fromData(utf8.encode(jsonEncode({'vectorplus': data})),
-            mimeType: 'application/json')
-      ],
-      fileNameOverrides: ['VectorPlus_backup_$day.json'],
-    ));
+    await shareJson(
+        jsonEncode({'vectorplus': data}), 'VectorPlus_backup_${stamp()}.json');
   }
 
   Future<void> restore(BuildContext context) async {
-    var note = 'Restored. Close the app and open it again.';
+    var note = 'Restored';
     try {
       final file = await openFile();
       if (file == null) return;
       final data = jsonDecode(utf8.decode(await file.readAsBytes()))
           ['vectorplus'] as Map<String, dynamic>;
-      final prefs = await SharedPreferences.getInstance();
-      for (final entry in data.entries.where((e) => _ours(e.key))) {
-        var key = entry.key;
-        final old = prefs.getString(key);
-        // never write over newer work: keep the backup as a second copy
-        if (old != null && old != entry.value && key.startsWith('doc_')) {
-          key = '${key}_old';
+      final items = {
+        for (final e in data.entries)
+          if (_ours(e.key)) e.key: e.value as String
+      };
+      // one damaged design would stop My Document from opening
+      for (final e in items.entries.where((e) => e.key.startsWith('doc_'))) {
+        final doc = jsonDecode(e.value);
+        for (final s in doc['s'] as List) {
+          Shape.fromJson(s);
         }
-        await prefs.setString(key, entry.value as String);
+        if (doc['w'] is! num || doc['h'] is! num || doc['time'] is! int) {
+          throw const FormatException('damaged');
+        }
       }
+      final prefs = await SharedPreferences.getInstance();
+      await store(
+          prefs,
+          planRestore(allSaved(prefs), items,
+              DateTime.now().millisecondsSinceEpoch));
     } catch (_) {
-      note = 'This file is not a VectorPlus backup';
+      note = 'This file is not a full VectorPlus backup';
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context)
@@ -475,7 +576,8 @@ class SettingsScreen extends StatelessWidget {
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('VectorPlus'),
-            subtitle: Text('Long press a saved document to export or delete'),
+            subtitle: Text(
+                'Long press a saved document to export, back up or delete'),
           ),
         ],
       ),
