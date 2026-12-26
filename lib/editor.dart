@@ -1,4 +1,4 @@
-// EDITOR FILE V43
+// EDITOR FILE V44
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -1581,7 +1581,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     final i = shapes.lastIndexWhere((s) => s.hit(start, 10 / zoom));
     if (i == -1) {
-      drag = 'pan';
+      // with Multi on, a drag over empty space draws a selection box
+      drag = many ? 'box' : 'pan';
+      boxTo = start;
       return;
     }
     nodeMode = false;
@@ -1687,6 +1689,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           hGuides[node] = p.dy;
         case 'pan':
           pan += e.localPosition - old;
+        case 'box':
+          boxTo = p;
         case 'move':
           moveShapes(p - start);
         case 'resize':
@@ -1914,6 +1918,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final from = centered ? begin - d : begin;
     final to = begin + d;
     final r = Rect.fromPoints(from, to);
+    if (tool == 'spiral' || tool == 'gridlines') {
+      final (points, breaks) = tool == 'spiral'
+          ? (spiralPoints(r, turns), const <int>[])
+          : gridLines(r, gridRows, gridColumns);
+      return Shape('pen', points, fill,
+          stroke: fill,
+          breaks: breaks,
+          opacity: opacity,
+          dash: lineStyle,
+          join: lineJoin,
+          width: math.max(4, lineWidth));
+    }
     final (type, points) = switch (tool) {
       'triangle' => (
           'poly',
@@ -2000,7 +2016,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shapes[picked.first].name == photoSlot;
     setState(() {
       guideX = guideY = null;
-      if (drag == 'pan' && !moved) {
+      if (drag == 'box') {
+        final area = Rect.fromPoints(start, boxTo);
+        for (var i = 0; i < shapes.length; i++) {
+          final x = shapes[i];
+          final r = x.visual;
+          // something around the whole box (a background) is left out
+          final around = r.contains(area.topLeft) &&
+              r.contains(area.bottomRight);
+          if (moved && !x.hidden && !x.locked && !around && r.overlaps(area)) {
+            picked = picked.union(groupOf(i));
+          }
+        }
+      }
+      if (moved && const ['move', 'resize', 'rotate'].contains(drag)) {
+        remember();
+      }
+      if ((drag == 'pan' || drag == 'box') && !moved) {
         picked = {};
         nodeMode = false;
       }
@@ -2492,6 +2524,159 @@ class _CanvasScreenState extends State<CanvasScreen> {
       ]
     ]);
     setState(() => picked = {});
+  }
+
+  // ---------------- box, again, shear, line tools ----------------
+
+  Offset boxTo = Offset.zero;
+  int turns = 4, gridRows = 3, gridColumns = 3;
+
+  /// The last move, resize or turn made with a finger.
+  Shape Function(Shape, Offset)? lastChange;
+
+  void remember() {
+    if (picked.isEmpty || before.length != shapes.length) return;
+    final i = picked.first;
+    final was = before[i], now = shapes[i];
+    if (drag == 'move') {
+      final d = now.visual.center - was.visual.center;
+      lastChange = (x, _) => x.shift(d);
+    } else if (drag == 'rotate') {
+      final a = now.angle - was.angle;
+      lastChange = (x, c) => x.spin(c, a);
+    } else {
+      Rect around(List<Shape> list) => picked.length == 1
+          ? list[i].box
+          : picked
+              .map((n) => list[n].visual)
+              .reduce((a, b) => a.expandToInclude(b));
+      final a = around(before), b = around(shapes);
+      final sx = b.width / math.max(1, a.width);
+      final sy = b.height / math.max(1, a.height);
+      lastChange = (x, c) {
+        final own = x.box.center;
+        final far = own - c;
+        return x
+            .stretch(own, sx, sy)
+            .shift(Offset(far.dx * (sx - 1), far.dy * (sy - 1)));
+      };
+    }
+  }
+
+  void againSheet() {
+    if (lastChange == null) {
+      message(both('First move, resize or turn something with your finger',
+          'আগে আঙুল দিয়ে কিছু সরান, ছোট-বড় করুন বা ঘোরান'));
+      return;
+    }
+    menu('Again', [
+      (Icons.replay, 'Again', () => again(false), false),
+      (Icons.control_point_duplicate, 'Copy again', () => again(true), false),
+    ]);
+  }
+
+  void again(bool copy) {
+    final act = lastChange;
+    final ids = [
+      for (final i in picked.toList()..sort())
+        if (!shapes[i].locked) i
+    ];
+    if (act == null || ids.isEmpty) return;
+    final centre = ids
+        .map((i) => shapes[i].visual)
+        .reduce((a, b) => a.expandToInclude(b))
+        .center;
+    final next = [...shapes];
+    if (copy) {
+      var g = newGroup();
+      final groups = <int, int>{};
+      final added = <int>{};
+      for (final i in ids) {
+        final s = shapes[i];
+        added.add(next.length);
+        next.add(act(s, centre).copy(
+            group: s.group == 0 ? 0 : groups.putIfAbsent(s.group, () => g++)));
+      }
+      change(next);
+      setState(() => picked = added);
+    } else {
+      for (final i in ids) {
+        next[i] = act(shapes[i], centre);
+      }
+      change(next);
+    }
+  }
+
+  Future<void> shearSheet() async {
+    final old = shapes;
+    final ids = [
+      for (final i in picked)
+        if (canEdit(old[i])) i
+    ];
+    if (ids.isEmpty) {
+      message(both('Turn text into outlines first', 'লেখা হলে আগে To Outline করুন'));
+      return;
+    }
+    final centre = ids
+        .map((i) => old[i].visual)
+        .reduce((a, b) => a.expandToInclude(b))
+        .center;
+    var x = 0.0, y = 0.0;
+    setState(() => nodeMode = false);
+    await sheet((c, setSheet) {
+      void apply() {
+        setState(() {
+          shapes = old;
+          if (x.round() == 0 && y.round() == 0) return;
+          final next = [...old];
+          for (final i in ids) {
+            next[i] = shearShape(old[i], math.tan(x * math.pi / 180),
+                math.tan(y * math.pi / 180), centre);
+          }
+          shapes = next;
+        });
+        setSheet(() {});
+      }
+
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        _slider('${both('Sideways', 'পাশে')} ${x.round()}°', x, -45, 45, (v) {
+          x = v;
+          apply();
+        }),
+        _slider('${both('Up / down', 'উপর-নিচ')} ${y.round()}°', y, -45, 45,
+            (v) {
+          y = v;
+          apply();
+        }),
+        const SizedBox(height: 12),
+      ]);
+    });
+    if (mounted && !identical(shapes, old)) setState(() => commit(old));
+  }
+
+  void lineToolSheet(String name) {
+    sheet((c, setSheet) {
+      Widget count(String label, int value, int most, ValueChanged<int> set) =>
+          _slider('$label $value', value.toDouble(), 1, most.toDouble(),
+              (v) => setSheet(() => set(v.round())));
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        if (name == 'spiral')
+          count(both('Turns', 'প্যাঁচ'), turns, 10, (v) => turns = v)
+        else ...[
+          count(both('Rows', 'সারি'), gridRows, 12, (v) => gridRows = v),
+          count(both('Columns', 'কলাম'), gridColumns, 12,
+              (v) => gridColumns = v),
+        ],
+        FilledButton(
+            onPressed: () {
+              Navigator.pop(c);
+              choose(name);
+              message(both('Drag on the page to draw', 'পাতায় আঙুল টেনে আঁকুন'));
+            },
+            child: Text(both('Draw', 'আঁকুন'))),
+        const SizedBox(height: 12),
+      ]);
+    });
   }
 
   void cutSheet() {
@@ -3144,7 +3329,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   static int editGroup(String label) {
     if (const [
       'Size', 'Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points', //
-      'Offset Path', 'Join', 'Smooth'
+      'Offset Path', 'Join', 'Smooth', 'Shear', 'Again'
     ].contains(label)) {
       return 1;
     }
@@ -3285,6 +3470,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.carpenter, 'Knife', () => startCutTool('knife'), tool == 'knife'),
         (Icons.content_cut, 'Scissors', () => startCutTool('scissors'),
             tool == 'scissors'),
+        (Icons.cyclone, 'Spiral', () => lineToolSheet('spiral'),
+            tool == 'spiral'),
+        (Icons.grid_on, 'Grid Lines', () => lineToolSheet('gridlines'),
+            tool == 'gridlines'),
       ]);
 
   void changePoint(String op) {
@@ -3924,6 +4113,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.motion_photos_on_outlined, 'Offset Path', offsetPathSheet, false),
       if (picked.length == 2) (Icons.link, 'Join', joinPicked, false),
       (Icons.auto_graph, 'Smooth', smoothSheet, false),
+      (Icons.format_italic, 'Shear', shearSheet, false),
+      (Icons.replay, 'Again', againSheet, false),
       (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
       (Icons.copy_all, 'Repeat', repeatSheet, false),
       if (const ['rect', 'image', 'poly'].contains(one?.type))
@@ -5383,7 +5574,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Widget toolBar() {
     final shape = _shapeTools[shapeTool]!;
-    final drawing = const ['pencil', 'pen', 'brush'].contains(tool);
+    final drawing = const ['pencil', 'pen', 'brush', 'spiral', 'gridlines']
+        .contains(tool);
     return Row(
       children: [
         for (final (icon, label, run, on)
@@ -5515,7 +5707,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         const SizedBox(width: 6),
         key('Alt', alt, () => alt = !alt),
         const Spacer(),
-        if (picked.isNotEmpty)
+        if (picked.isNotEmpty || (tool == 'select' && shapes.isNotEmpty))
           floating([
             IconButton(
                 padding: EdgeInsets.zero,
@@ -5753,6 +5945,17 @@ class _EditorPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2 / z
             ..color = Colors.red);
+    }
+
+    if (state.drag == 'box') {
+      final area = Rect.fromPoints(state.start, state.boxTo);
+      canvas.drawRect(area, Paint()..color = const Color(0x222196F3));
+      canvas.drawRect(
+          area,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1 / z
+            ..color = const Color(0xFF2196F3));
     }
 
     final faint = Paint()

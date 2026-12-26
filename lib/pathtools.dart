@@ -1,4 +1,4 @@
-// PATH TOOLS V1: knife, scissors, join, smooth, offset path
+// PATH TOOLS V2: knife, scissors, join, smooth, offset, shear, spiral, grid
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -395,4 +395,73 @@ Future<Shape?> offsetPath(Shape x, double far, Color colour) async {
     'gs': [],
   });
   return Shape.fromJson(j);
+}
+
+// ---------- shear ----------
+
+/// Leans [x] around [c]. [kx] leans sideways, [ky] up and down.
+Shape shearShape(Shape x, double kx, double ky, Offset c) {
+  Offset lean(Offset p) =>
+      Offset(p.dx + kx * (c.dy - p.dy), p.dy + ky * (p.dx - c.dx));
+  final parts = <List<Offset>>[];
+  var closed = !x.isLine;
+  if (x.type == 'pen') {
+    final middle = x.box.center;
+    final starts = [0, ...x.breaks, x.points.length ~/ 3];
+    for (var i = 0; i + 1 < starts.length; i++) {
+      parts.add([
+        for (final p in x.points.sublist(starts[i] * 3, starts[i + 1] * 3))
+          turn(p, middle, x.angle)
+      ]);
+    }
+    closed = x.closed;
+  } else if (x.type == 'line') {
+    parts.add(_penPoints(x));
+  } else {
+    for (final (line, isClosed) in contoursOf(x.worldPath)) {
+      closed = isClosed;
+      parts.add(fit(line, isClosed, tol: 0.6));
+    }
+  }
+  return penFrom(
+      x,
+      [
+        for (final part in parts) [for (final p in part) lean(p)]
+      ],
+      closed);
+}
+
+// ---------- spiral and grid lines ----------
+
+/// A spiral that fills [r].
+List<Offset> spiralPoints(Rect r, int turns) {
+  final n = turns * 48;
+  return fit([
+    for (var i = 0; i <= n; i++)
+      r.center +
+          Offset(math.cos(i * math.pi / 24) * r.width / 2 * i / n,
+              math.sin(i * math.pi / 24) * r.height / 2 * i / n)
+  ], false, tol: 0.5, sharp: 170);
+}
+
+/// The lines of a table that fills [r], and where each further line starts.
+(List<Offset>, List<int>) gridLines(Rect r, int rows, int columns) {
+  final lines = [
+    for (var i = 0; i <= rows; i++)
+      (
+        Offset(r.left, r.top + r.height * i / rows),
+        Offset(r.right, r.top + r.height * i / rows)
+      ),
+    for (var i = 0; i <= columns; i++)
+      (
+        Offset(r.left + r.width * i / columns, r.top),
+        Offset(r.left + r.width * i / columns, r.bottom)
+      ),
+  ];
+  return (
+    [
+      for (final (a, b) in lines) ...[a, a, a, b, b, b]
+    ],
+    [for (var i = 1; i < lines.length; i++) i * 2]
+  );
 }
