@@ -1,4 +1,4 @@
-// EDITOR FILE V28
+// EDITOR FILE V29
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:convert';
@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'export.dart';
 import 'extras.dart';
 import 'paint.dart';
+import 'textfx.dart';
 
 const _orange = Color(0xFFFF7A3D);
 const _panel = Color(0xFF1C1C20);
@@ -167,6 +168,7 @@ class Shape {
       this.shadow = 0,
       this.blur = 0,
       this.outline = 0,
+      this.fx = const TextFx(),
       this.spacing = 0,
       this.lineHeight = 0,
       this.textAlign = 0,
@@ -229,12 +231,13 @@ class Shape {
   bool get bent => type == 'text' && (curve != 0 || guide.length > 1);
   bool get needsBake =>
       bent ||
-      (type == 'text' && picture != null) ||
+      (type == 'text' && (picture != null || fx.active)) ||
       (type == 'image' && photoFilter(this) != null);
   final Rect crop; // visible part of a photo, 0..1
   // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
   final double outline, spacing, lineHeight;
   final int textAlign;
+  final TextFx fx; // more outlines, glow, 3D
   final double radius; // round corners of boxes and photos
   final String font;
   final bool italic;
@@ -275,6 +278,7 @@ class Shape {
           double? shadow,
           double? blur,
           double? outline,
+          TextFx? fx,
           double? spacing,
           double? lineHeight,
           int? textAlign,
@@ -333,6 +337,7 @@ class Shape {
           shadow: shadow ?? this.shadow,
           blur: blur ?? this.blur,
           outline: outline ?? this.outline,
+          fx: fx ?? this.fx,
           spacing: spacing ?? this.spacing,
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
@@ -379,6 +384,9 @@ class Shape {
       )..layout();
 
   TextPainter get textPainter => _layout(null);
+
+  /// The same letters, drawn with the given paint.
+  TextPainter paintedWith(Paint paint) => _layout(paint);
 
   TextPainter get outlinePainter => _layout(Paint()
     ..style = PaintingStyle.stroke
@@ -512,6 +520,7 @@ class Shape {
       next = copy(
           size: newSize,
           outline: outline * k,
+          fx: fx.scaled(k),
           spacing: spacing * k,
           guide: [for (final g in guide) g * k],
           points: [anchor + (points[0] - anchor) * k]);
@@ -618,6 +627,7 @@ class Shape {
         'sh': shadow,
         'bl': blur,
         'ol': outline,
+        if (fx.active) 'fx': fx.toJson(),
         'ls': spacing,
         'lh': lineHeight,
         'al': textAlign,
@@ -676,6 +686,7 @@ class Shape {
       shadow: (j['sh'] as num?)?.toDouble() ?? 0,
       blur: (j['bl'] as num?)?.toDouble() ?? 0,
       outline: (j['ol'] as num?)?.toDouble() ?? 0,
+      fx: TextFx.fromJson(j['fx']),
       spacing: (j['ls'] as num?)?.toDouble() ?? 0,
       lineHeight: (j['lh'] as num?)?.toDouble() ?? 0,
       textAlign: j['al'] ?? 0,
@@ -2512,6 +2523,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.edit_note, 'Edit text', editText, false),
         (Icons.font_download_outlined, 'Font', fontSheet, false),
         (Icons.text_format, 'Style', textStyleSheet, false),
+        (Icons.auto_awesome_motion, 'Text FX', textFxSheet, first.fx.active),
         (Icons.looks, 'Curve', curveSheet, false),
         (Icons.wallpaper, 'Photo fill', photoFill, false),
         if (one?.picture != null)
@@ -3137,6 +3149,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ],
       );
     });
+    if (mounted) setState(() => commit(old));
+  }
+
+  /// Presets, more outlines, glow and 3D.
+  Future<void> textFxSheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      return TextFxPanel(shapes[picked.first], (action) {
+        setState(() => map((x) => x.type == 'text' ? action(x) : x));
+        setSheet(() {});
+      });
+    }, tall: true);
     if (mounted) setState(() => commit(old));
   }
 
@@ -4134,8 +4158,7 @@ class ArtPainter extends CustomPainter {
         if (s.bent) {
           paintBent(canvas, s);
         } else {
-          if (s.outline > 0) s.outlinePainter.paint(canvas, s.points[0]);
-          s.fillPainter(s.box).paint(canvas, s.points[0]);
+          paintText(canvas, s, s.points[0], s.box);
         }
       } else {
         if (!s.isLine) {

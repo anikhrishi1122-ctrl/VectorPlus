@@ -1,4 +1,4 @@
-// EXTRAS FILE V2: curved text, photo filters, background remove, ruler
+// EXTRAS FILE V3: curved text, photo filters, background remove, ruler
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'editor.dart';
+import 'textfx.dart';
 
 // ---------- curved text ----------
 
@@ -67,10 +68,10 @@ void paintBent(Canvas canvas, Shape s) {
   final up = _anchor(s, t);
   final recorder = ui.PictureRecorder();
   final local = Canvas(recorder);
-  if (s.outline > 0) s.outlinePainter.paint(local, Offset.zero);
-  s.fillPainter(Offset.zero & t.size).paint(local, Offset.zero);
+  paintText(local, s, Offset.zero, Offset.zero & t.size);
   final art = recorder.endRecording();
-  final edge = s.outline + s.size * 0.2; // room for tails of letters
+  // room for tails of letters, outlines, glow and 3D
+  final edge = s.outline + s.fx.spread + s.size * 0.2;
   final full = t.width + edge * 2;
   final count = (full / 3).ceil().clamp(1, 500);
   final strip = full / count;

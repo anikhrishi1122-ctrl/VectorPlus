@@ -1,4 +1,4 @@
-// EXPORT FILE V16
+// EXPORT FILE V17
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -191,9 +191,10 @@ Future<String> _fontStyles(Doc d) async {
   return css.isEmpty ? '' : '<style>$css</style>';
 }
 
-/// Curved text, photo text and filtered photos go into the SVG as pictures.
+/// Curved text, photo text, text with FX and filtered photos go into the SVG as pictures.
 Future<(ui.Rect, String)> _bake(Shape s) async {
-  final area = s.box.inflate(s.outline + s.width + s.size * 0.2);
+  final area =
+      s.box.inflate(s.outline + s.fx.spread + s.width + s.size * 0.2);
   final k = math.min(2.0, 2048 / math.max(area.width, area.height));
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder)
