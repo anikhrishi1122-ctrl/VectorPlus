@@ -49,7 +49,7 @@ Future<void> smallPreview(BuildContext context, Doc d) => showDialog<void>(
         ]),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('OK')),
+              onPressed: () => Navigator.pop(c), child: Text(tr('OK'))),
         ],
       ),
     );
@@ -297,7 +297,7 @@ class _DistortScreenState extends State<DistortScreen> {
                   ];
                   shown = d.shapes;
                 }),
-            child: const Text('Reset')),
+            child: Text(tr('Reset'))),
         TextButton(
             onPressed: () => Navigator.pop(
                 context, identical(shown, d.shapes) ? null : shown),

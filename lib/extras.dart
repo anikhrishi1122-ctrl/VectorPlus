@@ -273,7 +273,7 @@ class _CutScreenState extends State<CutScreen> {
     final w = widget.image.width, h = widget.image.height;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Remove background'),
+        title: Text(tr('Remove background')),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -487,7 +487,7 @@ class _EraseScreenState extends State<EraseScreen> {
     final w = widget.image.width, h = widget.image.height;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Eraser'),
+        title: Text(tr('Eraser')),
         actions: [
           IconButton(
             icon: Icon(move ? Icons.brush : Icons.zoom_in),

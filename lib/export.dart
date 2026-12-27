@@ -11,6 +11,8 @@ import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 import 'blur.dart';
 import 'paint.dart';
+import 'pdf.dart';
+import 'lang.dart';
 
 Future<void> _share(Uint8List bytes, String name, String mime) async {
   await SharePlus.instance.share(ShareParams(
@@ -60,8 +62,14 @@ Future<void> exportJpg(Doc d, {double scale = 1, int quality = 92}) async {
   await _share(bytes, 'VectorPlus_${d.id}.jpg', 'image/jpeg');
 }
 
-/// A one page PDF that holds the design as a sharp JPG.
-Future<void> exportPdf(Doc d) async {
+/// A one page PDF. [vector]: real curves (RGB or CMYK); otherwise the whole
+/// design as one sharp JPG, as before.
+Future<void> exportPdf(Doc d, {bool vector = true, bool cmyk = false}) async {
+  if (vector) {
+    await _share(await vectorPdf(d, cmyk: cmyk), 'VectorPlus_${d.id}.pdf',
+        'application/pdf');
+    return;
+  }
   final image = await _render(d, 2, false);
   final jpg = await _jpg(image);
   final w = d.w * 0.75, h = d.h * 0.75;
@@ -195,6 +203,7 @@ class _ExportPanelState extends State<ExportPanel> {
   int fresh = 0; // empties the width box when 1x, 2x, 4x is tapped
   late bool clear = widget.doc.clear;
   bool only = false, busy = false;
+  bool vector = true, cmyk = false; // for PDF
 
   /// The photo used for tracing is a guide, never part of the design.
   late final List<Shape> chosen = [
@@ -235,7 +244,7 @@ class _ExportPanelState extends State<ExportPanel> {
       } else if (kind == 'SVG') {
         await exportSvg(d, background: !see);
       } else {
-        await exportPdf(d);
+        await exportPdf(d, vector: vector, cmyk: cmyk);
       }
     } catch (_) {
       note = 'Export failed. Try a smaller size.';
@@ -286,7 +295,7 @@ class _ExportPanelState extends State<ExportPanel> {
         OutlinedButton.icon(
           onPressed: busy ? null : versions,
           icon: const Icon(Icons.collections_outlined),
-          label: const Text('All versions (4 PNG)'),
+          label: Text(tr('All versions (4 PNG)')),
         ),
         if (picture) ...[
           const SizedBox(height: 8),
@@ -303,7 +312,7 @@ class _ExportPanelState extends State<ExportPanel> {
             initialValue: width,
             keyboardType: TextInputType.number,
             decoration:
-                const InputDecoration(labelText: 'Own width (px), optional'),
+                InputDecoration(labelText: tr('Own width (px), optional')),
             onChanged: (v) => setState(() => width = v),
           ),
           const SizedBox(height: 8),
@@ -323,13 +332,28 @@ class _ExportPanelState extends State<ExportPanel> {
         if (kind == 'PNG' || kind == 'SVG')
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('No background'),
+              title: Text(tr('No background')),
               value: clear,
               onChanged: (v) => setState(() => clear = v)),
+        if (kind == 'PDF') ...[
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(both('Vector (sharp at any size)',
+                  'ভেক্টর (যেকোনো মাপে ঝকঝকে)')),
+              value: vector,
+              onChanged: (v) => setState(() => vector = v)),
+          if (vector)
+            SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(both('CMYK colour (for printing)',
+                    'CMYK রং (ছাপার জন্য)')),
+                value: cmyk,
+                onChanged: (v) => setState(() => cmyk = v)),
+        ],
         if (chosen.isNotEmpty)
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Only selected'),
+              title: Text(tr('Only selected')),
               value: only,
               onChanged: (v) => setState(() => only = v)),
         const SizedBox(height: 8),
@@ -341,14 +365,14 @@ class _ExportPanelState extends State<ExportPanel> {
                 child: FilledButton.icon(
                     onPressed: () => run(false),
                     icon: const Icon(Icons.share),
-                    label: const Text('Share'))),
+                    label: Text(tr('Share')))),
             if (picture) ...[
               const SizedBox(width: 8),
               Expanded(
                   child: OutlinedButton.icon(
                       onPressed: () => run(true),
                       icon: const Icon(Icons.download),
-                      label: const Text('Gallery'))),
+                      label: Text(tr('Gallery')))),
             ],
           ]),
       ],

@@ -1246,7 +1246,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         children: [
           ListTile(
             leading: const Icon(Icons.bookmark_add_outlined),
-            title: const Text('Save version now'),
+            title: Text(tr('Save version now')),
             onTap: () async {
               await keepVersion('Saved');
               list = await load();
@@ -1254,7 +1254,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             },
           ),
           if (list.isEmpty)
-            const ListTile(title: Text('No versions yet')),
+            ListTile(title: Text(tr('No versions yet'))),
           for (final (v, doc) in list)
             ListTile(
               leading: SizedBox(
@@ -1270,7 +1270,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ),
               title: Text(when(v['t'] as int)),
               subtitle: Text('${v['n']}'),
-              trailing: const Text('Restore'),
+              trailing: Text(tr('Restore')),
               onTap: () async {
                 Navigator.pop(c);
                 // the work of now is kept too, so nothing is lost
@@ -2063,7 +2063,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             visualDensity: VisualDensity.compact,
             showCheckmark: false,
             avatar: Icon(icon, size: 16),
-            label: Text(label),
+            label: Text(tr(label)),
             selected: on,
             onSelected: (_) => run()),
       );
@@ -2177,7 +2177,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               const SizedBox(height: 2),
               FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(label, style: const TextStyle(fontSize: 11))),
+                  child: Text(tr(label), style: const TextStyle(fontSize: 11))),
             ]),
           ),
         ),
@@ -2210,8 +2210,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
               penButton('Corner', Icons.change_history,
                   () => setNode('corner'), sharp),
             ]),
-          Row(children: [
-            for (final (mode, label, icon) in const [
+          LayoutBuilder(builder: (context, size) {
+            final buttons = <Widget>[
+              for (final (mode, label, icon) in const [
               ('draw', 'Draw', Icons.draw),
               ('move', 'Edit', Icons.open_with),
               ('add', 'Add', Icons.add_circle_outline),
@@ -2219,10 +2220,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ('join', 'Join', Icons.link),
               ('cut', 'Cut', Icons.content_cut),
             ])
-              penButton(label, icon, () => pickPenMode(mode), penMode == mode),
-            penButton('Photo', Icons.image_outlined, photoMenu),
-            penButton('Done', Icons.check, finishPath),
-          ]),
+                penButton(
+                    label, icon, () => pickPenMode(mode), penMode == mode),
+              penButton('Photo', Icons.image_outlined, photoMenu),
+              penButton('Done', Icons.check, finishPath),
+            ];
+            if (size.maxWidth >= 400) return Row(children: buttons);
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: buttons.sublist(0, 4)),
+              Row(children: buttons.sublist(4)),
+            ]);
+          }),
         ]),
       ),
     );
@@ -2978,14 +2986,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 }),
           ListTile(
               leading: const Icon(Icons.add),
-              title: const Text('New page'),
+              title: Text(tr('New page')),
               onTap: () {
                 Navigator.pop(c);
                 add(false);
               }),
           ListTile(
               leading: const Icon(Icons.copy),
-              title: const Text('Duplicate this page'),
+              title: Text(tr('Duplicate this page')),
               onTap: () {
                 Navigator.pop(c);
                 add(true);
@@ -3600,7 +3608,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Write text'),
+        title: Text(tr('Write text')),
         content: TextFormField(
             initialValue: old,
             autofocus: true,
@@ -3609,7 +3617,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, value),
-              child: const Text('OK')),
+              child: Text(tr('OK'))),
         ],
       ),
     );
@@ -4943,7 +4951,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
             TextButton(
                 onPressed: () => Navigator.pop(c, true),
-                child: const Text('OK')),
+                child: Text(tr('OK'))),
           ],
         );
       }),
@@ -5315,7 +5323,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             const SizedBox(height: 10),
             Palette(colour, paint),
             ExpansionTile(
-                title: const Text('Ready palettes',
+                title: Text(tr('Ready palettes'),
                     style: TextStyle(fontSize: 13)),
                 tilePadding: EdgeInsets.zero,
                 shape: const Border(),
@@ -5325,7 +5333,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               builder: (_, got) => Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Wrap(spacing: 8, runSpacing: 8, children: [
-                  if (got.data?.isNotEmpty ?? false) const Text('Recent'),
+                  if (got.data?.isNotEmpty ?? false) Text(tr('Recent')),
                   for (final v in got.data ?? <int>[]) dot(v, paint),
                 ]),
               ),
@@ -5494,7 +5502,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 style: FilledButton.styleFrom(
                     backgroundColor: _orange, foregroundColor: Colors.black),
                 onPressed: () => Navigator.pop(c),
-                child: const Text('Done')),
+                child: Text(tr('Done'))),
           ]),
           if (part == 1 || !lineOnly)
             chips(
@@ -5613,20 +5621,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
           Row(children: [
             Expanded(
               child: SwitchListTile(
-                  title: const Text('Bold'),
+                  title: Text(tr('Bold')),
                   value: s.bold,
                   onChanged: (v) => apply((x) => x.copy(bold: v))),
             ),
             Expanded(
               child: SwitchListTile(
-                  title: const Text('Italic'),
+                  title: Text(tr('Italic')),
                   value: s.italic,
                   onChanged: (v) => apply((x) => x.copy(italic: v))),
             ),
           ]),
           ListTile(
             leading: const Icon(Icons.add),
-            title: const Text('Add font from phone'),
+            title: Text(tr('Add font from phone')),
             onTap: () async {
               await addFonts();
               if (c.mounted) setSheet(() {});
@@ -5664,7 +5672,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         child: Row(children: [
           SizedBox(
               width: 88,
-              child: Text(label, style: const TextStyle(fontSize: 12))),
+              child: Text(trNumbered(label),
+                  style: const TextStyle(fontSize: 12))),
           Expanded(
               child: Slider(
                   min: min,
@@ -5891,7 +5900,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           SwitchListTile(
-              title: const Text('Shadow'),
+              title: Text(tr('Shadow')),
               value: s.hasShadow,
               onChanged: (v) => apply(
                   (x) => x.copy(shadow: v ? 16 : 0, blur: v ? 16 : 0))),
@@ -5919,14 +5928,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           SwitchListTile(
-              title: const Text('Sticker border'),
+              title: Text(tr('Sticker border')),
               subtitle: Text(both('Use Remove BG first for a border around the cut-out', 'আগে Remove BG দিলে আকৃতি ঘিরে বর্ডার হবে')),
               value: s.outline > 0,
               onChanged: (v) => apply((x) => x.copy(
                   outline: v ? widget.width / 60 : 0,
                   stroke: v ? Colors.white : x.stroke))),
           Row(children: [
-            const SizedBox(width: 72, child: Text('Size')),
+            SizedBox(width: 72, child: Text(tr('Size'))),
             Expanded(
                 child: Slider(
                     max: 80,
@@ -6046,7 +6055,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             spacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Text('Step'),
+              Text(tr('Step')),
               for (final n in const [1, 10, 50])
                 ChoiceChip(
                     visualDensity: VisualDensity.compact,
@@ -6123,7 +6132,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final choice = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Layer'),
+        title: Text(tr('Layer')),
         content: TextFormField(
           initialValue: shown,
           maxLines: 1,
@@ -6134,12 +6143,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
           TextButton.icon(
             onPressed: () => Navigator.pop(c, 'delete'),
             icon: const Icon(Icons.delete_outline),
-            label: const Text('Delete'),
+            label: Text(tr('Delete')),
           ),
           FilledButton.icon(
             onPressed: () => Navigator.pop(c, 'rename'),
             icon: const Icon(Icons.edit_outlined),
-            label: const Text('Save name'),
+            label: Text(tr('Save name')),
           ),
         ],
       ),
@@ -6180,7 +6189,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
 
       if (shapes.isEmpty) {
-        return const ListTile(title: Text('No layers yet'));
+        return ListTile(title: Text(tr('No layers yet')));
       }
       return ReorderableListView(
         shrinkWrap: true,
@@ -6450,7 +6459,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           TextButton(
               onPressed: () =>
                   apply((x) => x.copy(curve: 0, slide: 0, guide: const [])),
-              child: const Text('Straight')),
+              child: Text(tr('Straight'))),
         ]),
       );
     });
@@ -6578,7 +6587,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ]),
           if (s.color2 != null) ...[
             SwitchListTile(
-                title: const Text('Round gradient'),
+                title: Text(tr('Round gradient')),
                 value: s.radial,
                 onChanged: (v) => apply((x) => x.copy(radial: v))),
             if (!s.radial)
@@ -6772,7 +6781,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     textStyle: const TextStyle(fontSize: 12)),
                 onPressed: () => setState(() => many = !many),
                 icon: const Icon(Icons.library_add_check_outlined, size: 18),
-                label: const Text('Multi')),
+                label: Text(tr('Multi'))),
           ]),
       ],
     );
@@ -6891,7 +6900,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 left: 8,
                 child: FilledButton(
                     onPressed: () => choose('select'),
-                    child: const Text('Done')),
+                    child: Text(tr('Done'))),
               ),
             if (tool == 'builder')
               Positioned(
@@ -6899,7 +6908,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 left: 8,
                 child: FilledButton(
                     onPressed: () => choose('select'),
-                    child: const Text('Done')),
+                    child: Text(tr('Done'))),
               ),
             if (gradOn)
               Positioned(
@@ -6907,7 +6916,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 left: 8,
                 child: FilledButton(
                     onPressed: () => setState(() => gradAt = -1),
-                    child: const Text('Done')),
+                    child: Text(tr('Done'))),
               ),
             if (picking != -1)
               Positioned(
@@ -6916,7 +6925,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 child: FilledButton.icon(
                     onPressed: () => setState(() => picking = -1),
                     icon: const Icon(Icons.close),
-                    label: const Text('Tap a colour on the page')),
+                    label: Text(tr('Tap a colour on the page'))),
               ),
             Positioned(
                 left: 8,
@@ -7612,11 +7621,11 @@ class _CropScreenState extends State<_CropScreen> {
     final image = widget.image;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Crop'),
+        title: Text(tr('Crop')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, area),
-              child: const Text('Done')),
+              child: Text(tr('Done'))),
         ],
       ),
       body: Padding(

@@ -170,7 +170,7 @@ class _NewDocScreenState extends State<NewDocScreen> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(c), child: const Text('OK')),
+              onPressed: () => Navigator.pop(c), child: Text(tr('OK'))),
         ],
       ),
     );
@@ -219,8 +219,8 @@ class _NewDocScreenState extends State<NewDocScreen> {
           heading(both('DOCUMENT NAME', 'ডিজাইনের নাম')),
           TextField(
             controller: name,
-            decoration: const InputDecoration(
-                hintText: 'Untitled', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                hintText: tr('Untitled'), border: OutlineInputBorder()),
           ),
           heading(both('PRESETS', 'তৈরি মাপ')),
           SingleChildScrollView(

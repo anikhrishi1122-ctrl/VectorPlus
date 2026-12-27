@@ -1,4 +1,4 @@
-// TRACE FILE V1: turn a photo into black vector shapes
+// TRACE FILE V2: turn a photo into black vector shapes
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -95,12 +95,54 @@ List<Shape> traceImage(Shape photo, double level) {
       Offset(box.left + p.dx / w * box.width, box.top + p.dy / h * box.height),
       box.center,
       photo.angle);
+  // every hole goes to the smallest dark piece around it
+  final used = loops.take(400).toList();
+  bool inside(Offset q, List<Offset> p) {
+    var odd = false;
+    for (var i = 0; i < p.length; i++) {
+      final a = p[i], b = p[(i + 1) % p.length];
+      if ((a.dy > q.dy) != (b.dy > q.dy) &&
+          q.dx < a.dx + (q.dy - a.dy) / (b.dy - a.dy) * (b.dx - a.dx)) {
+        odd = !odd;
+      }
+    }
+    return odd;
+  }
+
+  final holes = <int, List<List<Offset>>>{};
+  for (final (loop, area) in used) {
+    if (area > 0) continue;
+    final q = (loop[0] + loop[1]) / 2; // on this edge only
+    for (var i = used.length - 1; i >= 0; i--) {
+      if (used[i].$2 > -area && inside(q, used[i].$1)) {
+        (holes[i] ??= []).add(loop);
+        break;
+      }
+    }
+  }
+
+  List<Offset> outline(List<Offset> loop) =>
+      [for (final p in _simple([...loop, loop.first])) place(p)]..removeLast();
+
+  Shape make(List<Offset> outer, List<List<Offset>> cut) {
+    if (cut.isEmpty) {
+      return Shape('poly', outline(outer), Colors.black, width: 0);
+    }
+    // one shape with real holes: what is behind shows through them
+    final points = <Offset>[];
+    final breaks = <int>[];
+    for (final ring in [outer, ...cut]) {
+      if (points.isNotEmpty) breaks.add(points.length ~/ 3);
+      for (final p in outline(ring)) {
+        points.addAll([p, p, p]);
+      }
+    }
+    return Shape('pen', points, Colors.black,
+        width: 0, closed: true, breaks: breaks);
+  }
+
   return [
-    for (final (loop, area) in loops.take(400))
-      Shape(
-          'poly',
-          [for (final p in _simple([...loop, loop.first])) place(p)],
-          area > 0 ? Colors.black : Colors.white,
-          width: 0),
+    for (var i = 0; i < used.length; i++)
+      if (used[i].$2 > 0) make(used[i].$1, holes[i] ?? const []),
   ];
 }

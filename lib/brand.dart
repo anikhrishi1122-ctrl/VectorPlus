@@ -75,10 +75,10 @@ Future<String?> askName(BuildContext context, String title, String first) {
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
         TextButton(
             onPressed: () => Navigator.pop(c, name.trim()),
-            child: const Text('Save')),
+            child: Text(tr('Save'))),
       ],
     ),
   );

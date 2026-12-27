@@ -1,3 +1,4 @@
+import 'lang.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -317,7 +318,7 @@ class _ColorPickerState extends State<ColorPicker> {
             ]),
           TextButton.icon(
               icon: const Icon(Icons.image_outlined),
-              label: const Text('Colors from image'),
+              label: Text(tr('Colors from image')),
               onPressed: () async {
                 try {
                   final found = await coloursFromImage();

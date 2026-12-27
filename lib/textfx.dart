@@ -364,7 +364,7 @@ class _TextFxPanelState extends State<TextFxPanel> {
       ];
 
   List<Widget> outlines() => [
-        const Text('Outline 1'),
+        Text(tr('Outline 1')),
         slider('Size', s.outline, 60,
             (v) => widget.apply((x) => x.copy(outline: v))),
         colours('o1', s.stroke.toARGB32(),
@@ -397,7 +397,7 @@ class _TextFxPanelState extends State<TextFxPanel> {
         if (fx.rings.length < 3)
           TextButton.icon(
               icon: const Icon(Icons.add),
-              label: const Text('Add outline'),
+              label: Text(tr('Add outline')),
               onPressed: () => setFx((f) => f.copy(rings: [
                     ...f.rings,
                     (s.size / 20, f.rings.length.isEven ? 0xFFFFFFFF : 0xFF000000)
@@ -451,7 +451,7 @@ class _TextFxPanelState extends State<TextFxPanel> {
                   for (final e in f.words.entries)
                     if (!chosen.contains(e.key)) e.key: e.value
                 })),
-            child: const Text('Remove colour from chosen words')),
+            child: Text(tr('Remove colour from chosen words'))),
       ],
     ];
   }

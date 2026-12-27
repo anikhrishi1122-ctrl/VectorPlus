@@ -140,10 +140,10 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel')),
+              child: Text(tr('Cancel'))),
           TextButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Delete')),
+              child: Text(tr('Delete'))),
         ],
       ),
     );
@@ -631,21 +631,21 @@ Future<bool> sizeDialog(BuildContext context, String title, String w, String h,
             initialValue: wasW,
             keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Width'),
+            decoration: InputDecoration(labelText: tr('Width')),
             onChanged: (v) => a = v,
           ),
           TextFormField(
             initialValue: wasH,
             keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Height'),
+            decoration: InputDecoration(labelText: tr('Height')),
             onChanged: (v) => b = v,
           ),
         ],
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.pop(c, true), child: const Text('OK')),
+            onPressed: () => Navigator.pop(c, true), child: Text(tr('OK'))),
       ],
     ),
   );
@@ -952,14 +952,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Delete ALL documents?'),
+        title: Text(tr('Delete ALL documents?')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel')),
+              child: Text(tr('Cancel'))),
           TextButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Delete')),
+              child: Text(tr('Delete'))),
         ],
       ),
     );
