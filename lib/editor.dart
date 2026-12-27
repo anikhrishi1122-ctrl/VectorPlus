@@ -1,4 +1,4 @@
-// EDITOR FILE V54
+// EDITOR FILE V55
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -220,6 +220,11 @@ class Shape {
       this.blend = 0,
       this.turnColor = 0,
       this.radial = false,
+      this.fade = 0,
+      this.fadeAngle = 90,
+      this.fadeFrom = 0,
+      this.fadeTo = 1,
+      this.fadeFlip = false,
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
   final int blend; // index in blendModes
   final String name; // layer name the person gave, '' = none
@@ -230,6 +235,12 @@ class Shape {
   final int join; // 0 round, 1 sharp, 2 bevel
   final double turnColor; // direction of the gradient, in degrees
   final bool radial;
+
+  // gradual see-through: 0 none, 1 straight, 2 oval, 3 round circle
+  final int fade;
+  final double fadeAngle; // straight fade: the side that disappears, degrees
+  final double fadeFrom, fadeTo; // where the fading starts and ends, 0..1
+  final bool fadeFlip; // round fades: the middle disappears instead
 
   final List<double> stops; // gradient: place, colour, place, colour...
   final int cap; // 0 round, 1 butt, 2 square
@@ -264,6 +275,7 @@ class Shape {
   bool get bent => type == 'text' && (curve != 0 || guide.length > 1);
   bool get needsBake =>
       bent ||
+      fade != 0 ||
       deco.active ||
       blurStyle != 0 ||
       (type != 'image' && picture != null) ||
@@ -372,6 +384,11 @@ class Shape {
           int? blend,
           double? turnColor,
           bool? radial,
+          int? fade,
+          double? fadeAngle,
+          double? fadeFrom,
+          double? fadeTo,
+          bool? fadeFlip,
           int? dash,
           int? join,
           List<double>? stops,
@@ -414,6 +431,11 @@ class Shape {
           blend: blend ?? this.blend,
           turnColor: turnColor ?? this.turnColor,
           radial: radial ?? this.radial,
+          fade: fade ?? this.fade,
+          fadeAngle: fadeAngle ?? this.fadeAngle,
+          fadeFrom: fadeFrom ?? this.fadeFrom,
+          fadeTo: fadeTo ?? this.fadeTo,
+          fadeFlip: fadeFlip ?? this.fadeFlip,
           font: font ?? this.font,
           italic: italic ?? this.italic,
           shadow: shadow ?? this.shadow,
@@ -726,7 +748,10 @@ class Shape {
           : [v[3], v[2], v[1], v[0]];
     }
     return copy(
-        points: points.map(mirror).toList(), angle: -angle, radii: swapped);
+        points: points.map(mirror).toList(),
+        angle: -angle,
+        radii: swapped,
+        fadeAngle: (horizontal ? 180 - fadeAngle : -fadeAngle) % 360);
   }
 
   /// Break a combined shape back into its parts.
@@ -877,6 +902,13 @@ class Shape {
         'bm': blend,
         'gt': turnColor,
         'gr': radial,
+        if (fade != 0) ...{
+          'fd': fade,
+          'fda': fadeAngle,
+          'fdf': fadeFrom,
+          'fdt': fadeTo,
+          'fdr': fadeFlip,
+        },
         'gd': [for (final g in guide) ...[g.dx, g.dy]],
         if (picture != null) 'img': picture!.data,
         if (crop != const Rect.fromLTRB(0, 0, 1, 1))
@@ -948,6 +980,11 @@ class Shape {
       blend: j['bm'] ?? 0,
       turnColor: (j['gt'] as num?)?.toDouble() ?? 0,
       radial: j['gr'] ?? false,
+      fade: j['fd'] ?? 0,
+      fadeAngle: (j['fda'] as num?)?.toDouble() ?? 90,
+      fadeFrom: (j['fdf'] as num?)?.toDouble() ?? 0,
+      fadeTo: (j['fdt'] as num?)?.toDouble() ?? 1,
+      fadeFlip: j['fdr'] ?? false,
       guide: [
         for (var i = 0; i < ((j['gd'] as List?)?.length ?? 0); i += 2)
           Offset((j['gd'][i] as num).toDouble(),
@@ -3552,26 +3589,56 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void cutSheet() {
-    var at = 0.5;
-    sheet((c, setSheet) {
-      Widget button(IconData icon, String label, bool vertical) =>
-          action(icon, label, () {
-            Navigator.pop(c);
-            cutShapes(at, vertical);
-          });
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.all(12),
-        children: [
-          _slider('Position ${(at * 100).round()}%', at, 0.1, 0.9,
-              (v) => setSheet(() => at = v)),
-          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-            button(Icons.vertical_split, 'Vertical', true),
-            button(Icons.horizontal_split, 'Horizontal', false),
+    if (!picked.any((i) => canEdit(shapes[i]))) {
+      message('Text, photos and locked shapes cannot be cut');
+      return;
+    }
+    var at = 0.5, gap = 24.0, steps = 2, vertical = true;
+    previewSheet(
+      make: (old, ids) => [
+        for (var i = 0; i < old.length; i++)
+          if (ids.contains(i) && canEdit(old[i]))
+            ...cutOne(old[i], at, vertical, steps, gap)
+          else
+            old[i]
+      ],
+      controls: (redo, refresh) => [
+        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+          for (final (way, label) in const [
+            (true, 'Vertical'),
+            (false, 'Horizontal')
+          ])
+            ChoiceChip(
+                label: Text(tr(label)),
+                selected: vertical == way,
+                onSelected: (_) {
+                  vertical = way;
+                  redo();
+                }),
+        ]),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Column(children: [
+            _slider('${both('Steps', 'ধাপ')} $steps', steps.toDouble(), 2, 10,
+                (v) {
+              steps = v.round();
+              redo();
+            }),
+            _slider('${both('Gap', 'ফাঁকা')} ${gap.round()}', gap, 0, 100, (v) {
+              gap = v.roundToDouble();
+              redo();
+            }),
+            // with more pieces they are all the same size
+            if (steps == 2)
+              _slider('${both('Position', 'জায়গা')} ${(at * 100).round()}%',
+                  at, 0.1, 0.9, (v) {
+                at = v;
+                redo();
+              }),
           ]),
-        ],
-      );
-    });
+        ),
+      ],
+    );
   }
 
   /// Points along the first outline of a shape.
@@ -3585,44 +3652,58 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return [];
   }
 
-  List<Shape> cutOne(Shape x, double at, bool vertical) {
+  /// [x] in [steps] pieces, [space] apart. [at] places the cut of two pieces.
+  List<Shape> cutOne(
+      Shape x, double at, bool vertical, int steps, double space) {
     final r = x.worldPath.getBounds();
-    final line = vertical ? r.left + r.width * at : r.top + r.height * at;
-    final gap = vertical ? const Offset(24, 0) : const Offset(0, 24);
+    final lines = [
+      for (var k = 1; k < steps; k++)
+        (vertical ? r.left : r.top) +
+            (vertical ? r.width : r.height) * (steps == 2 ? at : k / steps)
+    ];
+    final gap = vertical ? Offset(space, 0) : Offset(0, space);
     final out = <Shape>[];
     if (x.isLine) {
       var run = <Offset>[];
-      bool? side;
+      int? band;
       void close() {
         if (run.length > 1) {
           final piece = Shape('pencil', run, x.color,
               stroke: x.stroke,
               width: x.width,
               opacity: x.opacity,
-              dash: x.dash);
-          out.add(side! ? piece.shift(gap) : piece);
+              dash: x.dash,
+              fade: x.fade,
+              fadeAngle: x.fadeAngle,
+              fadeFrom: x.fadeFrom,
+              fadeTo: x.fadeTo,
+              fadeFlip: x.fadeFlip);
+          out.add(piece.shift(gap * band!.toDouble()));
         }
         run = [];
       }
 
-      for (final p in outlinePoints(x, 200)) {
-        final now = (vertical ? p.dx : p.dy) > line;
-        if (now != side) close();
-        side = now;
+      for (final p in outlinePoints(x, 400)) {
+        final here = vertical ? p.dx : p.dy;
+        final now = lines.where((line) => here > line).length;
+        if (now != band) close();
+        band = now;
         run.add(p);
       }
       close();
     } else {
       final far = r.inflate(x.width + 10);
-      for (final second in [false, true]) {
-        final half = Rect.fromLTRB(
-            vertical && second ? line : far.left,
-            !vertical && second ? line : far.top,
-            vertical && !second ? line : far.right,
-            !vertical && !second ? line : far.bottom);
+      for (var n = 0; n < steps; n++) {
+        final low = n == 0 ? null : lines[n - 1];
+        final high = n == steps - 1 ? null : lines[n];
+        final band = Rect.fromLTRB(
+            vertical ? low ?? far.left : far.left,
+            vertical ? far.top : low ?? far.top,
+            vertical ? high ?? far.right : far.right,
+            vertical ? far.bottom : high ?? far.bottom);
         final parts = [
           x,
-          Shape('rect', [half.topLeft, half.bottomRight], x.color)
+          Shape('rect', [band.topLeft, band.bottomRight], x.color)
         ];
         final b = combinePaths(parts, 2).getBounds();
         if (b.isEmpty) continue;
@@ -3637,28 +3718,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
             blurAmount: x.blurAmount,
             picture: x.picture,
             crop: x.crop,
+            fade: x.fade,
+            fadeAngle: x.fadeAngle,
+            fadeFrom: x.fadeFrom,
+            fadeTo: x.fadeTo,
+            fadeFlip: x.fadeFlip,
             kids: parts,
             op: 2,
             source: b);
-        out.add(second ? piece.shift(gap) : piece);
+        out.add(piece.shift(gap * n.toDouble()));
       }
     }
     return out;
-  }
-
-  void cutShapes(double at, bool vertical) {
-    if (!picked.any((i) => canEdit(shapes[i]))) {
-      message('Text, photos and locked shapes cannot be cut');
-      return;
-    }
-    change([
-      for (var i = 0; i < shapes.length; i++)
-        if (picked.contains(i) && canEdit(shapes[i]))
-          ...cutOne(shapes[i], at, vertical)
-        else
-          shapes[i]
-    ]);
-    setState(() => picked = {});
   }
 
   /// A wider copy behind the shape, like the white edge of a sticker.
@@ -5403,6 +5474,107 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ], grouped: true);
   }
 
+  /// Gradual see-through from one side or around the middle.
+  void fadeSheet() {
+    final open = [
+      for (final i in picked)
+        if (!shapes[i].locked) i
+    ];
+    if (open.isEmpty) {
+      message('This shape is locked');
+      return;
+    }
+    final first = shapes[open.first];
+    var kind = first.fade == 0 ? 1 : first.fade;
+    var angle = first.fadeAngle % 360;
+    var from = first.fadeFrom, to = first.fadeTo;
+    var flip = first.fadeFlip;
+    previewSheet(
+      keepPicked: true,
+      make: (old, ids) => [
+        for (var i = 0; i < old.length; i++)
+          if (ids.contains(i) && !old[i].locked)
+            old[i].copy(
+                fade: kind,
+                fadeAngle: angle,
+                fadeFrom: from,
+                fadeTo: to,
+                fadeFlip: flip)
+          else
+            old[i]
+      ],
+      controls: (redo, refresh) => [
+        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+          for (final (i, label) in [
+            both('None', 'নেই'),
+            both('Linear', 'সোজা'),
+            both('Radial', 'রেডিয়াল'),
+            both('Circle', 'বৃত্ত'),
+          ].indexed)
+            ChoiceChip(
+                label: Text(label),
+                showCheckmark: false,
+                selected: kind == i,
+                onSelected: (_) {
+                  kind = i;
+                  redo();
+                }),
+        ]),
+        if (kind == 1)
+          Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+            for (final (icon, degrees) in const [
+              (Icons.arrow_upward, 270.0),
+              (Icons.arrow_downward, 90.0),
+              (Icons.arrow_back, 180.0),
+              (Icons.arrow_forward, 0.0),
+            ])
+              IconButton(
+                  icon: Icon(icon,
+                      color: angle == degrees ? _orange : Colors.white),
+                  onPressed: () {
+                    angle = degrees;
+                    redo();
+                  }),
+          ]),
+        if (kind > 1)
+          Center(
+            child: FilterChip(
+                label: Text(both('Reverse', 'উল্টো')),
+                selected: flip,
+                onSelected: (v) {
+                  flip = v;
+                  redo();
+                }),
+          ),
+        if (kind != 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(children: [
+              if (kind == 1)
+                _slider('${both('Angle', 'কোণ')} ${angle.round()}°', angle, 0,
+                    360, (v) {
+                  angle = v.roundToDouble();
+                  redo();
+                }),
+              _slider('${both('Start', 'শুরু')} ${(from * 100).round()}%',
+                  from, 0, 0.99, (v) {
+                from = v;
+                if (to < from + 0.01) to = from + 0.01;
+                redo();
+              }),
+              _slider(
+                  '${both('End', 'শেষ')} ${(to * 100).round()}%', to, 0.01, 1,
+                  (v) {
+                to = v;
+                if (from > to - 0.01) from = to - 0.01;
+                redo();
+              }),
+            ]),
+          ),
+      ],
+    );
+  }
+
   void effectMenu() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
@@ -5412,6 +5584,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.blur_on, 'Blur', blurSheet, first.blurStyle != 0),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
+      (Icons.gradient, 'Fade', fadeSheet, first.fade != 0),
       if (one?.type == 'image' || one?.picture != null)
         (Icons.auto_fix_high, 'Filter', filterSheet, false),
       if (one?.type == 'image')
@@ -6138,7 +6311,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
       return ListView(
         shrinkWrap: true,
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
           SegmentedButton<int>(
             showSelectedIcon: false,
@@ -6156,31 +6329,34 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     ? math.min(x.textPainter.width, widget.width * 0.9)
                     : x.wrap)),
           ),
-          SwitchListTile(
-              dense: true,
-              title: Text(both('Underline', 'নিচে দাগ')),
-              value: s.underline,
-              onChanged: (v) => apply((x) => x.copy(underline: v))),
-          SwitchListTile(
-              dense: true,
-              title: Text(both('Strikethrough', 'কাটা দাগ')),
-              value: s.strike,
-              onChanged: (v) => apply((x) => x.copy(strike: v))),
-          SwitchListTile(
-              dense: true,
-              title: Text(both('Text box (auto wrap)', 'লেখার বাক্স')),
-              value: s.wrap > 0,
-              onChanged: (v) => apply((x) => x.copy(
-                  wrap: v
-                      ? math.min(x.textPainter.width, widget.width * 0.8)
-                      : 0,
-                  textAlign: !v && x.textAlign == 3 ? 0 : x.textAlign))),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            menuTile(Icons.format_underlined, 'Underline', _orange,
+                s.underline, 92,
+                () => apply((x) => x.copy(underline: !s.underline))),
+            menuTile(Icons.format_strikethrough, 'Strikethrough', _orange,
+                s.strike, 92, () => apply((x) => x.copy(strike: !s.strike))),
+            menuTile(
+                Icons.wrap_text,
+                'Text box',
+                _orange,
+                s.wrap > 0,
+                92,
+                () => apply((x) => x.copy(
+                    wrap: s.wrap == 0
+                        ? math.min(x.textPainter.width, widget.width * 0.8)
+                        : 0,
+                    textAlign:
+                        s.wrap > 0 && x.textAlign == 3 ? 0 : x.textAlign))),
+          ]),
+          const SizedBox(height: 8),
           if (s.wrap > 0)
             _slider(both('Box width', 'বাক্সের চওড়া'), s.wrap, 40,
                 widget.width * 1.5, (v) => apply((x) => x.copy(wrap: v))),
           _slider('Outline', s.outline, 0, 40,
               (v) => apply((x) => x.copy(outline: v))),
           Wrap(
+            alignment: WrapAlignment.center,
             spacing: 10,
             runSpacing: 10,
             children: [
@@ -6205,6 +6381,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 ),
             ],
           ),
+          const SizedBox(height: 8),
           _slider('Letters', s.spacing, -10, 60,
               (v) => apply((x) => x.copy(spacing: v))),
           _slider('Lines', s.lineHeight == 0 ? 1.2 : s.lineHeight, 0.7, 2.5,
@@ -6760,7 +6937,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       PopupMenuItem(
         value: value,
         child: Row(children: [
-          Icon(icon, size: 22, color: on ? _orange : Colors.white),
+          Icon(icon, size: 22, color: _orange),
           const SizedBox(width: 12),
           Expanded(child: Text(tr(label))),
           if (on) Icon(Icons.check, size: 20, color: _orange),
@@ -8132,6 +8309,7 @@ class ArtPainter extends CustomPainter {
           s.deco.warp != 0 ||
           (s.type != 'clip' && (s.profile > 0 || s.dash > 0));
       final store = kept;
+      if (s.fade != 0) canvas.saveLayer(null, Paint());
       if (store == null || !heavy) {
         drawBody(canvas, s);
       } else {
@@ -8153,8 +8331,52 @@ class ArtPainter extends CustomPainter {
         canvas.drawPicture(have.$2);
         canvas.restore();
       }
+      if (s.fade != 0) {
+        paintFade(canvas, s);
+        canvas.restore();
+      }
       if (s.opacity < 1) canvas.restore();
       canvas.restore();
+  }
+
+  /// Keeps of the shape only as much as the fade allows.
+  void paintFade(Canvas canvas, Shape s) {
+    final r = s.box;
+    final c = r.center;
+    final w = math.max(r.width, 1.0), h = math.max(r.height, 1.0);
+    final from = s.fadeFrom.clamp(0.0, 0.99).toDouble();
+    final to = s.fadeTo.clamp(from + 0.01, 1.0).toDouble();
+    const solid = Color(0xFF000000), clear = Color(0x00000000);
+    final flip = s.fadeFlip && s.fade != 1;
+    final colours = flip ? [clear, solid] : [solid, clear];
+    final ui.Gradient shade;
+    if (s.fade == 1) {
+      final a = s.fadeAngle * math.pi / 180;
+      final way = Offset(math.cos(a), math.sin(a));
+      final half = way * ((w * way.dx.abs() + h * way.dy.abs()) / 2);
+      shade = ui.Gradient.linear(c - half, c + half, colours, [from, to]);
+    } else {
+      // a circle of size 1, stretched to the box's oval or kept round
+      final round = math.sqrt(w * w + h * h) / 2;
+      final sx = s.fade == 3 ? round : w / 2 * math.sqrt2;
+      final sy = s.fade == 3 ? round : h / 2 * math.sqrt2;
+      shade = ui.Gradient.radial(
+          Offset.zero,
+          1,
+          colours,
+          [from, to],
+          TileMode.clamp,
+          Float64List.fromList(
+              [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, 1, 0, c.dx, c.dy, 0, 1]));
+    }
+    // wide enough for borders, glow and arrow heads too
+    final pad = r.longestSide + s.width * 6 + s.outline + s.fx.spread +
+        s.size + 200;
+    canvas.drawRect(
+        r.inflate(pad),
+        Paint()
+          ..shader = shade
+          ..blendMode = BlendMode.dstIn);
   }
 
   void drawBody(Canvas canvas, Shape s) {

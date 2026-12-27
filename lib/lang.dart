@@ -1,4 +1,4 @@
-// LANGUAGE FILE V3
+// LANGUAGE FILE V4
 // English is the normal language; Bangla is chosen in Settings.
 import 'look.dart';
 
@@ -200,6 +200,10 @@ const _bangla = {
   'Up': 'উপরে',
   'Vertical': 'খাড়া',
   'Warp/Pattern': 'বাঁকানো/নকশা',
+  'Fade': 'ফেড',
+  'Underline': 'নিচে দাগ',
+  'Strikethrough': 'কাটা দাগ',
+  'Text box': 'লেখার বাক্স',
   'Free': 'মুক্ত',
   'Save': 'সেভ',
   'OK': 'ঠিক আছে',

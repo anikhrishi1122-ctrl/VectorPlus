@@ -1,4 +1,4 @@
-// PDF FILE V2: a PDF made of real curves, in RGB or CMYK.
+// PDF FILE V3: a PDF made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:io' show zlib;
 import 'dart:math' as math;
@@ -204,7 +204,7 @@ String _rule(Shape s) =>
 
 /// Effects that have no simple PDF form are drawn as a picture.
 bool _asPicture(Shape s) {
-  if (s.type == 'image' || s.blurStyle != 0) return true;
+  if (s.type == 'image' || s.blurStyle != 0 || s.fade != 0) return true;
   if (s.deco.warp != 0 || s.deco.pattern != 0 || s.picture != null) return true;
   if (s.color2 != null && !s.isLine && s.stopList.any((e) => e.$2.a < 0.999)) {
     return true;
@@ -219,6 +219,7 @@ bool textAsCurves(Shape s) =>
     s.deco.pattern == 0 &&
     !s.hasShadow &&
     s.blurStyle == 0 &&
+    s.fade == 0 &&
     s.opacity >= 0.999 &&
     s.color.a >= 0.999 &&
     s.fx.glow == 0 &&

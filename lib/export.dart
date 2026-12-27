@@ -1,4 +1,4 @@
-// EXPORT FILE V21
+// EXPORT FILE V22
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -572,6 +572,7 @@ Future<(ui.Rect, String)> _bake(Shape s) async {
   final area =
       s.box.inflate(s.outline + s.fx.spread + s.width + s.size * 0.2 +
           blurReach(s) +
+          (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0) +
           (s.deco.warp == 0 ? 0 : s.box.longestSide * 0.7));
   final k = math.min(2.0, 2048 / math.max(area.width, area.height));
   final recorder = ui.PictureRecorder();
