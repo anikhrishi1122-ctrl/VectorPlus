@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'blur.dart';
+import 'combo.dart';
 import 'editor.dart';
 import 'outline.dart';
 import 'paint.dart';
@@ -182,7 +183,18 @@ String _geometry(Shape s) {
     out.write('h\n');
     return out.toString();
   }
-  if (s.type == 'combo') return _flat(s.path);
+  if (s.type == 'combo') {
+    final out = StringBuffer();
+    for (final ring in comboCurves(s)) {
+      if (ring.isEmpty) continue;
+      out.write(_move(ring.first[0]));
+      for (final c in ring) {
+        out.write(_cubic(c[1], c[2], c[3]));
+      }
+      out.write('h\n');
+    }
+    return out.toString();
+  }
   return _polygon(p, close: s.type == 'poly');
 }
 
@@ -464,18 +476,54 @@ Future<void> _group(_Pdf pdf, Shape s, Shape plain) async {
   page.write('/$name Do\nQ\n');
 }
 
+/// A box that fills the whole page is stretched into the bleed.
+Shape _bleeding(Shape s, Doc d, double extra) {
+  if (s.type != 'rect' || s.angle != 0) return s;
+  final r = s.box;
+  if (r.left > 0.5 || r.top > 0.5 || r.right < d.w - 0.5 ||
+      r.bottom < d.h - 0.5) {
+    return s;
+  }
+  final big = r.inflate(extra);
+  return s.copy(points: [big.topLeft, big.bottomRight], radius: 0, width: 0);
+}
+
 /// A one page PDF of the design.
-Future<Uint8List> vectorPdf(Doc d, {bool cmyk = false}) async {
+/// [marks]: 3 mm bleed around the page and crop marks outside it.
+Future<Uint8List> vectorPdf(Doc d,
+    {bool cmyk = false, bool marks = false}) async {
   final pdf = _Pdf(cmyk);
   // the app counts 300 design pixels to an inch, a PDF 72 points
   const unit = 72 / 300;
   final w = d.w * unit, h = d.h * unit;
+  const bleed = 3 * 72 / 25.4; // 3 mm in points
+  const long = 18.0; // length of a crop mark
+  final edge = marks ? bleed + long : 0.0;
+  final extra = marks ? bleed / unit : 0.0; // the bleed in design pixels
   // from here on, places are design pixels counted from the top left
-  pdf.body.write('$unit 0 0 -$unit 0 ${_n(h)} cm\n');
+  pdf.body.write('q\n$unit 0 0 -$unit ${_n(edge)} ${_n(h + edge)} cm\n');
+  final paper = '${_n(-extra)} ${_n(-extra)} '
+      '${_n(d.w + extra * 2)} ${_n(d.h + extra * 2)} re';
+  if (marks) pdf.body.write('$paper W n\n');
   pdf.body.write(pdf.colour(Colors.white));
-  pdf.body.write('0 0 ${_n(d.w)} ${_n(d.h)} re f\n');
+  pdf.body.write('$paper f\n');
   for (final s in d.shapes) {
-    await _shape(pdf, s);
+    await _shape(pdf, marks ? _bleeding(s, d, extra) : s);
+  }
+  pdf.body.write('Q\n');
+  if (marks) {
+    // all four inks, so that the marks show on every printing plate
+    pdf.body.write('${cmyk ? '1 1 1 1 K' : '0 0 0 RG'}\n0.25 w\n');
+    for (final x in [edge, edge + w]) {
+      for (final y in [edge, edge + h]) {
+        final dx = x == edge ? -1 : 1, dy = y == edge ? -1 : 1;
+        pdf.body
+          ..write('${_n(x + dx * bleed)} ${_n(y)} m '
+              '${_n(x + dx * edge)} ${_n(y)} l S\n')
+          ..write('${_n(x)} ${_n(y + dy * bleed)} m '
+              '${_n(x)} ${_n(y + dy * edge)} l S\n');
+      }
+    }
   }
 
   final content = zlib.encode(pdf.body.toString().codeUnits);
@@ -484,7 +532,13 @@ Future<Uint8List> vectorPdf(Doc d, {bool cmyk = false}) async {
   final all = <List<int>>[
     '<< /Type /Catalog /Pages 2 0 R >>\n'.codeUnits,
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n'.codeUnits,
-    ('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${_n(w)} ${_n(h)}] '
+    ('<< /Type /Page /Parent 2 0 R '
+            '/MediaBox [0 0 ${_n(w + edge * 2)} ${_n(h + edge * 2)}] '
+            '/TrimBox [${_n(edge)} ${_n(edge)} ${_n(w + edge)} ${_n(h + edge)}] '
+            '/BleedBox [${_n(edge - (marks ? bleed : 0))} '
+            '${_n(edge - (marks ? bleed : 0))} '
+            '${_n(w + edge + (marks ? bleed : 0))} '
+            '${_n(h + edge + (marks ? bleed : 0))}] '
             '/Group << /S /Transparency /CS ${pdf.space} >> '
             '/Resources 4 0 R /Contents $drawing 0 R >>\n')
         .codeUnits,

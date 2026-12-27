@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 import 'blur.dart';
+import 'combo.dart';
 import 'paint.dart';
 import 'pdf.dart';
 import 'lang.dart';
@@ -64,9 +65,10 @@ Future<void> exportJpg(Doc d, {double scale = 1, int quality = 92}) async {
 
 /// A one page PDF. [vector]: real curves (RGB or CMYK); otherwise the whole
 /// design as one sharp JPG, as before.
-Future<void> exportPdf(Doc d, {bool vector = true, bool cmyk = false}) async {
+Future<void> exportPdf(Doc d,
+    {bool vector = true, bool cmyk = false, bool marks = false}) async {
   if (vector) {
-    await _share(await vectorPdf(d, cmyk: cmyk), 'VectorPlus_${d.id}.pdf',
+    await _share(await vectorPdf(d, cmyk: cmyk, marks: marks), 'VectorPlus_${d.id}.pdf',
         'application/pdf');
     return;
   }
@@ -203,7 +205,7 @@ class _ExportPanelState extends State<ExportPanel> {
   int fresh = 0; // empties the width box when 1x, 2x, 4x is tapped
   late bool clear = widget.doc.clear;
   bool only = false, busy = false;
-  bool vector = true, cmyk = false; // for PDF
+  bool vector = true, cmyk = false, marks = false; // for PDF
 
   /// The photo used for tracing is a guide, never part of the design.
   late final List<Shape> chosen = [
@@ -244,7 +246,7 @@ class _ExportPanelState extends State<ExportPanel> {
       } else if (kind == 'SVG') {
         await exportSvg(d, background: !see);
       } else {
-        await exportPdf(d, vector: vector, cmyk: cmyk);
+        await exportPdf(d, vector: vector, cmyk: cmyk, marks: marks);
       }
     } catch (_) {
       note = 'Export failed. Try a smaller size.';
@@ -349,6 +351,13 @@ class _ExportPanelState extends State<ExportPanel> {
                     'CMYK রং (ছাপার জন্য)')),
                 value: cmyk,
                 onChanged: (v) => setState(() => cmyk = v)),
+          if (vector)
+            SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(both('3 mm bleed and crop marks',
+                    '৩ মিমি bleed ও কাটার দাগ (crop mark)')),
+                value: marks,
+                onChanged: (v) => setState(() => marks = v)),
         ],
         if (chosen.isNotEmpty)
           SwitchListTile(
@@ -415,6 +424,22 @@ String _boxPath(Shape s, Rect r) {
       '${arc(b.tlRadiusX, b.left + b.tlRadiusX, b.top)}Z';
 }
 
+/// A combined shape with its real curves.
+String _comboPath(Shape s) {
+  final d = StringBuffer();
+  String at(Offset p) =>
+      '${p.dx.toStringAsFixed(3)} ${p.dy.toStringAsFixed(3)}';
+  for (final ring in comboCurves(s)) {
+    if (ring.isEmpty) continue;
+    d.write('M ${at(ring.first[0])} ');
+    for (final c in ring) {
+      d.write('C ${at(c[1])} ${at(c[2])} ${at(c[3])} ');
+    }
+    d.write('Z ');
+  }
+  return d.toString();
+}
+
 String _outline(ui.Path path) {
   final d = StringBuffer();
   for (final part in path.computeMetrics()) {
@@ -429,7 +454,7 @@ String _outline(ui.Path path) {
   return d.toString();
 }
 
-const _fontFiles = {
+const fontFiles = {
   'HindSiliguri': ['HindSiliguri-Regular.ttf', 'HindSiliguri-Bold.ttf'],
   'NotoSansBengali': ['NotoSansBengali-Regular.ttf'],
   'Galada': ['Galada-Regular.ttf'],
@@ -467,7 +492,7 @@ Future<String> _fontStyles(Doc d) async {
   for (final family in used) {
     final mine = myFonts[family];
     if (mine != null) face(family, mine, 'normal', 'normal');
-    for (final file in _fontFiles[family] ?? const <String>[]) {
+    for (final file in fontFiles[family] ?? const <String>[]) {
       final bytes = await rootBundle.load('fonts/$file');
       face(
           family,
@@ -626,7 +651,7 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
         (s.profile > 0 || (s.side != 0 && !s.isLine)) &&
         const ['rect', 'oval', 'poly', 'pen', 'line', 'pencil', 'combo']
             .contains(s.type)) {
-      final d = _outline(s.path);
+      final d = s.type == 'combo' ? _comboPath(s) : _outline(s.path);
       if (!s.isLine) {
         out.write('<path d="$d" fill-rule="evenodd" $fill/>');
       }
@@ -657,7 +682,7 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
     } else if (s.type == 'pen') {
       out.write('<path d="${_curves(s)}" fill-rule="evenodd" $paint/>');
     } else if (s.type == 'combo') {
-      out.write('<path d="${_outline(s.path)}" fill-rule="evenodd" $paint/>');
+      out.write('<path d="${_comboPath(s)}" fill-rule="evenodd" $paint/>');
     } else {
       final tag = s.type == 'poly' ? 'polygon' : 'polyline';
       final points = s.points.map((p) => '${p.dx},${p.dy}').join(' ');

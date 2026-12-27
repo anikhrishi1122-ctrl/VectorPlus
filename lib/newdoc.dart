@@ -26,7 +26,7 @@ class _NewDocScreenState extends State<NewDocScreen> {
   late final wBox = TextEditingController(text: show(w));
   late final hBox = TextEditingController(text: show(h));
 
-  static const smallest = 16.0, largest = 4096.0;
+  static const smallest = 16.0, largest = 16000.0;
 
   double get per => sizeUnits[unit].$2;
   String get suffix => sizeUnits[unit].$1;

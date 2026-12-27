@@ -1,12 +1,16 @@
 // OUTLINE FILE V3: turn a text into editable curves.
 // The text is first drawn exactly as the app shows it (so joined Bangla
 // letters stay correct), then the edges of that drawing become curves.
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'editor.dart';
+import 'export.dart' show fontFiles;
+import 'fontfile.dart';
 import 'textfx.dart';
 
 typedef _Anchor = ({Offset p, Offset i, Offset o});
@@ -360,6 +364,111 @@ List<_Anchor> _smooth(List<Offset> raw) {
   );
 }
 
+// ---------- exact letters from the font file ----------
+
+final _fonts = <String, FontFile?>{};
+
+Future<FontFile?> _fontFor(Shape s) async {
+  // the phone's own font cannot be read; Pacifico swaps letter forms
+  if (s.font.isEmpty || s.font == 'Pacifico') return null;
+  final files = fontFiles[s.font] ?? const <String>[];
+  String? file;
+  for (final f in files) {
+    if (f.contains('-Bold') == s.bold && f.contains('-Italic') == s.italic) {
+      file = f;
+    }
+  }
+  final mine = myFonts[s.font];
+  // a variable font (one file) still has its ordinary weight
+  if (file == null && !s.bold && !s.italic && files.isNotEmpty) {
+    file = files.first;
+  }
+  if (file == null && (mine == null || s.bold || s.italic)) return null;
+  final key = file ?? 'mine:${s.font}:${mine!.length}';
+  if (!_fonts.containsKey(key)) {
+    final Uint8List bytes;
+    if (file == null) {
+      bytes = base64Decode(mine!);
+    } else {
+      final data = await rootBundle.load('fonts/$file');
+      bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    }
+    _fonts[key] = FontFile.read(bytes);
+  }
+  final font = _fonts[key];
+  if (font?.weight != null && font!.weight != (s.bold ? 700 : 400)) return null;
+  return font;
+}
+
+/// English letters and all digits need no joining, so the font's own curves
+/// can be used. Null means: trace the drawing instead (Bangla and others).
+Future<List<_Piece>?> _exact(Shape s) async {
+  if (s.bent || s.deco.warp != 0) return null;
+  final simple = s.text.runes.every((r) =>
+      r == 10 ||
+      (r >= 32 && r < 0x250) ||
+      (r >= 0x2010 && r <= 0x2027) ||
+      (r >= 0x09E6 && r <= 0x09F3));
+  // these pairs are drawn as one joined letter
+  if (!simple || RegExp('f[filj]').hasMatch(s.text)) return null;
+  final font = await _fontFor(s);
+  if (font == null) return null;
+  final painter = s.textPainter;
+  final lines = painter.computeLineMetrics();
+  final scale = s.size / font.unitsPerEm;
+  final out = <_Piece>[];
+  var i = 0, word = -1;
+  var inWord = false;
+  for (final letter in lettersOf(s.text)) {
+    final from = i;
+    i += letter.length;
+    final blank = letter.trim().isEmpty;
+    if (!blank && !inWord) word++;
+    inWord = !blank;
+    if (blank) continue;
+    // letters with separate accent marks are left to the tracing
+    if (letter.runes.length != 1) return null;
+    final glyph = font.glyphOf(letter.runes.first);
+    final boxes = painter.getBoxesForSelection(
+        TextSelection(baseOffset: from, extentOffset: i));
+    if (glyph == 0 || boxes.isEmpty || lines.isEmpty) return null;
+    final box = boxes.first.toRect();
+    final line = lines.firstWhere(
+        (l) => box.center.dy < l.baseline + l.descent,
+        orElse: () => lines.last);
+    final gap = s.spacing + (s.fx.kern[_letterNumber(s.text, from)] ?? 0);
+    final start = s.points[0] + Offset(box.left + gap / 2, line.baseline);
+    Offset place(Offset p) => start + Offset(p.dx, -p.dy) * scale;
+    final rings = <List<_Anchor>>[];
+    for (var ring in font.glyph(glyph)) {
+      if (ring.isEmpty) continue;
+      // a shape needs three points so that it can be edited
+      while (ring.length < 3) {
+        ring = [
+          for (final c in ring)
+            for (final h in _halves((c[0], c[1], c[2], c[3])))
+              [h.$1, h.$2, h.$3, h.$4]
+        ];
+      }
+      rings.add([
+        for (var n = 0; n < ring.length; n++)
+          (
+            p: place(ring[n][0]),
+            i: place(ring[(n - 1 + ring.length) % ring.length][2]),
+            o: place(ring[n][1])
+          )
+      ]);
+    }
+    if (rings.isNotEmpty) {
+      out.add(_Piece(rings, s.fx.words[word] ?? s.color.toARGB32()));
+    }
+  }
+  return out.isEmpty ? null : out;
+}
+
+int _letterNumber(String text, int at) =>
+    lettersOf(text.substring(0, at)).length;
+
 // ---------- text to shapes ----------
 
 /// Returns the new shapes, back layer first. Empty when nothing was found.
@@ -382,69 +491,74 @@ Future<List<Shape>> outlineText(Shape s, int group) async {
       fx: TextFx(words: wordColours, kern: s.fx.kern),
       deco: s.deco.copy(pattern: 0));
 
-  final box = plain.box;
-  final area = box.inflate(s.size * 0.6 +
-      (s.deco.warp != 0 || s.bent ? box.longestSide * 0.4 : 0));
-  // big letters in the drawing give smooth curves; keep memory small
-  var k = 260 / s.size;
-  k = math.min(k, 3000 / area.longestSide);
-  k = math.min(k, math.sqrt(4000000 / (area.width * area.height)));
-  final width = (area.width * k).ceil(), height = (area.height * k).ceil();
+  Future<List<_Piece>> traced() async {
+    final box = plain.box;
+    final area = box.inflate(s.size * 0.6 +
+        (s.deco.warp != 0 || s.bent ? box.longestSide * 0.4 : 0));
+    // big letters in the drawing give smooth curves; keep memory small
+    var k = 260 / s.size;
+    k = math.min(k, 3000 / area.longestSide);
+    k = math.min(k, math.sqrt(4000000 / (area.width * area.height)));
+    final width = (area.width * k).ceil(), height = (area.height * k).ceil();
 
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  canvas.scale(k);
-  canvas.translate(-area.left, -area.top);
-  ArtPainter(const [], -1).drawShape(canvas, plain);
-  final picture = recorder.endRecording();
-  final image = await picture.toImage(width, height);
-  final data =
-      await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-  image.dispose();
-  picture.dispose();
-  if (data == null) return [];
-  final rgba = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.scale(k);
+    canvas.translate(-area.left, -area.top);
+    ArtPainter(const [], -1).drawShape(canvas, plain);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(width, height);
+    final data =
+        await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    image.dispose();
+    picture.dispose();
+    if (data == null) return <_Piece>[];
+    final rgba = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
 
-  // the slow part runs in the background, so the screen stays alive
-  final (outers, rings) = await compute(_trace, (rgba, width, height));
+    // the slow part runs in the background, so the screen stays alive
+    final (outers, rings) = await compute(_trace, (rgba, width, height));
 
-  /// The colour of the drawing next to this edge (for coloured words).
-  int colourAt(List<Offset> loop) {
-    final choices = {plain.color.toARGB32(), ...wordColours.values};
-    if (choices.length == 1) return s.color.toARGB32();
-    final votes = <int, int>{};
-    for (var i = 0; i < loop.length; i += math.max(1, loop.length ~/ 40)) {
-      final x = loop[i].dx.floor() - 1, y = loop[i].dy.floor() - 1;
-      for (final (dx, dy) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
-        final px = x + dx, py = y + dy;
-        if (px < 0 || py < 0 || px >= width || py >= height) continue;
-        final o = (py * width + px) * 4;
-        if (rgba[o + 3] < 200) continue;
-        int far(int c) =>
-            (((c >> 16) & 255) - rgba[o]).abs() +
-            (((c >> 8) & 255) - rgba[o + 1]).abs() +
-            ((c & 255) - rgba[o + 2]).abs();
-        final near = choices.reduce((a, b) => far(a) <= far(b) ? a : b);
-        votes[near] = (votes[near] ?? 0) + 1;
+    /// The colour of the drawing next to this edge (for coloured words).
+    int colourAt(List<Offset> loop) {
+      final choices = {plain.color.toARGB32(), ...wordColours.values};
+      if (choices.length == 1) return s.color.toARGB32();
+      final votes = <int, int>{};
+      for (var i = 0; i < loop.length; i += math.max(1, loop.length ~/ 40)) {
+        final x = loop[i].dx.floor() - 1, y = loop[i].dy.floor() - 1;
+        for (final (dx, dy) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
+          final px = x + dx, py = y + dy;
+          if (px < 0 || py < 0 || px >= width || py >= height) continue;
+          final o = (py * width + px) * 4;
+          if (rgba[o + 3] < 200) continue;
+          int far(int c) =>
+              (((c >> 16) & 255) - rgba[o]).abs() +
+              (((c >> 8) & 255) - rgba[o + 1]).abs() +
+              ((c & 255) - rgba[o + 2]).abs();
+          final near = choices.reduce((a, b) => far(a) <= far(b) ? a : b);
+          votes[near] = (votes[near] ?? 0) + 1;
+        }
       }
+      if (votes.isEmpty) return s.color.toARGB32();
+      final won = votes.keys.reduce((a, b) => votes[a]! >= votes[b]! ? a : b);
+      return won == plain.color.toARGB32() ? s.color.toARGB32() : won;
     }
-    if (votes.isEmpty) return s.color.toARGB32();
-    final won = votes.keys.reduce((a, b) => votes[a]! >= votes[b]! ? a : b);
-    return won == plain.color.toARGB32() ? s.color.toARGB32() : won;
+
+    // drawing pixels back to page places
+    Offset place(Offset p) => area.topLeft + (p - const Offset(0.5, 0.5)) / k;
+    return [
+      for (var i = 0; i < outers.length; i++)
+        _Piece([
+          for (final ring in rings[i])
+            [
+              for (final a in ring)
+                (p: place(a.p), i: place(a.i), o: place(a.o))
+            ]
+        ], colourAt(outers[i]))
+    ];
   }
 
-  // drawing pixels back to page places
-  Offset place(Offset p) => area.topLeft + (p - const Offset(0.5, 0.5)) / k;
-  var pieces = [
-    for (var i = 0; i < outers.length; i++)
-      _Piece([
-        for (final ring in rings[i])
-          [
-            for (final a in ring)
-              (p: place(a.p), i: place(a.i), o: place(a.o))
-          ]
-      ], colourAt(outers[i]))
-  ];
+  var pieces =
+      (s.color2 == null ? await _exact(plain) : null) ?? await traced();
   if (pieces.isEmpty) return [];
   // one gradient over the whole text needs one single shape
   if (s.color2 != null && wordColours.isEmpty) {

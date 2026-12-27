@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'editor.dart';
+import 'lang.dart';
+import 'vecread.dart';
 
 final _num = RegExp(r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?');
 List<double> _nums(String? s) =>
@@ -412,12 +414,94 @@ Map<String, String> _css(String? text) => {
           part.split(':')[0].trim(): part.split(':')[1].trim()
     };
 
+/// What could not be brought in with the last file.
+String importNote = '';
+
+/// PDF, AI and EPS drawings become Pen shapes with their real curves.
+List<Shape> _fromVector(Uint8List bytes, double width, double height) {
+  final drawing = readVector(bytes);
+  final lost = [
+    if (drawing.texts > 0)
+      both('text (convert it to outlines first)', 'লেখা (আগে outline করে নিন)'),
+    if (drawing.pictures > 0) both('photos or effects', 'ছবি বা ইফেক্ট'),
+  ];
+  if (lost.isNotEmpty) {
+    importNote = '${both('Not imported', 'আসেনি')}: ${lost.join(', ')}';
+  }
+  final points = [
+    for (final p in drawing.paths)
+      for (final s in p.subs) ...[s.start, for (final c in s.curves) ...c]
+  ];
+  if (points.isEmpty) return [];
+  var all = Rect.fromPoints(points.first, points.first);
+  for (final p in points) {
+    all = Rect.fromLTRB(math.min(all.left, p.dx), math.min(all.top, p.dy),
+        math.max(all.right, p.dx), math.max(all.bottom, p.dy));
+  }
+  if (all.longestSide <= 0) return [];
+  final k = math.min(width, height) * 0.8 / all.longestSide;
+  final move = Offset(width / 2, height / 2) - all.center * k;
+  Offset at(Offset p) => p * k + move;
+
+  /// Anchor, handle in, handle out for every point of one subpath.
+  List<Offset> anchors(Sub s, bool closed) {
+    final out = <Offset>[at(s.start), at(s.start), at(s.start)];
+    for (final c in s.curves) {
+      out[out.length - 1] = at(c[0]);
+      out.addAll([at(c[2]), at(c[1]), at(c[2])]);
+    }
+    // a closed edge that ends on its start needs that point only once
+    if (closed && out.length > 6 && (out[out.length - 3] - out[0]).distance < 0.01) {
+      out[1] = out[out.length - 2];
+      out.removeRange(out.length - 3, out.length);
+    }
+    return out;
+  }
+
+  final made = <Shape>[];
+  const none = Color(0x00000000);
+  Shape pen(List<Sub> subs, bool closed, Color fill, Color stroke,
+      double line) {
+    final list = <Offset>[];
+    final breaks = <int>[];
+    for (final s in subs) {
+      if (list.isNotEmpty) breaks.add(list.length ~/ 3);
+      list.addAll(anchors(s, closed));
+    }
+    return Shape('pen', list, fill,
+        closed: closed, breaks: breaks, stroke: stroke, width: line);
+  }
+
+  for (final p in drawing.paths) {
+    final fill = p.fill == null
+        ? none
+        : Color(0xFF000000 | p.fill!).withValues(alpha: p.fillAlpha);
+    final stroke = p.stroke == null
+        ? none
+        : Color(0xFF000000 | p.stroke!).withValues(alpha: p.strokeAlpha);
+    final line = p.stroke == null ? 0.0 : p.width * k;
+    final shut = p.subs.every((s) => s.closed);
+    if (p.fill != null) {
+      made.add(pen(p.subs, true, fill, stroke, shut ? line : 0));
+    }
+    if (p.stroke != null && (p.fill == null || !shut)) {
+      for (final s in p.subs) {
+        made.add(pen([s], s.closed, none, stroke, line));
+      }
+    }
+  }
+  return made;
+}
+
 /// Returns null when no file was picked.
 Future<List<Shape>?> importSvg(double width, double height) async {
+  importNote = '';
   final file = await openFile();
   if (file == null) return null;
+  final bytes = await file.readAsBytes();
+  if (looksLikeVector(bytes)) return _fromVector(bytes, width, height);
   final text = utf8
-      .decode(await file.readAsBytes(), allowMalformed: true)
+      .decode(bytes, allowMalformed: true)
       .replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
   final classes = <String, Map<String, String>>{};
   for (final r in RegExp(r'([^{}<>]+)\{([^}]*)\}').allMatches(text)) {

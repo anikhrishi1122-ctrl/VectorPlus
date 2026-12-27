@@ -2809,13 +2809,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final made = await importSvg(widget.width, widget.height);
       if (made == null || !mounted) return;
       if (made.isEmpty) {
-        message('No shapes found in this file');
+        message(importNote.isEmpty ? 'No shapes found in this file' : importNote);
         return;
       }
       final group = newGroup();
       change([...shapes, for (final x in made) x.copy(group: group)]);
+      if (importNote.isNotEmpty) message(importNote);
     } catch (_) {
-      if (mounted) message('This SVG file could not be opened');
+      if (mounted) {
+        message(both('This file could not be opened', 'এই ফাইলটি খোলা গেল না'));
+      }
     }
   }
 
@@ -4808,7 +4811,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
         (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
-        (Icons.file_open_outlined, 'SVG file', bringSvg, false),
+        (Icons.file_open_outlined, 'SVG / AI / PDF / EPS', bringSvg, false),
       ]);
 
   void combineMenu() {

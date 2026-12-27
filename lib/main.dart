@@ -608,7 +608,7 @@ Future<void> showGuide(BuildContext context) => showDialog<void>(
     );
 
 double toSize(String v) =>
-    (int.tryParse(v) ?? 1080).clamp(16, 4096).toDouble();
+    (int.tryParse(v) ?? 1080).clamp(16, 16000).toDouble();
 
 Future<bool> sizeDialog(BuildContext context, String title, String w, String h,
     void Function(String, String) done) async {
