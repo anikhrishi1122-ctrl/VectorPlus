@@ -1,7 +1,10 @@
-// TABLE FILE V3: a table made of ordinary boxes and texts.
+// TABLE FILE V4: a table made of ordinary boxes and texts.
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'editor.dart';
+import 'formula.dart';
+import 'lang.dart';
+import 'look.dart';
 import 'paint.dart';
 import 'tabletemplates.dart';
 
@@ -9,11 +12,18 @@ import 'tabletemplates.dart';
 typedef TableResult = ({List<Shape>? next, Set<int> picked});
 
 // every cell is found again by its layer name: tb<id> <row> <col> <b or t>
-final _cell = RegExp(r'^tb(\d+) (\d+) (\d+) ([bt])$');
+final _cell = RegExp(r'^tb(\d+) (\d+) (\d+) ([bt])(?: (=.*))?$');
 
 class _Cell {
-  _Cell(this.text, this.fill, this.ink, this.align, [this.box, this.label]);
-  String text;
+  _Cell(this._text, this.fill, this.ink, this.align, [this.box, this.label]);
+  String _text;
+  String? formula; // starts with =
+  String get text => _text;
+  set text(String v) {
+    formula = v.startsWith('=') ? v : null;
+    _text = v;
+  }
+
   int fill, ink, align; // align: 0 left, 1 centre, 2 right
   final Shape? box, label; // the old shapes, so that their effects stay
   late bool bold = label?.bold ?? false;
@@ -61,6 +71,13 @@ Future<TableResult?> tableFlow(
       found[(int.parse(m[2]!), int.parse(m[3]!), m[4]!)] = i;
     }
   }
+  final saved = <(int, int), String>{}; // formulas of the old table
+  for (final s in shapes) {
+    final m = _cell.firstMatch(s.name);
+    if (m != null && m[1] == id && m[5] != null) {
+      saved[(int.parse(m[2]!), int.parse(m[3]!))] = m[5]!;
+    }
+  }
   final grid = <List<_Cell>>[];
   var widths = <double>[];
   late Rect area;
@@ -95,7 +112,8 @@ Future<TableResult?> tableFlow(
                 label?.color.toARGB32() ?? 0xFF1E1E22,
                 align,
                 box,
-                label);
+                label)
+              ..formula = saved[(r, c)];
           }()
       ]);
     }
@@ -119,7 +137,7 @@ Future<TableResult?> tableFlow(
       grid.add([
         for (final (k, t) in start.rows[r].indexed)
           _Cell(
-              t,
+              '',
               head
                   ? 0xFF1F4E79
                   : sum
@@ -129,6 +147,7 @@ Future<TableResult?> tableFlow(
                   ? 0xFFFFFFFF
                   : (start.red.contains(k) ? 0xFFD7263D : 0xFF1E1E22),
               1)
+            ..text = t
             ..bold = head || sum
       ]);
     }
@@ -136,7 +155,10 @@ Future<TableResult?> tableFlow(
       for (var k = 0; k < start.rows.first.length; k++)
         start.equal
             ? 10.0
-            : (start.rows.map((l) => l[k].length).reduce(math.max) + 3.0)
+            : (start.rows
+                        .map((l) => l[k].startsWith('=') ? 6 : l[k].length)
+                        .reduce(math.max) +
+                    3.0)
                 .clamp(3.0, 40.0)
     ];
     final w = pageW * 0.9;
@@ -160,7 +182,19 @@ Future<TableResult?> tableFlow(
   final first = old.isEmpty ? shapes.length : old.reduce(math.min);
   final places = <(int, int), List<int>>{}; // cell -> places in the new list
 
+  void recalc() {
+    for (var r = 0; r < grid.length; r++) {
+      for (var c = 0; c < grid[r].length; c++) {
+        if (grid[r][c].formula == null) continue;
+        grid[r][c]._text = evaluate(r, c, (i, k) => grid[i][k].text,
+            (i, k) => grid[i][k].formula, grid.length, widths.length,
+            bangla: look.bangla);
+      }
+    }
+  }
+
   List<Shape> build() {
+    recalc();
     places.clear();
     final made = <Shape>[];
     final total = widths.reduce((a, b) => a + b);
@@ -174,7 +208,9 @@ Future<TableResult?> tableFlow(
             Shape('rect', corners, Color(cell.fill),
                 stroke: const Color(0xFF8A8F98), width: 2);
         places[(r, c)] = [first + made.length];
-        made.add(box.copy(name: 'tb$tag $r $c b', group: g));
+        made.add(box.copy(name: cell.formula == null
+                ? 'tb$tag $r $c b'
+                : 'tb$tag $r $c b ${cell.formula!.replaceAll('\n', '')}', group: g));
         if (cell.text.isNotEmpty) {
           var s = (cell.label ??
                   Shape('text', [Offset(x, y)], Color(cell.ink))
@@ -250,24 +286,52 @@ Future<TableResult?> tableFlow(
       .replaceAll(',', ''));
 
   /// Rows below the header change places; the colours of the rows stay put.
+  /// Total rows (a formula over several rows) stay where they are.
   void sort(bool up) {
+    final many = RegExp(r'[A-J](\d+):[A-J](\d+)', caseSensitive: false);
+    bool total(List<_Cell> line) => line.any((c) => many
+        .allMatches(latinDigits(c.formula ?? ''))
+        .any((m) => m[1] != m[2]));
+    final places = [
+      for (var r = 1; r < grid.length; r++)
+        if (!total(grid[r])) r
+    ];
     final body = [
-      for (final line in grid.skip(1))
-        [for (final c in line) (c.text, c.bold, c.align)]
+      for (final r in places)
+        (
+          from: r,
+          cells: [
+            for (final c in grid[r]) (c.text, c.formula, c.bold, c.align)
+          ]
+        )
     ];
     body.sort((a, b) {
-      final x = a[col].$1, y = b[col].$1;
+      final x = a.cells[col].$1, y = b.cells[col].$1;
       final n = number(x), m = number(y);
       final order = n != null && m != null ? n.compareTo(m) : x.compareTo(y);
       return up ? order : -order;
     });
-    for (var r = 1; r < grid.length; r++) {
+    for (var n = 0; n < places.length; n++) {
+      final r = places[n], from = body[n].from;
       for (var k = 0; k < widths.length; k++) {
-        final v = body[r - 1][k];
+        final v = body[n].cells[k];
+        final f = v.$2;
         grid[r][k]
-          ..text = v.$1
-          ..bold = v.$2
-          ..align = v.$3;
+          ..text = f == null
+              ? v.$1
+              : moveRefs(f, (i) => i == from ? r : i, (i) => i)
+          ..bold = v.$3
+          ..align = v.$4;
+      }
+    }
+  }
+
+  /// Keeps formulas pointing at the same cells after rows or columns move.
+  void repoint(int? Function(int) r, int? Function(int) c) {
+    for (final line in grid) {
+      for (final cell in line) {
+        final f = cell.formula;
+        if (f != null) cell.formula = moveRefs(f, r, c);
       }
     }
   }
@@ -383,12 +447,18 @@ Future<TableResult?> tableFlow(
           ]);
 
       void swapRows(int to) {
+        final from = row;
+        int at(int i) => i == from ? to : (i == to ? from : i);
+        repoint(at, (i) => i);
         final line = grid.removeAt(row);
         grid.insert(to, line);
         row = to;
       }
 
       void swapColumns(int to) {
+        final from = col;
+        int at(int i) => i == from ? to : (i == to ? from : i);
+        repoint((i) => i, at);
         for (final line in grid) {
           line.insert(to, line.removeAt(col));
         }
@@ -449,6 +519,33 @@ Future<TableResult?> tableFlow(
       }
 
       final cell = grid[row][col];
+      bool numeric(_Cell x) =>
+          x.text.isEmpty || x.text == '–' || number(x.text) != null;
+      // the run of number cells just above, or just to the left
+      var top = row;
+      while (top > 1 && numeric(grid[top - 1][col])) {
+        top--;
+      }
+      var left = col;
+      final serial =
+          const ['ক্রম', 'রোল', 'No.'].contains(grid[0][0].text) ? 1 : 0;
+      while (left > serial && numeric(grid[row][left - 1])) {
+        left--;
+      }
+      final up = top < row
+          ? '${cellName(top, col)}:${cellName(row - 1, col)}'
+          : null;
+      final side = left < col
+          ? '${cellName(row, left)}:${cellName(row, col - 1)}'
+          : null;
+      // copies this formula into the cells below, stopping before a total
+      void fillDown() {
+        final f = cell.formula!;
+        for (var r = row + 1; r < grid.length; r++) {
+          if (grid[r][col].formula?.contains(':') ?? false) break;
+          grid[r][col].text = moveRefs(f, (i) => i + r - row, (i) => i);
+        }
+      }
       final media = MediaQuery.of(c);
       final height = math.min(media.size.height * 0.4,
           media.size.height - media.viewInsets.bottom - 120);
@@ -500,14 +597,50 @@ Future<TableResult?> tableFlow(
                     if (tab == 0) ...[
                       TextFormField(
                           key: ValueKey('$row $col $turn'),
-                          initialValue: cell.text,
+                          initialValue: cell.formula ?? cell.text,
                           textInputAction: TextInputAction.next,
                           onChanged: (v) => update(() => cell.text = v),
                           onFieldSubmitted: (_) => step(1),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                               isDense: true,
                               filled: true,
-                              hintText: 'Cell text')),
+                              prefixText: '${cellName(row, col)}  ',
+                              helperText: cell.formula == null
+                                  ? null
+                                  : '= ${cell.text}',
+                              hintText: both('Text, or =B2*C2',
+                                  'লেখা, অথবা =B2*C2'))),
+                      card(both('fx Formula', 'fx ফর্মুলা'), [
+                        Row(children: [
+                          tile(
+                              Icons.functions,
+                              both('Sum up', 'উপরের যোগ'),
+                              up == null
+                                  ? null
+                                  : () => cell.text = '=SUM($up)'),
+                          tile(
+                              Icons.arrow_right_alt,
+                              both('Sum left', 'বামের যোগ'),
+                              side == null
+                                  ? null
+                                  : () => cell.text = '=SUM($side)'),
+                          tile(Icons.percent, both('Average', 'গড়'),
+                              up == null ? null : () => cell.text = '=AVG($up)'),
+                          tile(
+                              Icons.close,
+                              both('Multiply', 'গুণ'),
+                              col < 2
+                                  ? null
+                                  : () => cell.text =
+                                      '=${cellName(row, col - 2)}*${cellName(row, col - 1)}'),
+                          tile(
+                              Icons.vertical_align_bottom,
+                              both('Fill down', 'নিচে ভরাট'),
+                              cell.formula == null || row >= grid.length - 1
+                                  ? null
+                                  : fillDown),
+                        ]),
+                      ]),
                       const SizedBox(height: 8),
                       SegmentedButton<int>(
                           showSelectedIcon: false,
@@ -579,12 +712,23 @@ Future<TableResult?> tableFlow(
                               'Insert',
                               grid.length >= 30
                                   ? null
-                                  : () => grid.insert(++row, [
-                                        for (final x in grid[row - 1])
-                                          x.blank()
-                                      ])),
+                                  : () {
+                                      final n = row + 1;
+                                      repoint((i) => i >= n ? i + 1 : i,
+                                          (i) => i);
+                                      grid.insert(n, [
+                                        for (final x in grid[row]) x.blank()
+                                      ]);
+                                      row = n;
+                                    }),
                           tile(Icons.delete_outline, 'Delete',
                               grid.length <= 1 ? null : () {
+                            final gone = row;
+                            repoint(
+                                (i) => i == gone
+                                    ? null
+                                    : (i > gone ? i - 1 : i),
+                                (i) => i);
                             grid.removeAt(row);
                             row = math.min(row, grid.length - 1);
                           }),
@@ -606,6 +750,9 @@ Future<TableResult?> tableFlow(
                               widths.length >= 10
                                   ? null
                                   : () {
+                                      final n = col + 1;
+                                      repoint((i) => i,
+                                          (i) => i >= n ? i + 1 : i);
                                       for (final line in grid) {
                                         line.insert(
                                             col + 1, line[col].blank());
@@ -615,6 +762,12 @@ Future<TableResult?> tableFlow(
                                     }),
                           tile(Icons.delete_outline, 'Delete',
                               widths.length <= 1 ? null : () {
+                            final gone = col;
+                            repoint(
+                                (i) => i,
+                                (i) => i == gone
+                                    ? null
+                                    : (i > gone ? i - 1 : i));
                             for (final line in grid) {
                               line.removeAt(col);
                             }
