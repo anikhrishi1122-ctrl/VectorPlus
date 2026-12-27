@@ -56,6 +56,9 @@ void applyBars() {
       _hidden ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
 }
 
+/// 3 mm of bleed, in design pixels (300 to an inch).
+const bleedPx = 3 * 300 / 25.4;
+
 class Look {
   int theme = 0;
   int accentValue = accents.first;
@@ -68,7 +71,7 @@ class Look {
   int unit = 0; // index in sizeUnits
   bool immersive = false;
   bool marks = false; // bleed and crop marks in PDF
-  List<String> quick = ['eye', 'lock']; // the two buttons of the top bar
+  List<String> quick = ['opacity', 'eye', 'lock']; // top bar buttons
 
   Color get accent => Color(accentValue);
   Color get page => Color(appThemes[theme].$2);
@@ -108,7 +111,7 @@ class Look {
       immersive = j['immersive'] == true;
       marks = j['marks'] == true;
       final q = j['quick'];
-      if (q is List && q.length == 2) quick = [for (final v in q) '$v'];
+      if (q is List && q.length == 3) quick = [for (final v in q) '$v'];
     } catch (_) {
       // keep the normal settings
     }

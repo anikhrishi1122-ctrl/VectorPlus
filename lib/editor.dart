@@ -2409,6 +2409,50 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
   }
 
+  /// Every line a corner can stick to, across (x) or down (y).
+  List<double> snapLines(bool across, Set<int> skip) {
+    final end = across ? widget.width : widget.height;
+    return [
+      0,
+      end / 2,
+      end,
+      if (look.marks) ...[-bleedPx, end + bleedPx],
+      if (ruler) ...(across ? vGuides : hGuides),
+      if (grid)
+        for (var v = cell; v < end; v += cell) v,
+      for (var i = 0; i < before.length; i++)
+        if (!before[i].hidden && !skip.contains(i)) ...[
+          if (across) ...[
+            before[i].visual.left,
+            before[i].visual.center.dx,
+            before[i].visual.right
+          ] else ...[
+            before[i].visual.top,
+            before[i].visual.center.dy,
+            before[i].visual.bottom
+          ]
+        ]
+    ];
+  }
+
+  /// For resizing in proportion: moves [f] so that the dragged corner lands
+  /// on the nearest line, across or down.
+  double snapFactor(double f, Offset anchor, Offset corner) {
+    final at = anchor + (corner - anchor) * f;
+    final (dx, x) = snapTo([at.dx], snapLines(true, picked));
+    final (dy, y) = snapTo([at.dy], snapLines(false, picked));
+    final wide = corner.dx - anchor.dx, high = corner.dy - anchor.dy;
+    if (x != null && wide.abs() >= 1 && (y == null || dx.abs() <= dy.abs())) {
+      guideX = x;
+      return math.max(0.05, (x - anchor.dx) / wide);
+    }
+    if (y != null && high.abs() >= 1) {
+      guideY = y;
+      return math.max(0.05, (y - anchor.dy) / high);
+    }
+    return f;
+  }
+
   void resize(Offset p) {
     final list = before;
     final single = picked.length == 1;
@@ -2426,18 +2470,36 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final corners = _corners(r);
     final corner = corners[handle];
     final anchor = alt ? r.center : corners[(handle + 2) % 4];
-    final local = turn(p, r.center, -a);
+    var local = turn(p, r.center, -a);
+    guideX = guideY = null;
+    final straight = a.abs() < 0.001;
+    final keep = !single ||
+        shift ||
+        const ['image', 'text'].contains(list[picked.first].type);
+    if (straight && !keep) {
+      final (dx, x) = snapTo([local.dx], snapLines(true, picked));
+      final (dy, y) = snapTo([local.dy], snapLines(false, picked));
+      guideX = x;
+      guideY = y;
+      local += Offset(dx, dy);
+    }
     double factor(double now, double was) =>
         was.abs() < 1 ? 1 : math.max(0.05, now / was);
     var sx = factor(local.dx - anchor.dx, corner.dx - anchor.dx);
     var sy = factor(local.dy - anchor.dy, corner.dy - anchor.dy);
-    if (shift || (single && list[picked.first].type == 'image')) {
+    if (keep && single) {
       sx = sy = math.max(sx, sy);
+      if (straight) sx = sy = snapFactor(sx, anchor, corner);
     }
     shapes = [...list];
     if (!single) {
-      final f = math.max(0.05,
-          (local - anchor).distance / math.max(1, (corner - anchor).distance));
+      final f = snapFactor(
+          math.max(
+              0.05,
+              (local - anchor).distance /
+                  math.max(1, (corner - anchor).distance)),
+          anchor,
+          corner);
       for (final i in picked) {
         final s = list[i];
         final c = s.box.center;
@@ -2567,7 +2629,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
           : [start, p];
       shapes = [...before, make(p).copy(points: points)];
     } else {
-      shapes = [...before, make(p)];
+      final none = <int>{};
+      // both corners of a new shape stick to the page and to other shapes
+      final (sdx, _) = snapTo([start.dx], snapLines(true, none));
+      final (sdy, _) = snapTo([start.dy], snapLines(false, none));
+      start += Offset(sdx, sdy);
+      final (dx, x) = snapTo([p.dx], snapLines(true, none));
+      final (dy, y) = snapTo([p.dy], snapLines(false, none));
+      guideX = x;
+      guideY = y;
+      shapes = [...before, make(p + Offset(dx, dy))];
     }
   }
 
@@ -6653,12 +6724,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// Fill, border and border size, always visible at the top.
-  // ---------------- the two shortcuts of the top bar ----------------
+  // ---------------- the three shortcuts of the top bar ----------------
 
   static const quickNames = {
     'eye': ('Hide / show', 'লুকানো / দেখানো', Icons.visibility),
     'lock': ('Lock / unlock', 'লক / আনলক', Icons.lock_open),
     'opacity': ('Opacity', 'স্বচ্ছতা (Opacity)', Icons.opacity),
+    'nofill': ('No fill', 'ফিল ছাড়া', Icons.format_color_reset),
+    'size': ('Size', 'মাপ', Icons.straighten),
+    'center': ('Center on page', 'পেজের মাঝখানে', Icons.center_focus_strong),
     'copy': ('Duplicate', 'কপি', Icons.copy_all_outlined),
     'delete': ('Delete', 'মুছুন', Icons.delete_outline),
     'front': ('Bring to front', 'সবার সামনে', Icons.flip_to_front),
@@ -6675,6 +6749,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
       icon = Icons.visibility_off;
       on = true;
     }
+    if (id == 'nofill' &&
+        (chosen.isEmpty ? fill.a == 0 : chosen.every((x) => x.color.a == 0))) {
+      on = true;
+    }
     if (id == 'lock' && chosen.any((x) => x.locked)) {
       icon = Icons.lock;
       on = true;
@@ -6684,7 +6762,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       onTap: () => quickRun(id),
       onLongPress: () => quickChoose(slot),
       child: SizedBox(
-          width: 34,
+          width: 36,
           height: 40,
           child: Icon(icon, size: 20, color: on ? _orange : Colors.white)),
     );
@@ -6693,6 +6771,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void quickRun(String id) {
     if (id == 'opacity') {
       opacitySheet();
+      return;
+    }
+    if (id == 'nofill') {
+      noFill();
       return;
     }
     // the photo being traced is left alone
@@ -6722,6 +6804,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       edit((x) => x.copy(locked: lock));
     } else if (picked.any((i) => shapes[i].locked)) {
       message('This shape is locked');
+    } else if (id == 'size') {
+      sizeInput();
+    } else if (id == 'center') {
+      final all = frame.$1;
+      final move = Offset(widget.width / 2, widget.height / 2) - all.center;
+      edit((x) => x.shift(move));
     } else if (id == 'copy') {
       duplicate();
     } else if (id == 'delete') {
@@ -6729,6 +6817,32 @@ class _CanvasScreenState extends State<CanvasScreen> {
     } else {
       order(id == 'front' ? 2 : -2);
     }
+  }
+
+  /// One tap empties the fill, the next one fills it again.
+  void noFill() {
+    const none = Color(0x00000000);
+    if (picked.isEmpty) {
+      setState(() {
+        if (fill.a == 0) {
+          fill = const Color(0xFF2196F3);
+        } else {
+          fill = none;
+          fill2 = null;
+        }
+      });
+      return;
+    }
+    if (picked.any((i) => shapes[i].locked)) {
+      return message('This shape is locked');
+    }
+    // photos and open lines have no fill
+    bool can(Shape x) => !x.isLine && x.type != 'image';
+    final empty = picked.every((i) => !can(shapes[i]) || shapes[i].color.a == 0);
+    final back = fill.a == 0 ? const Color(0xFF2196F3) : fill;
+    edit((x) => !can(x)
+        ? x
+        : x.copy(color: empty ? back : none, noGradient: true));
   }
 
   Future<void> opacitySheet() async {
@@ -6768,8 +6882,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     selected: look.quick[slot] == e.key,
                     onSelected: (_) {
                       final next = [...look.quick];
-                      // the two buttons never do the same thing
-                      if (next[1 - slot] == e.key) next[1 - slot] = next[slot];
+                      // two buttons never do the same thing
+                      final other = next.indexOf(e.key);
+                      if (other >= 0 && other != slot) next[other] = next[slot];
                       next[slot] = e.key;
                       changeLook(() => look.quick = next);
                       Navigator.pop(c);
@@ -6794,10 +6909,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         c.withValues(alpha: c.a * (s?.opacity ?? opacity));
 
     Widget swatch(String label, Color color, bool ring, int part) => InkWell(
+          borderRadius: BorderRadius.circular(12),
           onTap: () => colorSheet(part),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7),
-            child: Row(children: [
+          child: SizedBox(
+            width: 44,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
               // the squares behind show how see-through the colour is
               ClipOval(
                 child: CustomPaint(
@@ -6815,38 +6931,32 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(label, style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: const TextStyle(fontSize: 10, color: Colors.white70)),
             ]),
           ),
         );
 
-    Widget step(IconData icon, double by) => IconButton(
-        visualDensity: VisualDensity.compact,
-        iconSize: 18,
-        icon: Icon(icon),
-        onPressed: () => setWidth(width + by));
+    Widget step(IconData icon, double by) => InkResponse(
+        radius: 20,
+        onTap: () => setWidth(width + by),
+        child: SizedBox(width: 30, height: 36, child: Icon(icon, size: 18)));
 
     return Container(
-      height: 48,
+      height: 52,
       margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
           color: _panel,
           border: Border.all(color: Colors.white12),
-          borderRadius: BorderRadius.circular(16)),
+          borderRadius: BorderRadius.circular(18)),
       child: Row(
         children: [
+          // left: how the shape looks
           swatch('Fill', s?.color ?? fill, false, 0),
           swatch('Border', s?.stroke ?? stroke, true, 1),
-          Expanded(
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(children: [quickButton(0), quickButton(1)]),
-              ),
-            ),
-          ),
+          const SizedBox(width: 4),
           Container(
             height: 36,
             decoration: BoxDecoration(
@@ -6854,10 +6964,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 borderRadius: BorderRadius.circular(18)),
             child: Row(children: [
               step(Icons.remove, -1),
-              Text(sizeText(width),
-                  style: const TextStyle(fontSize: 12)),
+              SizedBox(
+                width: 40,
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(sizeText(width),
+                        style: const TextStyle(fontSize: 12))),
+              ),
               step(Icons.add, 1),
             ]),
+          ),
+          Container(
+              width: 1,
+              height: 28,
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+              color: Colors.white24),
+          // right: the three shortcuts
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(children: [
+                for (var i = 0; i < 3; i++) quickButton(i)
+              ]),
+            ),
           ),
         ],
       ),
@@ -6953,6 +7082,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               }
               if (v == 'marks') {
                 changeLook(() => look.marks = !look.marks);
+                setState(() {});
                 message(look.marks
                     ? both('PDF will have bleed and crop marks',
                         'PDF-এ bleed ও কাটার দাগ থাকবে')
@@ -7173,9 +7303,11 @@ class _EditorPainter extends CustomPainter {
         }
       }
     }
+    if (look.marks) paintBleedPaper(canvas, page);
     ArtPainter(state.shapes, -1, background: !state.clear, kept: state.kept)
         .paint(canvas, page);
     canvas.restore();
+    if (look.marks) paintBleedMarks(canvas, page, z);
     if (state.inside != 0) {
       canvas.drawRect(
           Offset.zero & page, Paint()..color = const Color(0xAA000000));
@@ -7412,6 +7544,83 @@ class _EditorPainter extends CustomPainter {
       paintRuler(canvas, size, z, state.pan,
           state.picked.isEmpty ? null : state.frame.$1);
     }
+  }
+
+  /// What the PDF will have outside the page: white paper, and boxes that
+  /// fill the whole page go on into it.
+  void paintBleedPaper(Canvas canvas, Size page) {
+    final outer = (Offset.zero & page).inflate(bleedPx);
+    canvas.drawRect(outer, Paint()..color = Colors.white);
+    for (final s in state.shapes) {
+      if (s.hidden || s.type != 'rect' || s.angle != 0) continue;
+      final r = s.box;
+      if (r.left <= 0.5 &&
+          r.top <= 0.5 &&
+          r.right >= page.width - 0.5 &&
+          r.bottom >= page.height - 0.5) {
+        canvas.drawRect(outer, Paint()..color = s.color);
+      }
+    }
+  }
+
+  /// Red: will be cut away. Green dashes: keep words inside this.
+  void paintBleedMarks(Canvas canvas, Size page, double z) {
+    final trim = Offset.zero & page;
+    final outer = trim.inflate(bleedPx);
+    canvas.drawPath(
+        Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(outer)
+          ..addRect(trim),
+        Paint()..color = const Color(0x66FF1744));
+    final cut = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 / z
+      ..color = const Color(0xFFFF1744);
+    canvas.drawRect(trim, cut);
+    final safe = trim.deflate(math.min(bleedPx, page.shortestSide / 4));
+    final green = Paint()
+      ..strokeWidth = 1 / z
+      ..color = const Color(0xFF00C853);
+    final dash = 6 / z;
+    for (var v = safe.left; v < safe.right; v += dash * 2) {
+      final to = math.min(v + dash, safe.right);
+      for (final y in [safe.top, safe.bottom]) {
+        canvas.drawLine(Offset(v, y), Offset(to, y), green);
+      }
+    }
+    for (var v = safe.top; v < safe.bottom; v += dash * 2) {
+      final to = math.min(v + dash, safe.bottom);
+      for (final x in [safe.left, safe.right]) {
+        canvas.drawLine(Offset(x, v), Offset(x, to), green);
+      }
+    }
+    // the crop marks, as they will be printed
+    final mark = Paint()
+      ..strokeWidth = 1 / z
+      ..color = Colors.white;
+    final long = bleedPx * 18 / (3 * 72 / 25.4);
+    for (final x in [trim.left, trim.right]) {
+      for (final y in [trim.top, trim.bottom]) {
+        final dx = x == trim.left ? -1.0 : 1.0;
+        final dy = y == trim.top ? -1.0 : 1.0;
+        canvas.drawLine(Offset(x + dx * bleedPx, y),
+            Offset(x + dx * (bleedPx + long), y), mark);
+        canvas.drawLine(Offset(x, y + dy * bleedPx),
+            Offset(x, y + dy * (bleedPx + long)), mark);
+      }
+    }
+    final note = TextPainter(
+      text: TextSpan(
+          text: both('Red = cut off (3 mm)   Green = keep words inside',
+              'লাল = কাটা পড়বে (৩ মিমি)   সবুজ = লেখা ভেতরে রাখুন'),
+          style: TextStyle(
+              color: Colors.white70,
+              fontFamily: 'HindSiliguri',
+              fontSize: 11 / z)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    note.paint(canvas, Offset(0, outer.bottom + long));
   }
 
   @override
