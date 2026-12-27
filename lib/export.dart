@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:gal/gal.dart';
 import 'package:image/image.dart' as img;
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 import 'blur.dart';
@@ -14,12 +15,25 @@ import 'combo.dart';
 import 'paint.dart';
 import 'pdf.dart';
 import 'lang.dart';
+import 'look.dart';
 
 Future<void> _share(Uint8List bytes, String name, String mime) async {
   await SharePlus.instance.share(ShareParams(
     files: [XFile.fromData(bytes, mimeType: mime)],
     fileNameOverrides: [name],
   ));
+}
+
+/// [save]: opens the phone's "Save to" window; otherwise the share sheet.
+Future<String> _deliver(
+    Uint8List bytes, String name, String mime, bool save) async {
+  if (!save) {
+    await _share(bytes, name, mime);
+    return '';
+  }
+  final path = await FlutterFileDialog.saveFile(
+      params: SaveFileDialogParams(data: bytes, fileName: name));
+  return path == null ? '' : both('File saved', 'ফাইল সেভ হয়েছে');
 }
 
 Future<ui.Image> _render(Doc d, double scale, bool transparent) {
@@ -65,12 +79,14 @@ Future<void> exportJpg(Doc d, {double scale = 1, int quality = 92}) async {
 
 /// A one page PDF. [vector]: real curves (RGB or CMYK); otherwise the whole
 /// design as one sharp JPG, as before.
-Future<void> exportPdf(Doc d,
-    {bool vector = true, bool cmyk = false, bool marks = false}) async {
+Future<String> exportPdf(Doc d,
+    {bool vector = true,
+    bool cmyk = false,
+    bool marks = false,
+    bool save = false}) async {
   if (vector) {
-    await _share(await vectorPdf(d, cmyk: cmyk, marks: marks), 'VectorPlus_${d.id}.pdf',
-        'application/pdf');
-    return;
+    return _deliver(await vectorPdf(d, cmyk: cmyk, marks: marks),
+        'VectorPlus_${d.id}.pdf', 'application/pdf', save);
   }
   final image = await _render(d, 2, false);
   final jpg = await _jpg(image);
@@ -107,8 +123,8 @@ Future<void> exportPdf(Doc d,
   out.addAll('trailer\n<< /Size ${starts.length + 1} /Root 1 0 R >>\n'
           'startxref\n$table\n%%EOF'
       .codeUnits);
-  await _share(Uint8List.fromList(out), 'VectorPlus_${d.id}.pdf',
-      'application/pdf');
+  return _deliver(Uint8List.fromList(out), 'VectorPlus_${d.id}.pdf',
+      'application/pdf', save);
 }
 
 Future<String> saveToGallery(Doc d,
@@ -188,7 +204,9 @@ Future<void> exportVersions(Doc d, double scale) async {
 
 /// The export panel: kind of file, size and what to include.
 class ExportPanel extends StatefulWidget {
-  const ExportPanel(this.doc, this.chosen, this.done, {super.key});
+  const ExportPanel(this.doc, this.chosen, this.done,
+      {this.start = 'PNG', super.key});
+  final String start; // the kind of file chosen when the panel opens
   final Doc doc;
   final List<Shape> chosen;
   final void Function(String note) done;
@@ -198,14 +216,14 @@ class ExportPanel extends StatefulWidget {
 }
 
 class _ExportPanelState extends State<ExportPanel> {
-  String kind = 'PNG';
+  late String kind = widget.start;
   double times = 1;
   String width = ''; // own width in pixels
   double quality = 92;
   int fresh = 0; // empties the width box when 1x, 2x, 4x is tapped
   late bool clear = widget.doc.clear;
   bool only = false, busy = false;
-  bool vector = true, cmyk = false, marks = false; // for PDF
+  bool vector = true, cmyk = false; // for PDF
 
   /// The photo used for tracing is a guide, never part of the design.
   late final List<Shape> chosen = [
@@ -233,7 +251,7 @@ class _ExportPanelState extends State<ExportPanel> {
       final d = doc;
       final k = scaleFor(d);
       final see = clear && kind != 'JPG';
-      if (gallery) {
+      if (gallery && (kind == 'PNG' || kind == 'JPG')) {
         note = await saveToGallery(d,
             scale: k,
             transparent: see,
@@ -244,9 +262,10 @@ class _ExportPanelState extends State<ExportPanel> {
       } else if (kind == 'JPG') {
         await exportJpg(d, scale: k, quality: quality.round());
       } else if (kind == 'SVG') {
-        await exportSvg(d, background: !see);
+        note = await exportSvg(d, background: !see, save: gallery);
       } else {
-        await exportPdf(d, vector: vector, cmyk: cmyk, marks: marks);
+        note = await exportPdf(d,
+            vector: vector, cmyk: cmyk, marks: look.marks, save: gallery);
       }
     } catch (_) {
       note = 'Export failed. Try a smaller size.';
@@ -356,8 +375,10 @@ class _ExportPanelState extends State<ExportPanel> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(both('3 mm bleed and crop marks',
                     '৩ মিমি bleed ও কাটার দাগ (crop mark)')),
-                value: marks,
-                onChanged: (v) => setState(() => marks = v)),
+                value: look.marks,
+                onChanged: (v) => setState(() {
+                      changeLook(() => look.marks = v);
+                    })),
         ],
         if (chosen.isNotEmpty)
           SwitchListTile(
@@ -375,14 +396,14 @@ class _ExportPanelState extends State<ExportPanel> {
                     onPressed: () => run(false),
                     icon: const Icon(Icons.share),
                     label: Text(tr('Share')))),
-            if (picture) ...[
-              const SizedBox(width: 8),
-              Expanded(
-                  child: OutlinedButton.icon(
-                      onPressed: () => run(true),
-                      icon: const Icon(Icons.download),
-                      label: Text(tr('Gallery')))),
-            ],
+            const SizedBox(width: 8),
+            Expanded(
+                child: OutlinedButton.icon(
+                    onPressed: () => run(true),
+                    icon: const Icon(Icons.download),
+                    label: Text(picture
+                        ? tr('Gallery')
+                        : both('Save file', 'ফাইলে সেভ')))),
           ]),
       ],
     );
@@ -524,7 +545,8 @@ Future<(ui.Rect, String)> _bake(Shape s) async {
   return (area, base64Encode(data!.buffer.asUint8List()));
 }
 
-Future<void> exportSvg(Doc d, {bool background = true}) async {
+Future<String> exportSvg(Doc d,
+    {bool background = true, bool save = false}) async {
   final baked = <Shape, (ui.Rect, String)>{};
   for (final s in _everyShape(d.shapes)) {
     if (!s.hidden && s.needsBake) baked[s] = await _bake(s);
@@ -695,6 +717,6 @@ Future<void> exportSvg(Doc d, {bool background = true}) async {
 
   d.shapes.forEach(write);
   out.write('</svg>');
-  await _share(utf8.encode(out.toString()), 'VectorPlus_${d.id}.svg',
-      'image/svg+xml');
+  return _deliver(utf8.encode(out.toString()), 'VectorPlus_${d.id}.svg',
+      'image/svg+xml', save);
 }

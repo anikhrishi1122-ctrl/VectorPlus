@@ -30,6 +30,8 @@ const _bangla = {
   'No saved documents yet': 'এখনো কোনো ডিজাইন নেই',
   'Export PNG': 'PNG বের করুন',
   'Export SVG': 'SVG বের করুন',
+  'Export PDF': 'PDF বের করুন',
+  'Bleed + crop marks': 'ব্লিড ও কাটার দাগ',
   'Backup project': 'প্রজেক্ট ব্যাকআপ',
   'Rename': 'নাম দিন',
   'Duplicate': 'কপি করুন',

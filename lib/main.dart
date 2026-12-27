@@ -248,6 +248,7 @@ class _HomeScreenState extends State<HomeScreen> {
     const items = [
       ('Export PNG', Icons.image_outlined),
       ('Export SVG', Icons.polyline_outlined),
+      ('Export PDF', Icons.picture_as_pdf_outlined),
       ('Rename', Icons.drive_file_rename_outline),
       ('Duplicate', Icons.copy_all_outlined),
       ('Backup project', Icons.backup_outlined),
@@ -317,8 +318,24 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
-    if (choice == 'Export PNG') await exportPng(d, transparent: d.clear);
-    if (choice == 'Export SVG') await exportSvg(d, background: !d.clear);
+    if (choice != null && choice.startsWith('Export ') && mounted) {
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: look.panel,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (c) => SafeArea(
+          child: Padding(
+            padding:
+                EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(c).bottom),
+            child: ExportPanel(d, const [], (note) {
+              Navigator.pop(c);
+              say(note);
+            }, start: choice.substring(7)),
+          ),
+        ),
+      );
+    }
     if (choice == 'Rename') await rename(d);
     if (choice == 'Duplicate') await duplicateDoc(d);
     if (choice == 'Backup project') await backupProject(d);

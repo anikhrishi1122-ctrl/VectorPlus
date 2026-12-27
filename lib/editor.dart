@@ -2025,16 +2025,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final old = shapes;
     setState(() {
       endPath();
-      // above the background, below everything that will be drawn
-      final at = shapes.lastIndexWhere((s) => s.name == 'Background') + 1;
-      shapes = [...shapes]..insert(
-          at,
-          Shape('image', [r.topLeft, r.bottomRight], Colors.white,
-              width: 0,
-              opacity: 0.45,
-              locked: true,
-              name: 'Reference',
-              picture: picture));
+      // in front of what is there; paths drawn from now on go above it
+      shapes = [
+        ...shapes,
+        Shape('image', [r.topLeft, r.bottomRight], Colors.white,
+            width: 0,
+            opacity: 0.45,
+            locked: true,
+            name: 'Reference',
+            picture: picture)
+      ];
       picked = {};
       nodeMode = false;
       commit(old);
@@ -6653,6 +6653,133 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// Fill, border and border size, always visible at the top.
+  // ---------------- the two shortcuts of the top bar ----------------
+
+  static const quickNames = {
+    'eye': ('Hide / show', 'লুকানো / দেখানো', Icons.visibility),
+    'lock': ('Lock / unlock', 'লক / আনলক', Icons.lock_open),
+    'opacity': ('Opacity', 'স্বচ্ছতা (Opacity)', Icons.opacity),
+    'copy': ('Duplicate', 'কপি', Icons.copy_all_outlined),
+    'delete': ('Delete', 'মুছুন', Icons.delete_outline),
+    'front': ('Bring to front', 'সবার সামনে', Icons.flip_to_front),
+    'back': ('Send to back', 'সবার পেছনে', Icons.flip_to_back),
+  };
+
+  Widget quickButton(int slot) {
+    final id =
+        quickNames.containsKey(look.quick[slot]) ? look.quick[slot] : 'eye';
+    final chosen = [for (final i in picked) shapes[i]];
+    var icon = quickNames[id]!.$3;
+    var on = false;
+    if (id == 'eye' && chosen.isNotEmpty && chosen.every((x) => x.hidden)) {
+      icon = Icons.visibility_off;
+      on = true;
+    }
+    if (id == 'lock' && chosen.any((x) => x.locked)) {
+      icon = Icons.lock;
+      on = true;
+    }
+    return InkResponse(
+      radius: 22,
+      onTap: () => quickRun(id),
+      onLongPress: () => quickChoose(slot),
+      child: SizedBox(
+          width: 34,
+          height: 40,
+          child: Icon(icon, size: 20, color: on ? _orange : Colors.white)),
+    );
+  }
+
+  void quickRun(String id) {
+    if (id == 'opacity') {
+      opacitySheet();
+      return;
+    }
+    // the photo being traced is left alone
+    bool mine(Shape x) => x.name != 'Reference';
+    if (picked.isEmpty) {
+      // hidden and locked things cannot be tapped, so bring them back here
+      if (id == 'eye' && shapes.any((x) => mine(x) && x.hidden)) {
+        change([
+          for (final x in shapes) mine(x) ? x.copy(hidden: false) : x
+        ]);
+        message(both('All layers are shown', 'সব লেয়ার দেখানো হলো'));
+      } else if (id == 'lock' && shapes.any((x) => mine(x) && x.locked)) {
+        change([
+          for (final x in shapes) mine(x) ? x.copy(locked: false) : x
+        ]);
+        message(both('All layers are unlocked', 'সব লেয়ার আনলক হলো'));
+      } else {
+        message(both('Select something first', 'আগে কিছু সিলেক্ট করুন'));
+      }
+      return;
+    }
+    if (id == 'eye') {
+      final hide = picked.any((i) => !shapes[i].hidden);
+      edit((x) => x.copy(hidden: hide));
+    } else if (id == 'lock') {
+      final lock = !picked.any((i) => shapes[i].locked);
+      edit((x) => x.copy(locked: lock));
+    } else if (picked.any((i) => shapes[i].locked)) {
+      message('This shape is locked');
+    } else if (id == 'copy') {
+      duplicate();
+    } else if (id == 'delete') {
+      deletePicked();
+    } else {
+      order(id == 'front' ? 2 : -2);
+    }
+  }
+
+  Future<void> opacitySheet() async {
+    final old = shapes;
+    await sheet((c, setSheet) {
+      final now = picked.isEmpty ? opacity : shapes[picked.first].opacity;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _slider('Opacity', now, 0, 1, (v) {
+            setState(() {
+              opacity = v;
+              map((x) => x.copy(opacity: v));
+            });
+            setSheet(() {});
+          }),
+        ]),
+      );
+    });
+    if (mounted) commit(old);
+  }
+
+  /// Long press on a shortcut: pick what it should do.
+  Future<void> quickChoose(int slot) async {
+    await sheet((c, setSheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final e in quickNames.entries)
+                  ChoiceChip(
+                    avatar: Icon(e.value.$3, size: 16),
+                    showCheckmark: false,
+                    label: Text(both(e.value.$1, e.value.$2)),
+                    selected: look.quick[slot] == e.key,
+                    onSelected: (_) {
+                      final next = [...look.quick];
+                      // the two buttons never do the same thing
+                      if (next[1 - slot] == e.key) next[1 - slot] = next[slot];
+                      next[slot] = e.key;
+                      changeLook(() => look.quick = next);
+                      Navigator.pop(c);
+                    },
+                  ),
+              ]),
+        ));
+    if (mounted) setState(() {});
+  }
+
   Widget styleBar() {
     final s = picked.isEmpty ? null : shapes[picked.first];
     final width = s?.width ?? lineWidth;
@@ -6669,7 +6796,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     Widget swatch(String label, Color color, bool ring, int part) => InkWell(
           onTap: () => colorSheet(part),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 7),
             child: Row(children: [
               // the squares behind show how see-through the colour is
               ClipOval(
@@ -6712,7 +6839,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
         children: [
           swatch('Fill', s?.color ?? fill, false, 0),
           swatch('Border', s?.stroke ?? stroke, true, 1),
-          const Spacer(),
+          Expanded(
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(children: [quickButton(0), quickButton(1)]),
+              ),
+            ),
+          ),
           Container(
             height: 36,
             decoration: BoxDecoration(
@@ -6817,6 +6951,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 resizeSheet();
                 return;
               }
+              if (v == 'marks') {
+                changeLook(() => look.marks = !look.marks);
+                message(look.marks
+                    ? both('PDF will have bleed and crop marks',
+                        'PDF-এ bleed ও কাটার দাগ থাকবে')
+                    : both('PDF without bleed and crop marks',
+                        'PDF-এ bleed ও কাটার দাগ থাকবে না'));
+                return;
+              }
               if (v == 'template') {
                 saveAsTemplate();
                 return;
@@ -6864,6 +7007,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('mockup', Icons.checkroom, 'Logo mockup'),
               menuRow('pages', Icons.dashboard_outlined, 'Artboard'),
               menuRow('resize', Icons.aspect_ratio, 'Resize design'),
+              menuRow('marks', Icons.crop, 'Bleed + crop marks', look.marks),
               menuRow('template', Icons.bookmark_add_outlined,
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),

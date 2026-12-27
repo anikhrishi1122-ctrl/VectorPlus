@@ -67,6 +67,8 @@ class Look {
   bool bangla = false;
   int unit = 0; // index in sizeUnits
   bool immersive = false;
+  bool marks = false; // bleed and crop marks in PDF
+  List<String> quick = ['eye', 'lock']; // the two buttons of the top bar
 
   Color get accent => Color(accentValue);
   Color get page => Color(appThemes[theme].$2);
@@ -83,6 +85,8 @@ class Look {
         'bangla': bangla,
         'unit': unit,
         'immersive': immersive,
+        'marks': marks,
+        'quick': quick,
       });
 
   /// Damaged or old values fall back to the normal ones.
@@ -102,6 +106,9 @@ class Look {
       final u = j['unit'];
       unit = u is int && u >= 0 && u < sizeUnits.length ? u : 0;
       immersive = j['immersive'] == true;
+      marks = j['marks'] == true;
+      final q = j['quick'];
+      if (q is List && q.length == 2) quick = [for (final v in q) '$v'];
     } catch (_) {
       // keep the normal settings
     }
