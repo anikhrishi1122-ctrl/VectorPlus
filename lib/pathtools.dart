@@ -2,6 +2,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'deco.dart';
 import 'editor.dart';
 
 /// Points along every part of a path.
@@ -334,12 +335,31 @@ Future<Shape?> offsetPath(Shape x, double far, Color colour) async {
         ..strokeCap = StrokeCap.round
         ..color = Colors.black
         ..blendMode = far < 0 ? BlendMode.clear : BlendMode.srcOver);
+  final parts = await _trace(record, w, h, k, area);
+  if (parts.isEmpty) return null;
+  final j = penFrom(x, parts, true).toJson();
+  j.remove('c2');
+  j.remove('img');
+  j.addAll({
+    'c': colour.toARGB32(),
+    'k': colour.toARGB32(),
+    'w': 0.0,
+    'ds': 0,
+    'g': 0,
+    'gs': [],
+  });
+  return Shape.fromJson(j);
+}
+
+/// The edges of everything drawn in [record], holes included.
+Future<List<List<Offset>>> _trace(
+    ui.PictureRecorder record, int w, int h, double k, Rect area) async {
   final picture = record.endRecording();
   final image = await picture.toImage(w, h);
   final bytes = await image.toByteData();
   picture.dispose();
   image.dispose();
-  if (bytes == null) return null;
+  if (bytes == null) return [];
   bool full(int px, int py) =>
       px >= 0 &&
       py >= 0 &&
@@ -382,27 +402,54 @@ Future<Shape?> offsetPath(Shape x, double far, Color colour) async {
     }
     parts.add(fit(p, true, tol: 0.8, sharp: 50));
   }
+  return parts;
+}
+
+// ---------- outline stroke ----------
+
+/// The border of [x] (with its dashes and ends) as a filled shape of its own.
+Future<Shape?> outlineStroke(Shape x) async {
+  final area = x.worldPath
+      .getBounds()
+      .inflate(x.width * (x.isLine ? 6 * math.max(1.0, x.headSize) : 2) + 4);
+  final k = math.min(3.0, 1800 / math.max(1.0, area.longestSide));
+  final w = (area.width * k).ceil(), h = (area.height * k).ceil();
+  final record = ui.PictureRecorder();
+  final canvas = Canvas(record)
+    ..scale(k)
+    ..translate(-area.left, -area.top);
+  const clear = Color(0x00000000);
+  ArtPainter(const [], -1).drawShape(
+      canvas,
+      x.copy(
+          color: x.isLine ? Colors.black : clear,
+          stroke: Colors.black,
+          noGradient: true,
+          noPicture: true,
+          opacity: 1,
+          shadow: 0,
+          blur: 0,
+          blurStyle: 0,
+          blend: 0,
+          deco: const Deco()));
+  final parts = await _trace(record, w, h, k, area);
   if (parts.isEmpty) return null;
   final j = penFrom(x, parts, true).toJson();
   j.remove('c2');
   j.remove('img');
-  j.addAll({
-    'c': colour.toARGB32(),
-    'k': colour.toARGB32(),
-    'w': 0.0,
-    'ds': 0,
-    'g': 0,
-    'gs': [],
-  });
+  final colour = x.stroke.toARGB32();
+  j.addAll({'c': colour, 'k': colour, 'w': 0.0, 'ds': 0, 'gs': []});
   return Shape.fromJson(j);
 }
 
 // ---------- shear ----------
 
 /// Leans [x] around [c]. [kx] leans sideways, [ky] up and down.
-Shape shearShape(Shape x, double kx, double ky, Offset c) {
-  Offset lean(Offset p) =>
-      Offset(p.dx + kx * (c.dy - p.dy), p.dy + ky * (p.dx - c.dx));
+Shape shearShape(Shape x, double kx, double ky, Offset c) => warpShape(
+    x, (p) => Offset(p.dx + kx * (c.dy - p.dy), p.dy + ky * (p.dx - c.dx)));
+
+/// [x] with every point moved by [lean].
+Shape warpShape(Shape x, Offset Function(Offset) lean) {
   final parts = <List<Offset>>[];
   var closed = !x.isLine;
   if (x.type == 'pen') {

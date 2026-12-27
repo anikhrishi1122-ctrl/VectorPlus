@@ -1,4 +1,4 @@
-// VERSION 44
+// VERSION 45
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -126,9 +126,10 @@ class _HomeScreenState extends State<HomeScreen> {
     refresh();
   }
 
-  void openTemplate(Template t) {
+  void openTemplate(Template t, {bool clear = false}) {
     final id = '${DateTime.now().millisecondsSinceEpoch}';
-    openCanvas(t.w, t.h, Doc(id, t.w, t.h, 0, t.build()));
+    openCanvas(
+        t.w, t.h, Doc(id, t.w, t.h, 0, t.build(), clear: clear));
   }
 
   Future<void> deleteMine(Mine t) async {
@@ -428,7 +429,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     t.doc.h,
                     t.doc.shapes,
                     () => openTemplate(Template(
-                        t.name, t.doc.w, t.doc.h, () => [...t.doc.shapes])),
+                        t.name, t.doc.w, t.doc.h, () => [...t.doc.shapes]),
+                        clear: t.doc.clear),
                     () => deleteMine(t)),
             for (final t in templates)
               if (group == null || t.group == group)

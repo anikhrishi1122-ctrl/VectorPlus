@@ -1,4 +1,4 @@
-// EDITOR FILE V49
+// EDITOR FILE V50
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -14,6 +14,7 @@ import 'store.dart';
 import 'export.dart';
 import 'extras.dart';
 import 'paint.dart';
+import 'studio.dart';
 import 'textfx.dart';
 import 'logo.dart';
 import 'versions.dart';
@@ -1011,6 +1012,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
   final kept = <Shape, (double, ui.Picture)>{};
   Offset grab = Offset.zero; // from the finger to the point being dragged
   bool many = false;
+  int isolated = 0; // the group being worked inside, 0 = none
+  bool safeArea = false; // YouTube guides, only on screen
+
+  /// 0 again as soon as that group is gone.
+  int get inside =>
+      isolated != 0 && shapes.any((s) => s.group == isolated) ? isolated : 0;
   bool nodeMode = false;
   int chosenPoint = -1; // the anchor last touched in point editing
   bool shift = false; // keep ratio / straight
@@ -1298,7 +1305,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Set<int> groupOf(int i) {
     final g = shapes[i].group;
-    if (g == 0) return {i};
+    if (g == 0 || g == inside) return {i};
     return {
       for (var j = 0; j < shapes.length; j++)
         if (shapes[j].group == g) j
@@ -1585,7 +1592,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         }
       }
     }
-    final i = shapes.lastIndexWhere((s) => s.hit(start, 10 / zoom));
+    final i = shapes.lastIndexWhere((s) =>
+        (inside == 0 || s.group == inside) && s.hit(start, 10 / zoom));
     if (i == -1) {
       // with Multi on, a drag over empty space draws a selection box
       drag = many ? 'box' : 'pan';
@@ -2030,7 +2038,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
           // something around the whole box (a background) is left out
           final around = r.contains(area.topLeft) &&
               r.contains(area.bottomRight);
-          if (moved && !x.hidden && !x.locked && !around && r.overlaps(area)) {
+          if (moved &&
+              !x.hidden &&
+              !x.locked &&
+              !around &&
+              (inside == 0 || x.group == inside) &&
+              r.overlaps(area)) {
             picked = picked.union(groupOf(i));
           }
         }
@@ -3443,11 +3456,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
   static int editGroup(String label) {
     if (const [
       'Size', 'Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points', //
-      'Offset Path', 'Join', 'Smooth', 'Shear', 'Again'
+      'Offset Path', 'Join', 'Smooth', 'Shear', 'Again', 'Outline Stroke',
+      'Distort'
     ].contains(label)) {
       return 1;
     }
-    return const ['Offset', 'Stroke', 'Repeat', 'Copy style', 'Paste style']
+    return const [
+      'Offset', 'Stroke', 'Repeat', 'Copy style', 'Paste style', 'Isolate'
+    ]
             .contains(label)
         ? 2
         : 0;
@@ -3596,7 +3612,134 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu('Selection', [
       (Icons.near_me, 'Select', () => use(false), !direct),
       (Icons.near_me_outlined, 'Direct', () => use(true), direct),
+      (Icons.colorize, 'Same colour', selectSameColour, false),
     ]);
+  }
+
+  void selectSameColour() {
+    if (picked.isEmpty) {
+      message(both('Tap one object first', 'আগে একটি জিনিসে চাপ দিন'));
+      return;
+    }
+    final colour = shapes[picked.first].color.toARGB32();
+    choose('select');
+    setState(() {
+      many = true;
+      nodeMode = false;
+      picked = {
+        for (var i = 0; i < shapes.length; i++)
+          if (!shapes[i].hidden &&
+              !shapes[i].locked &&
+              shapes[i].type != 'image' &&
+              (inside == 0 || shapes[i].group == inside) &&
+              shapes[i].color.toARGB32() == colour)
+            i
+      };
+    });
+  }
+
+  void highlightSheet() {
+    final first = shapes[picked.first];
+    var fx = first.fx.copy(
+        box: first.fx.box == 0 ? 0xFFFFD600 : first.fx.box,
+        boxPad: first.fx.box == 0 ? first.size * 0.2 : first.fx.boxPad);
+    final most = math.max(60.0, first.size);
+    previewSheet(
+      keepPicked: true,
+      make: (old, ids) => [
+        for (var i = 0; i < old.length; i++)
+          ids.contains(i) && old[i].type == 'text' && !old[i].locked
+              ? old[i].copy(
+                  fx: old[i]
+                      .fx
+                      .copy(box: fx.box, boxPad: fx.boxPad, boxRound: fx.boxRound))
+              : old[i]
+      ],
+      controls: (redo, refresh) => [
+        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+          ChoiceChip(
+              label: Text(both('No box', 'বক্স ছাড়া')),
+              selected: fx.box == 0,
+              onSelected: (_) {
+                fx = fx.copy(box: 0);
+                redo();
+              }),
+        ]),
+        const SizedBox(height: 6),
+        colourRow(Color(fx.box), (v) {
+          fx = fx.copy(box: v.toARGB32());
+          redo();
+        }),
+        _slider(both('Room', 'ফাঁক'), fx.boxPad, 0, most, (v) {
+          fx = fx.copy(boxPad: v);
+          redo();
+        }),
+        _slider(both('Round', 'গোল কোনা'), fx.boxRound, 0, 1, (v) {
+          fx = fx.copy(boxRound: v);
+          redo();
+        }),
+      ],
+    );
+  }
+
+  Future<void> outlineBorder() async {
+    final from = shapes;
+    final ids = picked.toList()..sort();
+    final made = <int, Shape>{};
+    for (final i in ids) {
+      final s = from[i];
+      if (!canEdit(s) || s.width <= 0) continue;
+      final o = await outlineStroke(s);
+      if (o != null) made[i] = o;
+    }
+    if (!mounted || !identical(from, shapes)) return;
+    if (made.isEmpty) {
+      message(both('Give the shape a border first', 'আগে shape-এ একটি Border দিন'));
+      return;
+    }
+    change([
+      for (var i = 0; i < from.length; i++)
+        if (made[i] == null)
+          from[i]
+        else ...[
+          // the filled part stays under its old border
+          if (!from[i].isLine && (from[i].color.a > 0 || from[i].color2 != null))
+            from[i].copy(width: 0),
+          made[i]!
+        ]
+    ]);
+    setState(() => picked = {});
+  }
+
+  void isolate() {
+    setState(() {
+      isolated = shapes[picked.first].group;
+      picked = {};
+      many = false;
+      nodeMode = false;
+      tool = 'select';
+    });
+  }
+
+  Future<void> freeDistort() async {
+    final old = shapes;
+    final ids = [
+      for (final i in picked.toList()..sort())
+        if (canEdit(old[i])) i
+    ];
+    if (ids.isEmpty) {
+      message(both('Turn text into outlines first', 'লেখা হলে আগে To Outline করুন'));
+      return;
+    }
+    final next = await Navigator.push<List<Shape>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => DistortScreen(
+                Doc(id, widget.width, widget.height, 0, old, clear: clear),
+                ids)));
+    if (next == null || !mounted || !identical(old, shapes)) return;
+    setState(() => nodeMode = false);
+    change(next);
   }
 
   void drawMenu() => menu('Draw', [
@@ -4216,6 +4359,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.text_format, 'Style', textStyleSheet, false),
         (Icons.auto_awesome_motion, 'Text FX', textFxSheet, first.fx.active),
         (Icons.looks, 'Curve', curveSheet, false),
+        (Icons.highlight, 'Highlight', highlightSheet, first.fx.box != 0),
         (Icons.wallpaper, 'Photo fill', photoFill, false),
         if (one?.picture != null)
           (
@@ -4255,6 +4399,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.auto_graph, 'Smooth', smoothSheet, false),
       (Icons.format_italic, 'Shear', shearSheet, false),
       (Icons.replay, 'Again', againSheet, false),
+      if (picked.any((i) => canEdit(shapes[i]) && shapes[i].width > 0))
+        (Icons.border_style, 'Outline Stroke', outlineBorder, false),
+      if (picked.any((i) => canEdit(shapes[i])))
+        (Icons.transform, 'Distort', freeDistort, false),
+      if (first.group != 0 &&
+          first.group != inside &&
+          picked.every((i) => shapes[i].group == first.group))
+        (Icons.center_focus_strong, 'Isolate', isolate, false),
       (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
       (Icons.copy_all, 'Repeat', repeatSheet, false),
       if (const ['rect', 'image', 'poly'].contains(one?.type))
@@ -5931,6 +6083,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 pagesSheet();
                 return;
               }
+              if (v == 'small' || v == 'mockup') {
+                final doc = Doc(id, widget.width, widget.height, 0, [...shapes],
+                    clear: clear);
+                v == 'small'
+                    ? smallPreview(context, doc)
+                    : Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => MockupScreen(doc)));
+                return;
+              }
               setState(() {
                 if (v == 'ruler') ruler = !ruler;
                 if (v == 'grid') grid = !grid;
@@ -5938,6 +6101,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 if (v == 'ring6') spokes = spokes == 6 ? 0 : 6;
                 if (v == 'ring8') spokes = spokes == 8 ? 0 : 8;
                 if (v == 'fit') fit(viewSize!);
+                if (v == 'safe') safeArea = !safeArea;
               });
             },
             itemBuilder: (_) => [
@@ -5948,6 +6112,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   spokes == 6),
               menuRow('ring8', Icons.filter_vintage, 'Radial ×8', spokes == 8),
               const PopupMenuDivider(),
+              menuRow('safe', Icons.smart_display_outlined,
+                  'YouTube safe area', safeArea),
+              menuRow('small', Icons.photo_size_select_small, 'Small preview'),
+              menuRow('mockup', Icons.checkroom, 'Logo mockup'),
               menuRow('pages', Icons.dashboard_outlined, 'Artboard'),
               menuRow('resize', Icons.aspect_ratio, 'Resize design'),
               menuRow('template', Icons.bookmark_add_outlined,
@@ -6029,6 +6197,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 right: 8,
                 bottom: picked.isEmpty ? 6 : 66,
                 child: floatingButtons()),
+            if (inside != 0)
+              Positioned(
+                  right: 8,
+                  top: 26,
+                  child: FilledButton.icon(
+                      onPressed: () => setState(() {
+                            isolated = 0;
+                            picked = {};
+                          }),
+                      icon: const Icon(Icons.close),
+                      label: Text(both('Exit group', 'গ্রুপ থেকে বের হন')))),
             if (nodeMode && picked.length == 1 && penIndex == -1)
               Positioned(left: 6, right: 6, top: 6, child: pointBar()),
             // lies over the canvas, so the canvas never changes size
@@ -6081,6 +6260,16 @@ class _EditorPainter extends CustomPainter {
     ArtPainter(state.shapes, -1, background: !state.clear, kept: state.kept)
         .paint(canvas, page);
     canvas.restore();
+    if (state.inside != 0) {
+      canvas.drawRect(
+          Offset.zero & page, Paint()..color = const Color(0xAA000000));
+      ArtPainter([
+        for (final s in state.shapes)
+          if (s.group == state.inside) s
+      ], -1, background: false)
+          .paint(canvas, page);
+    }
+    if (state.safeArea) paintSafeArea(canvas, page, z);
     for (final s in state.shapes) {
       if (s.name != photoSlot || s.hidden) continue;
       final hint = TextPainter(
@@ -6286,6 +6475,30 @@ class _EditorPainter extends CustomPainter {
 }
 
 /// One layer, made to fit a small square.
+/// Keep words inside the dashed line. The red parts are what YouTube covers.
+void paintSafeArea(Canvas canvas, Size page, double zoom) {
+  final cover = Paint()..color = const Color(0x77FF1744);
+  final line = Paint()
+    ..color = const Color(0xFF00E676)
+    ..strokeWidth = 1.5 / zoom;
+  final w = page.width, h = page.height;
+  // the time label, and the watched bar along the bottom
+  canvas.drawRect(Rect.fromLTRB(w * 0.83, h * 0.83, w * 0.98, h * 0.95), cover);
+  canvas.drawRect(Rect.fromLTRB(0, h * 0.975, w, h), cover);
+  final r = Rect.fromLTRB(w * 0.05, h * 0.05, w * 0.95, h * 0.95);
+  void dashes(Offset a, Offset b) {
+    for (var i = 0; i < 30; i += 2) {
+      canvas.drawLine(
+          Offset.lerp(a, b, i / 30)!, Offset.lerp(a, b, (i + 1) / 30)!, line);
+    }
+  }
+
+  dashes(r.topLeft, r.topRight);
+  dashes(r.topRight, r.bottomRight);
+  dashes(r.bottomLeft, r.bottomRight);
+  dashes(r.topLeft, r.bottomLeft);
+}
+
 class _ThumbPainter extends CustomPainter {
   _ThumbPainter(this.shape);
   final Shape shape;

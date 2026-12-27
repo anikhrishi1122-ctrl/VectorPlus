@@ -140,6 +140,42 @@ Doc onlyShapes(Doc d, List<Shape> chosen) {
       clear: d.clear);
 }
 
+/// Four PNG files at once: as it is, see-through, all white and all black.
+Future<void> exportVersions(Doc d, double scale) async {
+  final k = math.min(scale, 8192 / math.max(d.w, d.h));
+  final alone = [
+    for (final s in d.shapes)
+      if (s.name != 'Background') s
+  ];
+  Future<Uint8List> make(List<Shape> shapes, bool page, Color? one) async {
+    final record = ui.PictureRecorder();
+    final canvas = ui.Canvas(record)..scale(k);
+    if (one != null) {
+      canvas.saveLayer(
+          null, Paint()..colorFilter = ColorFilter.mode(one, BlendMode.srcIn));
+    }
+    ArtPainter(shapes, -1, background: page)
+        .paint(canvas, ui.Size(d.w, d.h));
+    if (one != null) canvas.restore();
+    return _png(await record.endRecording().toImage(
+        math.max(1, (d.w * k).round()), math.max(1, (d.h * k).round())));
+  }
+
+  final files = [
+    await make(d.shapes, !d.clear, null),
+    await make(alone, false, null),
+    await make(alone, false, const Color(0xFFFFFFFF)),
+    await make(alone, false, const Color(0xFF000000)),
+  ];
+  await SharePlus.instance.share(ShareParams(
+    files: [for (final f in files) XFile.fromData(f, mimeType: 'image/png')],
+    fileNameOverrides: [
+      for (final n in const ['colour', 'transparent', 'white', 'black'])
+        'VectorPlus_${d.id}_$n.png'
+    ],
+  ));
+}
+
 /// The export panel: kind of file, size and what to include.
 class ExportPanel extends StatefulWidget {
   const ExportPanel(this.doc, this.chosen, this.done, {super.key});
@@ -199,6 +235,20 @@ class _ExportPanelState extends State<ExportPanel> {
     if (note != '') widget.done(note);
   }
 
+  Future<void> versions() async {
+    setState(() => busy = true);
+    var note = '';
+    try {
+      final d = doc;
+      await exportVersions(d, scaleFor(d));
+    } catch (_) {
+      note = 'Export failed. Try a smaller size.';
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (note != '') widget.done(note);
+  }
+
   Widget chips(List<(String, bool, VoidCallback)> items) => Wrap(
         spacing: 8,
         children: [
@@ -223,6 +273,11 @@ class _ExportPanelState extends State<ExportPanel> {
           for (final name in const ['PNG', 'JPG', 'PDF', 'SVG'])
             (name, kind == name, () => kind = name),
         ]),
+        OutlinedButton.icon(
+          onPressed: busy ? null : versions,
+          icon: const Icon(Icons.collections_outlined),
+          label: const Text('All versions (4 PNG)'),
+        ),
         if (picture) ...[
           const SizedBox(height: 8),
           chips([

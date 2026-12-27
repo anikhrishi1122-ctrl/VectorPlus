@@ -1,4 +1,4 @@
-// TEXT FX FILE V3
+// TEXT FX FILE V4
 // More outlines, glow, 3D and word colours, with ready-made styles.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -17,7 +17,10 @@ class TextFx {
       this.depth = 0,
       this.depthAngle = 45,
       this.depthColor = 0xFF1E1E22,
-      this.words = const {}});
+      this.words = const {},
+      this.box = 0,
+      this.boxPad = 16,
+      this.boxRound = 0.2});
 
   /// More outlines, inner first: (thickness, colour).
   final List<(double, int)> rings;
@@ -27,13 +30,22 @@ class TextFx {
   /// Words with their own colour: word number (from 0) -> colour.
   final Map<int, int> words;
 
+  /// The highlight box behind the text: colour (0 = none), room, corners.
+  final int box;
+  final double boxPad, boxRound;
+
   bool get active =>
-      rings.isNotEmpty || glow > 0 || depth > 0 || words.isNotEmpty;
+      rings.isNotEmpty ||
+      glow > 0 ||
+      depth > 0 ||
+      words.isNotEmpty ||
+      box != 0;
 
   double get ringWidth => rings.fold(0.0, (a, r) => a + r.$1);
 
   /// How far the extra looks can reach outside the first outline.
-  double get spread => ringWidth + depth + glow * 2;
+  double get spread =>
+      ringWidth + depth + glow * 2 + (box == 0 ? 0 : boxPad);
 
   TextFx copy(
           {List<(double, int)>? rings,
@@ -42,7 +54,10 @@ class TextFx {
           double? depth,
           double? depthAngle,
           int? depthColor,
-          Map<int, int>? words}) =>
+          Map<int, int>? words,
+          int? box,
+          double? boxPad,
+          double? boxRound}) =>
       TextFx(
           rings: rings ?? this.rings,
           glow: glow ?? this.glow,
@@ -50,13 +65,17 @@ class TextFx {
           depth: depth ?? this.depth,
           depthAngle: depthAngle ?? this.depthAngle,
           depthColor: depthColor ?? this.depthColor,
-          words: words ?? this.words);
+          words: words ?? this.words,
+          box: box ?? this.box,
+          boxPad: boxPad ?? this.boxPad,
+          boxRound: boxRound ?? this.boxRound);
 
   /// Used when the text is made bigger or smaller.
   TextFx scaled(double k) => copy(
       rings: [for (final r in rings) (r.$1 * k, r.$2)],
       glow: glow * k,
-      depth: depth * k);
+      depth: depth * k,
+      boxPad: boxPad * k);
 
   Map<String, dynamic> toJson() => {
         'r': [
@@ -67,6 +86,7 @@ class TextFx {
         'd': depth,
         'da': depthAngle,
         'dc': depthColor,
+        if (box != 0) ...{'bx': box, 'bp': boxPad, 'br': boxRound},
         if (words.isNotEmpty)
           'wd': {for (final e in words.entries) '${e.key}': e.value},
       };
@@ -83,6 +103,9 @@ class TextFx {
           depth: (j['d'] as num?)?.toDouble() ?? 0,
           depthAngle: (j['da'] as num?)?.toDouble() ?? 45,
           depthColor: j['dc'] ?? 0xFF1E1E22,
+          box: j['bx'] ?? 0,
+          boxPad: (j['bp'] as num?)?.toDouble() ?? 16,
+          boxRound: (j['br'] as num?)?.toDouble() ?? 0.2,
           words: {
               for (final e in (j['wd'] as Map? ?? const {}).entries)
                 int.parse(e.key as String): e.value as int
@@ -109,6 +132,14 @@ void paintText(Canvas canvas, Shape s, Offset at, Rect area) {
         if (reach > 0) line(color, reach),
         s.paintedWith(Paint()..color = Color(color)),
       ];
+
+  if (fx.box != 0) {
+    final r = (at & s.textPainter.size).inflate(fx.boxPad);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            r, Radius.circular(r.height / 2 * fx.boxRound)),
+        Paint()..color = Color(fx.box));
+  }
 
   if (fx.glow > 0) {
     final light = solid(fx.glowColor, edge + fx.glow / 4);
