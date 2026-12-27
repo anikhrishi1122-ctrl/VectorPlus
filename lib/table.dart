@@ -15,7 +15,8 @@ class _Cell {
   String text;
   int fill, ink, align; // align: 0 left, 1 centre, 2 right
   final Shape? box, label; // the old shapes, so that their effects stay
-  _Cell blank() => _Cell('', fill, ink, align, box, label);
+  late bool bold = label?.bold ?? false;
+  _Cell blank() => _Cell('', fill, ink, align, box, label)..bold = bold;
 }
 
 Future<TableResult?> tableFlow(
@@ -125,6 +126,20 @@ Future<TableResult?> tableFlow(
     area = Rect.fromLTWH((pageW - w) / 2, (pageH - rowH * 3) / 2, w, rowH * 3);
   }
 
+  if (!editing) {
+    for (final c in grid.first) {
+      c.bold = true;
+    }
+  }
+  // one text size for the whole table; a long word alone is made smaller
+  var zoom = 1.0;
+  for (final line in grid) {
+    for (final c in line) {
+      final label = c.label;
+      if (label != null) zoom = math.max(zoom, label.size / (rowH * 0.45));
+    }
+  }
+  zoom = zoom.clamp(0.5, 1.8);
   final tag = id ?? '${DateTime.now().millisecondsSinceEpoch}';
   final g = editing ? shapes[found.values.first].group : group;
   final old = editing ? found.values.toSet() : <int>{};
@@ -147,13 +162,15 @@ Future<TableResult?> tableFlow(
         places[(r, c)] = [first + made.length];
         made.add(box.copy(name: 'tb$tag $r $c b', group: g));
         if (cell.text.isNotEmpty) {
-          var s = cell.label?.copy(
+          var s = (cell.label ??
+                  Shape('text', [Offset(x, y)], Color(cell.ink))
+                      .copy(font: 'HindSiliguri'))
+              .copy(
                   text: cell.text,
                   points: [Offset(x, y)],
-                  color: Color(cell.ink)) ??
-              Shape('text', [Offset(x, y)], Color(cell.ink),
-                      text: cell.text, size: rowH * 0.45, bold: r == 0)
-                  .copy(font: 'HindSiliguri');
+                  color: Color(cell.ink),
+                  bold: cell.bold,
+                  size: rowH * 0.45 * zoom);
           final pad = rowH * 0.2;
           final k = math.min((w - pad * 2) / s.box.width, rowH / s.box.height);
           if (k > 0 && k < 1) s = s.copy(size: s.size * k);
@@ -182,79 +199,240 @@ Future<TableResult?> tableFlow(
     0xFFFFFFFF, 0xFFF5F5F5, 0xFF1E1E22, 0xFF1F4E79, 0xFFD6E6F5, 0xFFD7263D,
     0xFFE5531A, 0xFFFFD166, 0xFF2E7D32, 0xFFDCEFD9, 0xFF6C3FD1, 0xFF00897B //
   ];
-  preview(build());
+  bool wanted(int r, int k) =>
+      scope == 3 ||
+      (scope == 1 && r == row) ||
+      (scope == 2 && k == col) ||
+      (r == row && k == col);
+  // the preview also frames what is selected; the frame is never saved
+  void show() {
+    final list = build();
+    final total = widths.reduce((a, b) => a + b);
+    double left(int k) =>
+        area.left +
+        area.width * widths.take(k).fold(0.0, (a, b) => a + b) / total;
+    final r0 = scope == 2 || scope == 3 ? 0 : row;
+    final r1 = scope == 2 || scope == 3 ? grid.length : row + 1;
+    final c0 = scope == 1 || scope == 3 ? 0 : col;
+    final c1 = scope == 1 || scope == 3 ? widths.length : col + 1;
+    preview([
+      ...list,
+      Shape(
+          'rect',
+          [
+            Offset(left(c0), area.top + r0 * rowH),
+            Offset(left(c1), area.top + r1 * rowH)
+          ],
+          const Color(0x00000000),
+          stroke: const Color(0xFFFF7A3D),
+          width: math.max(4, rowH * 0.06))
+    ]);
+  }
 
-  final result = await showModalBottomSheet<TableResult>(
+  // Bangla digits count as numbers too
+  double? number(String s) => double.tryParse(s
+      .replaceAllMapped(RegExp('[০-৯]'),
+          (m) => '${m[0]!.codeUnitAt(0) - '০'.codeUnitAt(0)}')
+      .replaceAll(',', ''));
+
+  /// Rows below the header change places; the colours of the rows stay put.
+  void sort(bool up) {
+    final body = [
+      for (final line in grid.skip(1))
+        [for (final c in line) (c.text, c.bold, c.align)]
+    ];
+    body.sort((a, b) {
+      final x = a[col].$1, y = b[col].$1;
+      final n = number(x), m = number(y);
+      final order = n != null && m != null ? n.compareTo(m) : x.compareTo(y);
+      return up ? order : -order;
+    });
+    for (var r = 1; r < grid.length; r++) {
+      for (var k = 0; k < widths.length; k++) {
+        final v = body[r - 1][k];
+        grid[r][k]
+          ..text = v.$1
+          ..bold = v.$2
+          ..align = v.$3;
+      }
+    }
+  }
+
+  show();
+
+  return showModalBottomSheet<TableResult>(
     context: context,
     isScrollControlled: true,
     barrierColor: Colors.transparent, // the page stays bright behind
     builder: (c) => StatefulBuilder(builder: (c, set) {
       void update(VoidCallback f) {
         set(f);
-        preview(build());
+        show();
       }
+
+      void change(VoidCallback f) => update(() {
+            f();
+            turn++; // the text box reads its cell again
+          });
 
       Iterable<_Cell> targets() sync* {
         for (var r = 0; r < grid.length; r++) {
           for (var k = 0; k < widths.length; k++) {
-            if (scope == 3 ||
-                (scope == 1 && r == row) ||
-                (scope == 2 && k == col) ||
-                (scope == 0 && r == row && k == col)) {
-              yield grid[r][k];
-            }
+            if (wanted(r, k)) yield grid[r][k];
           }
         }
       }
 
-      Widget colours(String label, void Function(_Cell, int) put, int now) =>
-          SizedBox(
-            height: 40,
-            child: Row(children: [
-              SizedBox(width: 36, child: Text(label)),
-              Expanded(
-                child: ListView(scrollDirection: Axis.horizontal, children: [
-                  for (final v in swatches)
-                    Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: dot(
-                            v,
-                            (x) => update(() {
-                                  for (final t in targets()) {
-                                    put(t, v);
-                                  }
-                                }))),
-                ]),
+      void step(int by) => change(() {
+            final at = (row * widths.length + col + by) %
+                (grid.length * widths.length);
+            row = at ~/ widths.length;
+            col = at % widths.length;
+          });
+
+      Widget colours(String label, void Function(_Cell, int) put, int now) {
+        void paint(int v) => update(() {
+              for (final t in targets()) {
+                put(t, v);
+              }
+            });
+        return SizedBox(
+          height: 40,
+          child: Row(children: [
+            SizedBox(width: 36, child: Text(label)),
+            Expanded(
+              child: ListView(scrollDirection: Axis.horizontal, children: [
+                for (final v in swatches)
+                  Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: dot(v, (_) => paint(v))),
+              ]),
+            ),
+            IconButton(
+                icon: const Icon(Icons.palette_outlined),
+                onPressed: () => showDialog(
+                    context: c,
+                    barrierColor: Colors.transparent,
+                    builder: (d) => Dialog(
+                        alignment: Alignment.topCenter,
+                        child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(14),
+                            child: ColorPicker(Color(now),
+                                (x) => paint(x.toARGB32())))))),
+          ]),
+        );
+      }
+
+      Widget tile(IconData icon, String label, VoidCallback? tap) => Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: tap == null ? null : () => change(tap),
+              child: Opacity(
+                opacity: tap == null ? 0.35 : 1,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(children: [
+                    Icon(icon, size: 22),
+                    const SizedBox(height: 4),
+                    Text(label,
+                        maxLines: 1, style: const TextStyle(fontSize: 11)),
+                  ]),
+                ),
               ),
-              IconButton(
-                  icon: const Icon(Icons.palette_outlined),
-                  onPressed: () => showDialog(
-                      context: c,
-                      barrierColor: Colors.transparent,
-                      builder: (d) => Dialog(
-                          alignment: Alignment.topCenter,
-                          child: SingleChildScrollView(
-                              padding: const EdgeInsets.all(14),
-                              child: ColorPicker(
-                                  Color(now),
-                                  (x) => update(() {
-                                        for (final t in targets()) {
-                                          put(t, x.toARGB32());
-                                        }
-                                      })))))),
+            ),
+          );
+
+      Widget card(String title, List<Widget> children) => Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+                color: Colors.white10,
+                borderRadius: BorderRadius.circular(14)),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  style: const TextStyle(fontSize: 12, color: Colors.white60)),
+              ...children,
             ]),
           );
 
-      Widget act(IconData icon, String label, VoidCallback? tap) =>
-          TextButton.icon(
-              onPressed: tap == null
-                  ? null
-                  : () => update(() {
-                        tap();
-                        turn++;
-                      }),
-              icon: Icon(icon, size: 18),
-              label: Text(label));
+      Widget slide(String label, double value, double min, double max,
+              ValueChanged<double> to) =>
+          Row(children: [
+            SizedBox(width: 72, child: Text(label)),
+            Expanded(
+                child: Slider(
+                    min: min,
+                    max: max,
+                    value: value,
+                    onChanged: (v) => update(() => to(v)))),
+          ]);
+
+      void swapRows(int to) {
+        final line = grid.removeAt(row);
+        grid.insert(to, line);
+        row = to;
+      }
+
+      void swapColumns(int to) {
+        for (final line in grid) {
+          line.insert(to, line.removeAt(col));
+        }
+        widths.insert(to, widths.removeAt(col));
+        col = to;
+      }
+
+      Future<void> paste() async {
+        var text = '';
+        final ok = await showDialog<bool>(
+          context: c,
+          builder: (d) => AlertDialog(
+            title: const Text('Paste data'),
+            content: TextField(
+                autofocus: true,
+                minLines: 4,
+                maxLines: 8,
+                onChanged: (v) => text = v,
+                decoration: const InputDecoration(
+                    hintText: 'One row per line.\nCells: Tab, | or comma')),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(d, false),
+                  child: const Text('Cancel')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(d, true),
+                  child: const Text('Fill')),
+            ],
+          ),
+        );
+        if (ok != true || text.trim().isEmpty || !c.mounted) return;
+        final mark = text.contains('\t') ? '\t' : (text.contains('|') ? '|' : ',');
+        final lines = [
+          for (final l in text.split('\n'))
+            if (l.trim().isNotEmpty) l.split(mark)
+        ];
+        // filled from the selected cell on; the table grows as needed
+        change(() {
+          final rows = math.min(30, row + lines.length);
+          final cols = math.min(
+              10, col + lines.map((l) => l.length).reduce(math.max));
+          while (widths.length < cols) {
+            for (final line in grid) {
+              line.add(line.last.blank());
+            }
+            widths.add(widths.last);
+          }
+          while (grid.length < rows) {
+            grid.add([for (final x in grid.last) x.blank()]);
+          }
+          for (var r = row; r < rows; r++) {
+            for (var k = col; k < cols; k++) {
+              final from = lines[r - row];
+              if (k - col < from.length) grid[r][k].text = from[k - col].trim();
+            }
+          }
+        });
+      }
 
       final cell = grid[row][col];
       final media = MediaQuery.of(c);
@@ -273,63 +451,49 @@ Future<TableResult?> tableFlow(
                 child: SegmentedButton<int>(
                     showSelectedIcon: false,
                     segments: const [
-                      ButtonSegment(value: 0, label: Text('Edit')),
+                      ButtonSegment(value: 0, label: Text('Cell')),
                       ButtonSegment(value: 1, label: Text('Layout')),
+                      ButtonSegment(value: 2, label: Text('Data')),
                     ],
                     selected: {tab},
                     onSelectionChanged: (v) => set(() => tab = v.first)),
               ),
               IconButton(
-                  onPressed: () => Navigator.pop(
-                      c, (next: build(), picked: <int>{})),
+                  onPressed: () =>
+                      Navigator.pop(c, (next: build(), picked: <int>{})),
                   icon: const Icon(Icons.check)),
+            ]),
+            // which cell is being edited
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton(
+                  onPressed: () => step(-widths.length),
+                  icon: const Icon(Icons.keyboard_arrow_up)),
+              IconButton(
+                  onPressed: () => step(-1),
+                  icon: const Icon(Icons.chevron_left)),
+              Text('Row ${row + 1} · Column ${col + 1}'),
+              IconButton(
+                  onPressed: () => step(1),
+                  icon: const Icon(Icons.chevron_right)),
+              IconButton(
+                  onPressed: () => step(widths.length),
+                  icon: const Icon(Icons.keyboard_arrow_down)),
             ]),
             Expanded(
               child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                   children: [
-                    // a small copy of the table: tap a cell to edit it
-                    for (var r = 0; r < grid.length; r++)
-                      Row(children: [
-                        for (var k = 0; k < widths.length; k++)
-                          Expanded(
-                            flex: (widths[k] * 10).round(),
-                            child: GestureDetector(
-                              onTap: () => set(() {
-                                row = r;
-                                col = k;
-                              }),
-                              child: Container(
-                                height: 28,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                    color: Color(grid[r][k].fill),
-                                    border: Border.all(
-                                        width: r == row && k == col ? 3 : 0.5,
-                                        color: r == row && k == col
-                                            ? Colors.orange
-                                            : Colors.grey)),
-                                child: Text(grid[r][k].text,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: Color(grid[r][k].ink))),
-                              ),
-                            ),
-                          ),
-                      ]),
-                    const SizedBox(height: 8),
                     if (tab == 0) ...[
                       TextFormField(
                           key: ValueKey('$row $col $turn'),
                           initialValue: cell.text,
+                          textInputAction: TextInputAction.next,
                           onChanged: (v) => update(() => cell.text = v),
-                          decoration: InputDecoration(
+                          onFieldSubmitted: (_) => step(1),
+                          decoration: const InputDecoration(
                               isDense: true,
                               filled: true,
-                              labelText:
-                                  'Text: row ${row + 1}, column ${col + 1}')),
+                              hintText: 'Cell text')),
                       const SizedBox(height: 8),
                       SegmentedButton<int>(
                           showSelectedIcon: false,
@@ -341,7 +505,7 @@ Future<TableResult?> tableFlow(
                           ],
                           selected: {scope},
                           onSelectionChanged: (v) =>
-                              set(() => scope = v.first)),
+                              update(() => scope = v.first)),
                       colours('Fill', (t, v) => t.fill = v, cell.fill),
                       colours('Text', (t, v) => t.ink = v, cell.ink),
                       Row(children: [
@@ -358,94 +522,168 @@ Future<TableResult?> tableFlow(
                                     }
                                   }),
                               icon: Icon(icon)),
+                        IconButton(
+                            isSelected: cell.bold,
+                            onPressed: () {
+                              final on = !cell.bold;
+                              update(() {
+                                for (final t in targets()) {
+                                  t.bold = on;
+                                }
+                              });
+                            },
+                            icon: const Icon(Icons.format_bold)),
                         const Spacer(),
                         // for effects and fonts from the main toolbar
-                        for (final (kind, name) in const ['boxes', 'text']
-                            .indexed)
-                          TextButton(
-                              onPressed: () {
-                                final next = build();
-                                final want = targets().toSet();
-                                Navigator.pop(c, (
-                                  next: next,
-                                  picked: {
-                                    for (final e in places.entries)
-                                      if (want.contains(
-                                              grid[e.key.$1][e.key.$2]) &&
-                                          e.value.length > kind)
-                                        e.value[kind]
-                                  }
-                                ));
-                              },
-                              child: Text('Select $name')),
+                        PopupMenuButton<int>(
+                          icon: const Icon(Icons.auto_awesome_outlined),
+                          onSelected: (kind) {
+                            final next = build();
+                            Navigator.pop(c, (
+                              next: next,
+                              picked: {
+                                for (final e in places.entries)
+                                  if (wanted(e.key.$1, e.key.$2) &&
+                                      e.value.length > kind)
+                                    e.value[kind]
+                              }
+                            ));
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                                value: 0, child: Text('Effects for boxes')),
+                            PopupMenuItem(
+                                value: 1, child: Text('Effects for text')),
+                          ],
+                        ),
+                      ]),
+                    ] else if (tab == 1) ...[
+                      card('Row', [
+                        Row(children: [
+                          tile(
+                              Icons.add,
+                              'Insert',
+                              grid.length >= 30
+                                  ? null
+                                  : () => grid.insert(++row, [
+                                        for (final x in grid[row - 1])
+                                          x.blank()
+                                      ])),
+                          tile(Icons.delete_outline, 'Delete',
+                              grid.length <= 1 ? null : () {
+                            grid.removeAt(row);
+                            row = math.min(row, grid.length - 1);
+                          }),
+                          tile(Icons.arrow_upward, 'Move up',
+                              row == 0 ? null : () => swapRows(row - 1)),
+                          tile(
+                              Icons.arrow_downward,
+                              'Move down',
+                              row >= grid.length - 1
+                                  ? null
+                                  : () => swapRows(row + 1)),
+                        ]),
+                      ]),
+                      card('Column', [
+                        Row(children: [
+                          tile(
+                              Icons.add,
+                              'Insert',
+                              widths.length >= 10
+                                  ? null
+                                  : () {
+                                      for (final line in grid) {
+                                        line.insert(
+                                            col + 1, line[col].blank());
+                                      }
+                                      widths.insert(col + 1, widths[col]);
+                                      col++;
+                                    }),
+                          tile(Icons.delete_outline, 'Delete',
+                              widths.length <= 1 ? null : () {
+                            for (final line in grid) {
+                              line.removeAt(col);
+                            }
+                            widths.removeAt(col);
+                            col = math.min(col, widths.length - 1);
+                          }),
+                          tile(Icons.arrow_back, 'Move left',
+                              col == 0 ? null : () => swapColumns(col - 1)),
+                          tile(
+                              Icons.arrow_forward,
+                              'Move right',
+                              col >= widths.length - 1
+                                  ? null
+                                  : () => swapColumns(col + 1)),
+                        ]),
+                        slide('Width', widths[col], 3, 40,
+                            (v) => widths[col] = v),
+                      ]),
+                      card('Table', [
+                        slide('Text size', zoom, 0.5, 1.8, (v) => zoom = v),
+                        Row(children: [
+                          for (final (n, name) in const [
+                            'Header',
+                            'Stripes',
+                            'Plain'
+                          ].indexed)
+                            tile(
+                                const [
+                                  Icons.table_rows,
+                                  Icons.density_medium,
+                                  Icons.grid_on
+                                ][n],
+                                name, () {
+                              for (var r = 0; r < grid.length; r++) {
+                                for (final t in grid[r]) {
+                                  final top = r == 0 && n != 2;
+                                  t.fill = n == 2
+                                      ? 0xFFFFFFFF
+                                      : top
+                                          ? 0xFF1F4E79
+                                          : (n == 1 && r.isEven
+                                              ? 0xFFD6E6F5
+                                              : 0xFFF5F5F5);
+                                  t.ink = top ? 0xFFFFFFFF : 0xFF1E1E22;
+                                }
+                              }
+                            }),
+                        ]),
                       ]),
                     ] else ...[
-                      Wrap(children: [
-                        act(
-                            Icons.add,
-                            'Row',
-                            grid.length >= 30
-                                ? null
-                                : () => grid.insert(++row,
-                                    [for (final x in grid[row - 1]) x.blank()])),
-                        act(Icons.remove, 'Row', grid.length <= 1 ? null : () {
-                          grid.removeAt(row);
-                          row = math.min(row, grid.length - 1);
-                        }),
-                        act(
-                            Icons.add,
-                            'Column',
-                            widths.length >= 10
-                                ? null
-                                : () {
-                                    for (final line in grid) {
-                                      line.insert(col + 1, line[col].blank());
-                                    }
-                                    widths.insert(col + 1, widths[col]);
-                                    col++;
-                                  }),
-                        act(Icons.remove, 'Column',
-                            widths.length <= 1 ? null : () {
-                          for (final line in grid) {
-                            line.removeAt(col);
-                          }
-                          widths.removeAt(col);
-                          col = math.min(col, widths.length - 1);
-                        }),
+                      card('Sort by column ${col + 1} (header stays)', [
+                        Row(children: [
+                          tile(Icons.arrow_downward, 'A to Z',
+                              () => sort(true)),
+                          tile(Icons.arrow_upward, 'Z to A',
+                              () => sort(false)),
+                        ]),
                       ]),
-                      Row(children: [
-                        Text('Column ${col + 1} width'),
-                        Expanded(
-                            child: Slider(
-                                min: 3,
-                                max: 40,
-                                value: widths[col],
-                                onChanged: (v) =>
-                                    update(() => widths[col] = v))),
-                      ]),
-                      Wrap(spacing: 8, children: [
-                        for (final (n, name) in const [
-                          'Header',
-                          'Stripes',
-                          'Plain'
-                        ].indexed)
-                          ActionChip(
-                              label: Text(name),
-                              onPressed: () => update(() {
-                                    for (var r = 0; r < grid.length; r++) {
-                                      for (final t in grid[r]) {
-                                        final top = r == 0 && n != 2;
-                                        t.fill = n == 2
-                                            ? 0xFFFFFFFF
-                                            : top
-                                                ? 0xFF1F4E79
-                                                : (n == 1 && r.isEven
-                                                    ? 0xFFD6E6F5
-                                                    : 0xFFF5F5F5);
-                                        t.ink = top ? 0xFFFFFFFF : 0xFF1E1E22;
-                                      }
-                                    }
-                                  })),
+                      card('Tools', [
+                        Row(children: [
+                          tile(Icons.format_list_numbered, 'Serial no.', () {
+                            for (var r = 1; r < grid.length; r++) {
+                              grid[r][col].text = '$r';
+                            }
+                          }),
+                          tile(Icons.fit_screen, 'Auto fit', () {
+                            for (var k = 0; k < widths.length; k++) {
+                              final longest = grid
+                                  .map((l) => l[k].text.length)
+                                  .reduce(math.max);
+                              widths[k] = (longest + 3.0).clamp(3.0, 40.0);
+                            }
+                          }),
+                          tile(Icons.backspace_outlined, 'Clear', () {
+                            for (final t in targets()) {
+                              t.text = '';
+                            }
+                          }),
+                          Expanded(
+                              child: TextButton(
+                                  onPressed: paste,
+                                  child: const Text('Paste data'))),
+                        ]),
                       ]),
                     ],
                   ]),
@@ -455,5 +693,4 @@ Future<TableResult?> tableFlow(
       );
     }),
   );
-  return result;
 }
