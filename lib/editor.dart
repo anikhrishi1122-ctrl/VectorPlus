@@ -4965,9 +4965,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Future<void> tableTool() async {
-    final made = await tableFlow(
-        context, shapes, picked, widget.width, widget.height, newGroup());
-    if (made == null || !mounted) return;
+    final before = shapes;
+    final made = await tableFlow(context, before, picked, widget.width,
+        widget.height, newGroup(), (live) {
+      if (mounted) {
+        setState(() {
+          picked = {};
+          shapes = live;
+        });
+      }
+    });
+    if (!mounted) return;
+    setState(() => shapes = before); // the preview is not an undo step
+    if (made == null) return;
     if (made.next != null) change(made.next!);
     setState(() {
       picked = made.picked;
@@ -4975,16 +4985,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
-  void addMenu() => menu('Add', [
-        (Icons.table_chart_outlined, 'Table', tableTool, false),
+  void moreMenu() => menu('More', [
+        (Icons.qr_code_2, 'QR code', addQr, false),
         (Icons.hub_outlined, 'Make symbol', makeSymbol, false),
         (Icons.sync, 'Update symbol', updateSymbol, false),
-        (Icons.qr_code_2, 'QR code', addQr, false),
+        (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
+      ]);
+
+  void addMenu() => menu('Add', [
+        (Icons.table_chart_outlined, 'Table', tableTool, false),
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
-        (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
         (Icons.file_open_outlined, 'SVG / AI / PDF / EPS', bringSvg, false),
+        (Icons.more_horiz, 'More', moreMenu, false),
       ]);
 
   void combineMenu() {
