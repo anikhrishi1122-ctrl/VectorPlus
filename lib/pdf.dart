@@ -1,4 +1,4 @@
-// PDF FILE V1: a PDF made of real curves, in RGB or CMYK.
+// PDF FILE V2: a PDF made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:io' show zlib;
 import 'dart:math' as math;
@@ -15,7 +15,8 @@ String _xy(Offset p) => '${_n(p.dx)} ${_n(p.dy)}';
 
 /// Simple screen colour to printing ink sum (no printer profile).
 List<double> _inks(double r, double g, double b) {
-  final k = 1 - math.max(r, math.max(g, b));
+  final double top = math.max(r, math.max(g, b));
+  final k = 1.0 - top;
   if (k >= 0.999) return [0, 0, 0, 1];
   return [
     (1 - r - k) / (1 - k),
@@ -28,7 +29,8 @@ List<double> _inks(double r, double g, double b) {
 class _Pdf {
   _Pdf(this.cmyk);
   final bool cmyk;
-  final body = StringBuffer();
+  var body = StringBuffer();
+  int groups = 0;
   final objects = <List<int>>[];
   final states = <String, String>{}; // settings -> name
   final shades = <String>[];
@@ -45,7 +47,7 @@ class _Pdf {
     return '$v ${line ? 'RG' : 'rg'}\n';
   }
 
-  /// Adds an object and gives its number. Numbers 1-3 are kept for the page.
+  /// Adds an object and gives its number. Numbers 1-4 are kept for the page.
   int add(String head, [List<int>? stream]) {
     final out = <int>[...head.codeUnits, 10];
     if (stream != null) {
@@ -54,8 +56,14 @@ class _Pdf {
       out.addAll('\nendstream\n'.codeUnits);
     }
     objects.add(out);
-    return objects.length + 3;
+    return objects.length + 4;
   }
+
+  /// The list of everything the drawing uses; object number 4.
+  String get resources => '<< /ExtGState << ${[
+        for (final e in states.entries) '/${e.value} << ${e.key} >>'
+      ].join(' ')} >> /Shading << ${shades.join(' ')} >> '
+      '/XObject << ${images.join(' ')} >> >>';
 
   /// See-through and blend settings.
   void state(double fill, double line, int blend) {
@@ -87,7 +95,7 @@ String _polygon(List<Offset> p, {bool close = true}) {
 String _flat(ui.Path path, {bool close = true}) {
   final out = StringBuffer();
   for (final m in path.computeMetrics()) {
-    final steps = (m.length / 1.5).ceil().clamp(8, 4000);
+    final steps = (m.length / 0.4).ceil().clamp(8, 20000);
     final points = <Offset>[];
     for (var i = 0; i <= steps; i++) {
       final at = m.getTangentForOffset(m.length * i / steps);
@@ -184,25 +192,10 @@ String _rule(Shape s) =>
 
 /// Effects that have no simple PDF form are drawn as a picture.
 bool _asPicture(Shape s) {
-  if (s.type == 'image' || s.hasShadow || s.blurStyle != 0) return true;
+  if (s.type == 'image' || s.blurStyle != 0) return true;
   if (s.deco.warp != 0 || s.deco.pattern != 0 || s.picture != null) return true;
   if (s.color2 != null && !s.isLine && s.stopList.any((e) => e.$2.a < 0.999)) {
     return true;
-  }
-  // a blended group, or see-through arrows, must be painted as one thing
-  if (s.type == 'clip' && (s.blend != 0 || s.kids.any((k) => k.blend != 0))) {
-    return true;
-  }
-  if (s.isLine &&
-      (s.headA > 0 || s.headB > 0) &&
-      (s.opacity < 0.999 || s.stroke.a < 0.999)) {
-    return true;
-  }
-  // a see-through object with fill and border must fade as one thing
-  if (s.opacity < 0.999) {
-    final fill = !s.isLine && (s.color.a > 0 || s.color2 != null);
-    final line = s.isLine || (s.width > 0 && s.stroke.a > 0);
-    if (s.isContainer || (fill && line)) return true;
   }
   return false;
 }
@@ -214,14 +207,14 @@ bool _textAsCurves(Shape s) =>
     s.blurStyle == 0 &&
     s.opacity >= 0.999 &&
     s.color.a >= 0.999 &&
-    !(s.blend != 0 && (s.outline > 0 || s.fx.rings.isNotEmpty)) &&
     s.fx.glow == 0 &&
     s.fx.depth == 0 &&
     (s.color2 == null || s.stopList.every((e) => e.$2.a >= 0.999)) &&
     // emoji have their own colours, curves would lose them
     !s.text.runes.any((r) => r >= 0x1F000 || (r >= 0x2600 && r <= 0x27BF));
 
-Future<void> _picture(_Pdf pdf, Shape s) async {
+/// [shadowOnly]: only the soft shadow; the shape itself follows as curves.
+Future<void> _picture(_Pdf pdf, Shape s, {bool shadowOnly = false}) async {
   final area = s.visual.inflate(s.width * 2 +
       s.outline +
       s.fx.spread +
@@ -240,7 +233,22 @@ Future<void> _picture(_Pdf pdf, Shape s) async {
     ..scale(k)
     ..translate(-area.left, -area.top);
   // the blend is set in the PDF itself
-  ArtPainter(const [], -1).drawWithShadow(canvas, s.copy(blend: 0));
+  final painter = ArtPainter(const [], -1);
+  if (shadowOnly) {
+    final sigma = s.blur / 2;
+    canvas.saveLayer(
+        null,
+        Paint()
+          ..colorFilter =
+              const ColorFilter.mode(Color(0x73000000), BlendMode.srcIn)
+          ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
+    canvas.translate(s.shadow, s.shadow);
+    painter.drawShape(canvas, s.copy(blend: 0));
+    canvas.restore();
+  } else {
+    painter.drawWithShadow(canvas, s.copy(blend: 0));
+  }
   final picture = recorder.endRecording();
   final image = await picture.toImage(w, h);
   final data =
@@ -370,6 +378,17 @@ void _border(_Pdf pdf, Shape s, String geometry) {
 
 Future<void> _shape(_Pdf pdf, Shape s) async {
   if (s.hidden) return;
+  // can the shape, without shadow and see-through, be written as curves?
+  final plain = s.copy(shadow: 0, blur: 0, opacity: 1, blend: 0);
+  final curves =
+      s.type == 'text' ? _textAsCurves(plain) : !_asPicture(plain);
+  if (curves && s.hasShadow) {
+    await _picture(pdf, s, shadowOnly: true);
+    return _shape(pdf, s.copy(shadow: 0, blur: 0));
+  }
+  if (curves && (s.opacity < 0.999 || s.blend != 0)) {
+    return _group(pdf, s, plain);
+  }
   if (s.type == 'text') {
     if (_textAsCurves(s)) {
       final made = await outlineText(s, 0);
@@ -423,22 +442,42 @@ Future<void> _shape(_Pdf pdf, Shape s) async {
   body.write('Q\n');
 }
 
+/// Draws [plain] on its own sheet first, then lays that sheet on the page
+/// with the see-through and blend of [s]. Everything stays as curves.
+Future<void> _group(_Pdf pdf, Shape s, Shape plain) async {
+  final page = pdf.body;
+  final sheet = StringBuffer();
+  pdf.body = sheet;
+  await _shape(pdf, plain);
+  pdf.body = page;
+  final packed = zlib.encode(sheet.toString().codeUnits);
+  final id = pdf.add(
+      '<< /Type /XObject /Subtype /Form '
+      '/BBox [-100000 -100000 100000 100000] '
+      '/Group << /S /Transparency /CS ${pdf.space} >> /Resources 4 0 R '
+      '/Filter /FlateDecode /Length ${packed.length} >>',
+      packed);
+  final name = 'F${pdf.groups++}';
+  pdf.images.add('/$name $id 0 R');
+  page.write('q\n');
+  pdf.state(s.opacity, s.opacity, s.blend);
+  page.write('/$name Do\nQ\n');
+}
+
 /// A one page PDF of the design.
 Future<Uint8List> vectorPdf(Doc d, {bool cmyk = false}) async {
   final pdf = _Pdf(cmyk);
-  final w = d.w * 0.75, h = d.h * 0.75;
+  // the app counts 300 design pixels to an inch, a PDF 72 points
+  const unit = 72 / 300;
+  final w = d.w * unit, h = d.h * unit;
   // from here on, places are design pixels counted from the top left
-  pdf.body.write('0.75 0 0 -0.75 0 ${_n(h)} cm\n');
+  pdf.body.write('$unit 0 0 -$unit 0 ${_n(h)} cm\n');
   pdf.body.write(pdf.colour(Colors.white));
   pdf.body.write('0 0 ${_n(d.w)} ${_n(d.h)} re f\n');
   for (final s in d.shapes) {
     await _shape(pdf, s);
   }
 
-  final resources = '<< /ExtGState << ${[
-    for (final e in pdf.states.entries) '/${e.value} << ${e.key} >>'
-  ].join(' ')} >> /Shading << ${pdf.shades.join(' ')} >> '
-      '/XObject << ${pdf.images.join(' ')} >> >>';
   final content = zlib.encode(pdf.body.toString().codeUnits);
   final drawing = pdf.add(
       '<< /Filter /FlateDecode /Length ${content.length} >>', content);
@@ -447,8 +486,9 @@ Future<Uint8List> vectorPdf(Doc d, {bool cmyk = false}) async {
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n'.codeUnits,
     ('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${_n(w)} ${_n(h)}] '
             '/Group << /S /Transparency /CS ${pdf.space} >> '
-            '/Resources $resources /Contents $drawing 0 R >>\n')
+            '/Resources 4 0 R /Contents $drawing 0 R >>\n')
         .codeUnits,
+    '${pdf.resources}\n'.codeUnits,
     ...pdf.objects,
   ];
   final out = <int>[...'%PDF-1.4\n'.codeUnits];

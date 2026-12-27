@@ -72,7 +72,7 @@ Future<void> exportPdf(Doc d, {bool vector = true, bool cmyk = false}) async {
   }
   final image = await _render(d, 2, false);
   final jpg = await _jpg(image);
-  final w = d.w * 0.75, h = d.h * 0.75;
+  final w = d.w * 72 / 300, h = d.h * 72 / 300;
   final out = <int>[...'%PDF-1.4\n'.codeUnits];
   final starts = <int>[];
   void object(String head, [List<int>? stream]) {
