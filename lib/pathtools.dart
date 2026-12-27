@@ -1,4 +1,4 @@
-// PATH TOOLS V2: knife, scissors, join, smooth, offset, shear, spiral, grid
+// PATH TOOLS V3: knife, scissors, join, smooth, offset, shear, spiral, grid
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -417,7 +417,9 @@ Future<List<List<Offset>>> _trace(
 Future<Shape?> outlineStroke(Shape x) async {
   final area = x.worldPath
       .getBounds()
-      .inflate(x.width * (x.isLine ? 6 * math.max(1.0, x.headSize) : 2) + 4);
+      .inflate(x.isLine
+          ? math.max(x.width, 2) * 6 * math.max(1.0, x.headSize) + 4
+          : x.width * 2 + 4);
   final k = math.min(3.0, 1800 / math.max(1.0, area.longestSide));
   final w = (area.width * k).ceil(), h = (area.height * k).ceil();
   final record = ui.PictureRecorder();

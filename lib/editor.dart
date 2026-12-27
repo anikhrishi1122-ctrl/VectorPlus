@@ -1,4 +1,4 @@
-// EDITOR FILE V52
+// EDITOR FILE V53
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -1084,6 +1084,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   String penMode = 'draw'; // draw, move, add, delete, curve, join, cut
   bool autoJoin = true;
   String handleLink = 'free'; // free, smooth, mirror
+  (int, int) linkedPoint = (-1, -1); // the point [handleLink] belongs to
   // while a photo is being traced, new paths are not filled over it
   bool get outlineOnly => shapes.any((s) => s.name == 'Reference');
   Offset? loupe; // where the finger is, for the magnifier
@@ -1596,6 +1597,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           grab = shapes[picked.first].nodePlace(node) - start;
           chosenPoint =
               shapes[picked.first].type == 'pen' ? node ~/ 3 : node;
+          readKind(picked.first, chosenPoint);
           drag = 'node';
           return;
         }
@@ -1639,6 +1641,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       chosenPoint = node == -1
           ? -1
           : (shapes[i].type == 'pen' ? node ~/ 3 : node);
+      readKind(i, chosenPoint);
       return;
     }
     if (many) {
@@ -1656,6 +1659,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
   // ---------------- pen ----------------
 
   double get snap => 26 / zoom;
+
+  /// A newly touched point keeps its own kind; the same point keeps
+  /// what was chosen for it (so Free can break a smooth point).
+  void readKind(int i, int k) {
+    final s = shapes[i];
+    if (s.type != 'pen' || k < 0 || linkedPoint == (i, k)) return;
+    linkedPoint = (i, k);
+    final kind = kindOf(s.points, k);
+    handleLink = kind == 'corner' ? 'free' : kind;
+  }
 
   bool openLine(Shape s) =>
       s.isLine &&
@@ -1846,6 +1859,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if (node != -1) grabNode(i);
           return;
         case 'add':
+          linkedPoint = (-1, -1);
+          if (t < 0.02 || t > 0.98) {
+            message(both('There is already a point here',
+                'এখানে আগে থেকেই পয়েন্ট আছে'));
+            return;
+          }
           next = splitPiece(pts, piece, t);
           chosenPoint = piece + 1;
         case 'delete':
@@ -1856,6 +1875,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           }
           next = [...pts]..removeRange(at * 3, at * 3 + 3);
           chosenPoint = -1;
+          linkedPoint = (-1, -1);
         case 'cut':
           if (!closed && (at == 0 || at == countOf(pts) - 1)) {
             message(both('This is already an end', 'এটি আগে থেকেই শেষ মাথা'));
@@ -1878,6 +1898,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void grabNode(int i) {
     grab = shapes[i].nodePlace(node) - start;
     chosenPoint = node ~/ 3;
+    readKind(i, chosenPoint);
     drag = 'node';
   }
 
@@ -2142,6 +2163,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         picked.length == 1 &&
         chosenPoint >= 0 &&
         shapes[picked.first].type == 'pen';
+    final sharp = node &&
+        chosenPoint < countOf(shapes[picked.first].points) &&
+        isCorner(shapes[picked.first].points, chosenPoint);
     return Material(
       color: _panel,
       borderRadius: BorderRadius.circular(16),
@@ -2152,13 +2176,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if (node)
             Row(children: [
               penButton('Free', Icons.call_split, () => setNode('free'),
-                  handleLink == 'free'),
+                  !sharp && handleLink == 'free'),
               penButton('Smooth', Icons.gesture, () => setNode('smooth'),
-                  handleLink == 'smooth'),
+                  !sharp && handleLink == 'smooth'),
               penButton('Mirror', Icons.sync_alt, () => setNode('mirror'),
-                  handleLink == 'mirror'),
-              penButton(
-                  'Corner', Icons.change_history, () => setNode('corner')),
+                  !sharp && handleLink == 'mirror'),
+              penButton('Corner', Icons.change_history,
+                  () => setNode('corner'), sharp),
             ]),
           Row(children: [
             for (final (mode, label, icon) in const [
@@ -4279,7 +4303,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final made = <int, Shape>{};
     for (final i in ids) {
       final s = from[i];
-      if (!canEdit(s) || s.width <= 0) continue;
+      if (!canEdit(s) || (!s.isLine && s.width <= 0)) continue;
       final o = await outlineStroke(s);
       if (o != null) made[i] = o;
     }

@@ -1,4 +1,4 @@
-// PEN FILE V1
+// PEN FILE V2
 // The sums behind the Pen tool. A path is a list of points in threes:
 // anchor, handle in, handle out.
 import 'dart:math' as math;
@@ -101,3 +101,15 @@ bool isCorner(List<Offset> p, int k) => math.max(
         (p[k * 3 + 1] - p[k * 3]).distance,
         (p[k * 3 + 2] - p[k * 3]).distance) <
     0.5;
+
+/// What anchor [k] is now, read from its two handles.
+String kindOf(List<Offset> p, int k) {
+  if (isCorner(p, k)) return 'corner';
+  final a = p[k * 3 + 1] - p[k * 3], b = p[k * 3 + 2] - p[k * 3];
+  if (a.distance < 0.5 ||
+      b.distance < 0.5 ||
+      a.dx * b.dx + a.dy * b.dy > -0.995 * a.distance * b.distance) {
+    return 'free';
+  }
+  return (a.distance - b.distance).abs() < 0.5 ? 'mirror' : 'smooth';
+}

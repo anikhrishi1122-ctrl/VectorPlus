@@ -1,4 +1,4 @@
-// EXPORT FILE V20
+// EXPORT FILE V21
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -196,8 +196,18 @@ class _ExportPanelState extends State<ExportPanel> {
   late bool clear = widget.doc.clear;
   bool only = false, busy = false;
 
-  Doc get doc =>
-      only ? onlyShapes(widget.doc, widget.chosen) : widget.doc;
+  /// The photo used for tracing is a guide, never part of the design.
+  late final List<Shape> chosen = [
+    for (final s in widget.chosen)
+      if (s.name != 'Reference') s
+  ];
+  late final Doc whole = Doc(widget.doc.id, widget.doc.w, widget.doc.h,
+      widget.doc.time, [
+    for (final s in widget.doc.shapes)
+      if (s.name != 'Reference') s
+  ], clear: widget.doc.clear);
+
+  Doc get doc => only ? onlyShapes(whole, chosen) : whole;
 
   double scaleFor(Doc d) {
     final own = int.tryParse(width);
@@ -316,7 +326,7 @@ class _ExportPanelState extends State<ExportPanel> {
               title: const Text('No background'),
               value: clear,
               onChanged: (v) => setState(() => clear = v)),
-        if (widget.chosen.isNotEmpty)
+        if (chosen.isNotEmpty)
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Only selected'),
