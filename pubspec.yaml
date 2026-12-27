@@ -17,6 +17,7 @@ dependencies:
   image: ^4.5.4
   gal: ^2.3.2
   flutter_file_dialog: ^3.3.0
+  qr: ^3.0.2
 
 flutter:
   uses-material-design: true
