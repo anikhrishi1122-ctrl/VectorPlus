@@ -1,4 +1,4 @@
-// TEXT FX FILE V4
+// TEXT FX FILE V5
 // More outlines, glow, 3D and word colours, with ready-made styles.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -18,6 +18,7 @@ class TextFx {
       this.depthAngle = 45,
       this.depthColor = 0xFF1E1E22,
       this.words = const {},
+      this.kern = const {},
       this.box = 0,
       this.boxPad = 16,
       this.boxRound = 0.2});
@@ -30,6 +31,9 @@ class TextFx {
   /// Words with their own colour: word number (from 0) -> colour.
   final Map<int, int> words;
 
+  /// Extra room after one letter: letter number (from 0) -> pixels.
+  final Map<int, double> kern;
+
   /// The highlight box behind the text: colour (0 = none), room, corners.
   final int box;
   final double boxPad, boxRound;
@@ -39,6 +43,7 @@ class TextFx {
       glow > 0 ||
       depth > 0 ||
       words.isNotEmpty ||
+      kern.isNotEmpty ||
       box != 0;
 
   double get ringWidth => rings.fold(0.0, (a, r) => a + r.$1);
@@ -55,6 +60,7 @@ class TextFx {
           double? depthAngle,
           int? depthColor,
           Map<int, int>? words,
+          Map<int, double>? kern,
           int? box,
           double? boxPad,
           double? boxRound}) =>
@@ -66,6 +72,7 @@ class TextFx {
           depthAngle: depthAngle ?? this.depthAngle,
           depthColor: depthColor ?? this.depthColor,
           words: words ?? this.words,
+          kern: kern ?? this.kern,
           box: box ?? this.box,
           boxPad: boxPad ?? this.boxPad,
           boxRound: boxRound ?? this.boxRound);
@@ -75,7 +82,8 @@ class TextFx {
       rings: [for (final r in rings) (r.$1 * k, r.$2)],
       glow: glow * k,
       depth: depth * k,
-      boxPad: boxPad * k);
+      boxPad: boxPad * k,
+      kern: {for (final e in kern.entries) e.key: e.value * k});
 
   Map<String, dynamic> toJson() => {
         'r': [
@@ -89,6 +97,8 @@ class TextFx {
         if (box != 0) ...{'bx': box, 'bp': boxPad, 'br': boxRound},
         if (words.isNotEmpty)
           'wd': {for (final e in words.entries) '${e.key}': e.value},
+        if (kern.isNotEmpty)
+          'kn': {for (final e in kern.entries) '${e.key}': e.value},
       };
 
   static TextFx fromJson(dynamic j) => j == null
@@ -104,6 +114,10 @@ class TextFx {
           depthAngle: (j['da'] as num?)?.toDouble() ?? 45,
           depthColor: j['dc'] ?? 0xFF1E1E22,
           box: j['bx'] ?? 0,
+          kern: {
+            for (final e in (j['kn'] as Map? ?? const {}).entries)
+              int.parse(e.key as String): (e.value as num).toDouble()
+          },
           boxPad: (j['bp'] as num?)?.toDouble() ?? 16,
           boxRound: (j['br'] as num?)?.toDouble() ?? 0.2,
           words: {
@@ -111,6 +125,44 @@ class TextFx {
                 int.parse(e.key as String): e.value as int
             });
 }
+
+// -- letters (pure) --
+/// The letters of a text as a reader sees them. A Bangla joined letter and
+/// its vowel signs count as one, so it is never cut apart.
+List<String> lettersOf(String text) {
+  const joiners = [0x09CD, 0x094D, 0x200D];
+  final out = <String>[];
+  for (final c in text.characters) {
+    if (out.isNotEmpty && joiners.contains(out.last.runes.last)) {
+      out.last += c;
+    } else {
+      out.add(c);
+    }
+  }
+  return out;
+}
+
+/// Keeps the spacing next to unchanged letters when the text is edited.
+Map<int, double> shiftKern(String old, String now, Map<int, double> kern) {
+  final a = lettersOf(old), b = lettersOf(now);
+  var front = 0, back = 0;
+  while (front < a.length && front < b.length && a[front] == b[front]) {
+    front++;
+  }
+  while (back < a.length - front &&
+      back < b.length - front &&
+      a[a.length - 1 - back] == b[b.length - 1 - back]) {
+    back++;
+  }
+  return {
+    for (final e in kern.entries)
+      if (e.key + 1 < front)
+        e.key: e.value
+      else if (e.key >= a.length - back)
+        e.key + b.length - a.length: e.value
+  };
+}
+// -- end letters --
 
 /// The words of a text, in order.
 List<String> wordsOf(String text) =>
@@ -205,7 +257,7 @@ class _Preset {
         noPicture: true,
         outline: outline * k,
         stroke: Color(stroke),
-        fx: fx.scaled(k));
+        fx: fx.scaled(k).copy(kern: s.fx.kern));
   }
 }
 

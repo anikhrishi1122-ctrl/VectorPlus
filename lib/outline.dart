@@ -1,4 +1,4 @@
-// OUTLINE FILE V2: turn a text into editable curves.
+// OUTLINE FILE V3: turn a text into editable curves.
 // The text is first drawn exactly as the app shows it (so joined Bangla
 // letters stay correct), then the edges of that drawing become curves.
 import 'dart:math' as math;
@@ -379,7 +379,7 @@ Future<List<Shape>> outlineText(Shape s, int group) async {
       color: s.color.withAlpha(255),
       noGradient: true,
       noPicture: true,
-      fx: TextFx(words: wordColours),
+      fx: TextFx(words: wordColours, kern: s.fx.kern),
       deco: s.deco.copy(pattern: 0));
 
   final box = plain.box;

@@ -1,4 +1,4 @@
-// SVG FILE V1: bring an SVG drawing in as editable shapes
+// SVG FILE V2: bring an SVG drawing in as editable shapes, text and gradients
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -10,6 +10,267 @@ final _num = RegExp(r'[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?');
 List<double> _nums(String? s) =>
     [for (final m in _num.allMatches(s ?? '')) double.parse(m[0]!)];
 
+// -- gradient sums (pure) --
+/// Colour stops moved along by [from] + offset * [size], then cut to 0..1.
+List<(double, int)> fitStops(
+    List<(double, int)> stops, double from, double size) {
+  final moved = <(double, int)>[];
+  var last = 0.0;
+  for (final (at, colour) in stops) {
+    // SVG never lets a stop go back
+    last = math.max(last, at.clamp(0.0, 1.0));
+    moved.add((from + last * size, colour));
+  }
+  if (moved.isEmpty) return moved;
+  int colourAt(double x) {
+    if (x <= moved.first.$1) return moved.first.$2;
+    for (var i = 1; i < moved.length; i++) {
+      final (b, cb) = moved[i];
+      if (x > b) continue;
+      final (a, ca) = moved[i - 1];
+      if (b - a < 1e-9) return cb;
+      final t = (x - a) / (b - a);
+      var mixed = 0;
+      for (var shift = 0; shift < 32; shift += 8) {
+        final p = (ca >> shift) & 255, q = (cb >> shift) & 255;
+        mixed |= (p + (q - p) * t).round() << shift;
+      }
+      return mixed;
+    }
+    return moved.last.$2;
+  }
+
+  return [
+    (0.0, colourAt(0)),
+    for (final e in moved)
+      if (e.$1 > 0 && e.$1 < 1) e,
+    (1.0, colourAt(1)),
+  ];
+}
+
+/// Where a straight gradient runs once the matrix [m] has bent it: its angle,
+/// where it starts and how long it is, across the stripes of colour.
+(double, double, double, double) gradientLine(
+    double x1, double y1, double x2, double y2, List<double> m) {
+  final sx = m[0] * x1 + m[2] * y1 + m[4], sy = m[1] * x1 + m[3] * y1 + m[5];
+  final dx = x2 - x1, dy = y2 - y1;
+  // the stripes are square to (dx, dy) before the matrix
+  final tx = m[0] * -dy + m[2] * dx, ty = m[1] * -dy + m[3] * dx;
+  var nx = ty, ny = -tx;
+  final size = math.sqrt(nx * nx + ny * ny);
+  if (size < 1e-12) return (0, sx, sy, 0);
+  nx /= size;
+  ny /= size;
+  var long = (m[0] * dx + m[2] * dy) * nx + (m[1] * dx + m[3] * dy) * ny;
+  if (long < 0) {
+    long = -long;
+    nx = -nx;
+    ny = -ny;
+  }
+  return (math.atan2(ny, nx), sx, sy, long);
+}
+
+/// The letters of XML text: &amp; &#x995; and friends.
+String unescapeXml(String text) => text.replaceAllMapped(
+        RegExp(r'&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);'), (m) {
+      final v = m[1]!;
+      if (v.startsWith('#')) {
+        final n = v.startsWith('#x')
+            ? int.tryParse(v.substring(2), radix: 16)
+            : int.tryParse(v.substring(1));
+        return n == null || n > 0x10FFFF ? m[0]! : String.fromCharCode(n);
+      }
+      const names = {
+        'amp': '&', 'lt': '<', 'gt': '>', 'quot': '"', 'apos': "'", //
+        'nbsp': ' ',
+      };
+      return names[v] ?? m[0]!;
+    });
+// -- end gradient sums --
+
+class _Gradient {
+  _Gradient(this.radial, this.values, this.stops);
+  final bool radial;
+  final Map<String, String> values;
+  final List<(double, int)> stops;
+}
+
+/// One line of an SVG text.
+class _Words {
+  _Words(this.x, this.y, this.style);
+  final double x, y;
+  final Map<String, String> style;
+  final text = StringBuffer();
+}
+
+/// Every gradient of the file, wherever it is written.
+Map<String, _Gradient> _gradients(
+    String text, RegExp attr, Map<String, Map<String, String>> classes) {
+  Map<String, String> read(String s) => {
+        for (final m in attr.allMatches(s)) m[1]!: m[2] ?? m[3] ?? ''
+      };
+  final raw = <String, (bool, Map<String, String>, String)>{};
+  for (final g in RegExp(
+          r'<(linear|radial)Gradient\b([^>]*?)(?:/>|>([\s\S]*?)</\1Gradient>)')
+      .allMatches(text)) {
+    final a = read(g[2]!);
+    final id = a['id'];
+    if (id != null) raw[id] = (g[1] == 'radial', a, g[3] ?? '');
+  }
+  final out = <String, _Gradient>{};
+  for (final entry in raw.entries) {
+    var (radial, values, inner) = entry.value;
+    // a gradient may borrow colours and places from another one
+    var next = values['href'] ?? values['xlink:href'];
+    final seen = {entry.key};
+    while (next != null && next.startsWith('#') && seen.add(next.substring(1))) {
+      final other = raw[next.substring(1)];
+      if (other == null) break;
+      values = {...other.$2, ...values};
+      if (!inner.contains('<stop')) inner = other.$3;
+      next = other.$2['href'] ?? other.$2['xlink:href'];
+    }
+    final stops = <(double, int)>[];
+    for (final m in RegExp(r'<stop\b([^>]*?)/?>').allMatches(inner)) {
+      final a = read(m[1]!);
+      final st = {
+        ...a,
+        for (final c in (a['class'] ?? '').split(' ')) ...?classes['.$c'],
+        ..._css(a['style']),
+      };
+      final colour = _color(st['stop-color'] ?? 'black',
+          double.tryParse(st['stop-opacity'] ?? '') ?? 1);
+      stops.add((_part(a['offset'], 0), colour.toARGB32()));
+    }
+    if (stops.isNotEmpty) out[entry.key] = _Gradient(radial, values, stops);
+  }
+  return out;
+}
+
+/// "50%" or "0.5"
+double _part(String? v, double missing) {
+  final n = _nums(v);
+  if (n.isEmpty) return missing;
+  return v!.trim().endsWith('%') ? n[0] / 100 : n[0];
+}
+
+_Gradient? _gradientOf(String? paint, Map<String, _Gradient> all) {
+  final m = RegExp(r'''url\(\s*['"]?#([^'")\s]+)''').firstMatch(paint ?? '');
+  return m == null ? null : all[m[1]];
+}
+
+/// [x] painted with [g]. [bounds] is the shape in the file, [m] and [k] bring
+/// it to the page, [move] places it.
+Shape _paintWith(Shape x, _Gradient g, Rect bounds, _M m, double k,
+    Offset move, double view) {
+  final boxUnits = g.values['gradientUnits'] != 'userSpaceOnUse';
+  var all = m;
+  if (boxUnits) {
+    all = _times(all,
+        [bounds.width, 0, 0, bounds.height, bounds.left, bounds.top]);
+  }
+  all = _transformOf(g.values['gradientTransform'], all);
+  double at(String key, double missing) {
+    final v = g.values[key];
+    if (boxUnits || v == null) {
+      return boxUnits ? _part(v, missing) : missing * view;
+    }
+    return v.trim().endsWith('%') ? _part(v, 0) * view : _part(v, 0);
+  }
+
+  final r = x.box;
+  List<(double, int)> stops;
+  var angle = 0.0;
+  if (g.radial) {
+    final far =
+        at('r', 0.5) * math.sqrt((all[0] * all[3] - all[1] * all[2]).abs()) * k;
+    stops = fitStops(
+        g.stops, 0, far / math.max(1.0, r.shortestSide * 0.7));
+  } else {
+    final (a, sx, sy, long) = gradientLine(
+        at('x1', 0), at('y1', 0), at('x2', 1), at('y2', 0), all);
+    angle = a;
+    final from = Offset(sx, sy) * k + move;
+    final way = Offset.fromDirection(a);
+    final width = math.max(1.0, r.width);
+    final d = from - r.center;
+    stops = fitStops(g.stops, (d.dx * way.dx + d.dy * way.dy) / width + 0.5,
+        long * k / width);
+  }
+  // a see-through fill makes every colour of the gradient see-through
+  stops = [
+    for (final (p, c) in stops)
+      (p, Color(c).withValues(alpha: Color(c).a * x.color.a).toARGB32())
+  ];
+  return x.copy(
+      color: Color(stops.first.$2),
+      color2: Color(stops.last.$2),
+      radial: g.radial,
+      turnColor: angle * 180 / math.pi % 360,
+      stops: [for (final (p, c) in stops) ...[p, c.toDouble()]]);
+}
+
+/// The font of the app that the file asks for; else the phone's own.
+String _fontOf(String? families) {
+  String plain(String s) =>
+      s.replaceAll(RegExp(r'''['"\s_-]'''), '').toLowerCase();
+  for (final wanted in (families ?? '').split(',')) {
+    for (final name in [...myFonts.keys, ...builtInFonts.keys]) {
+      if (name.isNotEmpty && plain(name) == plain(wanted)) return name;
+    }
+  }
+  return '';
+}
+
+/// One line of words as a text shape.
+Shape? _textShape(_Words w, _M m, double k, Offset move) {
+  final text = w.text.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (text.isEmpty) return null;
+  final style = w.style;
+  final scale = math.sqrt((m[0] * m[3] - m[1] * m[2]).abs()) * k;
+  final sizes = _nums(style['font-size']);
+  final size = (sizes.isEmpty ? 16.0 : sizes[0]) * scale;
+  if (size <= 0) return null;
+  final gaps = _nums(style['letter-spacing']);
+  final edge = _color(style['stroke'] ?? 'none',
+      double.tryParse(style['stroke-opacity'] ?? '') ?? 1);
+  final sw = _nums(style['stroke-width']);
+  final weight = style['font-weight'] ?? '';
+  final shape = Shape(
+      'text',
+      [Offset.zero],
+      _color(style['fill'] ?? 'black',
+          double.tryParse(style['fill-opacity'] ?? '') ?? 1),
+      text: text,
+      size: size,
+      font: _fontOf(style['font-family']),
+      bold: weight.startsWith('bold') || (int.tryParse(weight) ?? 0) >= 600,
+      italic: style['font-style'] == 'italic',
+      spacing: gaps.isEmpty ? 0 : gaps[0] * scale,
+      stroke: edge,
+      outline: edge.a == 0 ? 0 : (sw.isEmpty ? 1 : sw[0]) * scale / 2,
+      opacity: double.tryParse(style['opacity'] ?? '') ?? 1);
+  final painter = shape.textPainter;
+  final across = switch (style['text-anchor']) {
+    'middle' => painter.width / 2,
+    'end' => painter.width,
+    _ => 0.0,
+  };
+  final down =
+      painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+  final start = Offset(m[0] * w.x + m[2] * w.y + m[4],
+              m[1] * w.x + m[3] * w.y + m[5]) *
+          k +
+      move;
+  final angle = math.atan2(m[1], m[0]);
+  final half = Offset(painter.width / 2, painter.height / 2);
+  final toMiddle = half - Offset(across, down);
+  final middle = start +
+      Offset(toMiddle.dx * math.cos(angle) - toMiddle.dy * math.sin(angle),
+          toMiddle.dx * math.sin(angle) + toMiddle.dy * math.cos(angle));
+  return shape.copy(points: [middle - half], angle: angle);
+}
+
 Color _color(String v, double opacity) {
   v = v.trim().toLowerCase();
   const names = {
@@ -17,7 +278,7 @@ Color _color(String v, double opacity) {
     'green': 0x008000, 'blue': 0x0000ff, 'yellow': 0xffff00,
     'orange': 0xffa500, 'gray': 0x808080, 'grey': 0x808080,
   };
-  var rgb = names[v] ?? 0x888888; // gradients and unknown names: grey
+  var rgb = names[v] ?? 0x888888; // unknown names and patterns: grey
   if (v == 'none' || v == 'transparent') return const Color(0x00000000);
   if (v.startsWith('#')) {
     var h = v.substring(1);
@@ -170,17 +431,61 @@ Future<List<Shape>?> importSvg(double width, double height) async {
   final stack = <(Map<String, String>, _M)>[
     (<String, String>{}, <double>[1, 0, 0, 1, 0, 0])
   ];
-  final found = <(Path, Map<String, String>, double)>[];
+  // outlines and lines of words, kept in the order of the file
+  final found = <(Path?, _Words?, Map<String, String>, _M, Rect)>[];
+  final gradients = _gradients(text, attr, classes);
   var hidden = 0;
+  // inside <text>: its styles, the line being read and where reading stopped
+  final inText = <Map<String, String>>[];
+  _Words? words;
+  _M textMatrix = [1, 0, 0, 1, 0, 0];
+  var readTo = 0;
+  void take(int upTo) {
+    if (words != null && upTo > readTo) {
+      words!.text.write(unescapeXml(text
+          .substring(readTo, upTo)
+          .replaceAll('<![CDATA[', '')
+          .replaceAll(']]>', '')));
+    }
+  }
+
+  void line(Map<String, String> a, Map<String, String> style) {
+    double place(String key, String shift, double old) {
+      final n = _nums(a[key]);
+      var v = n.isEmpty ? old : n[0];
+      final d = _nums(a[shift]);
+      if (d.isNotEmpty) {
+        final size = _nums(style['font-size']);
+        v += a[shift]!.trim().endsWith('em')
+            ? d[0] * (size.isEmpty ? 16 : size[0])
+            : d[0];
+      }
+      return v;
+    }
+
+    final next = _Words(place('x', 'dx', words?.x ?? 0),
+        place('y', 'dy', words?.y ?? 0), style);
+    words = next;
+    found.add((null, next, style, textMatrix, Rect.zero));
+  }
   for (final t in tags.allMatches(text)) {
     final end = t[1] == '/', empty = t[4] == '/';
     final name = t[2]!;
+    if (inText.isNotEmpty) {
+      take(t.start);
+      readTo = t.end;
+    }
     if (const ['defs', 'clipPath', 'mask', 'pattern', 'symbol']
         .contains(name)) {
       if (!empty) hidden += end ? -1 : 1;
       continue;
     }
     if (end) {
+      if (inText.isNotEmpty && (name == 'text' || name == 'tspan')) {
+        inText.removeLast();
+        if (inText.isEmpty) words = null;
+        continue;
+      }
       if ((name == 'g' || name == 'svg') && stack.length > 1) {
         stack.removeLast();
       }
@@ -190,7 +495,8 @@ Future<List<Shape>?> importSvg(double width, double height) async {
       for (final m in attr.allMatches(t[3]!)) m[1]!: m[2] ?? m[3] ?? ''
     };
     final style = {
-      ...stack.last.$1,
+      // a tspan takes after the text around it
+      ...inText.isNotEmpty ? inText.last : stack.last.$1,
       ...a,
       for (final c in (a['class'] ?? '').split(' ')) ...?classes['.$c'],
       ..._css(a['style']),
@@ -201,6 +507,29 @@ Future<List<Shape>?> importSvg(double width, double height) async {
       continue;
     }
     if (hidden > 0 || style['display'] == 'none') continue;
+    if (name == 'text' && !empty) {
+      textMatrix = m;
+      inText
+        ..clear()
+        ..add(style);
+      words = null;
+      readTo = t.end;
+      line(a, style);
+      continue;
+    }
+    if (name == 'tspan' && inText.isNotEmpty) {
+      if (empty) continue;
+      // a tspan with its own place starts a new line of words
+      // and so does one that holds the first words, to keep its look
+      if (a.containsKey('x') ||
+          a.containsKey('y') ||
+          a.containsKey('dy') ||
+          words!.text.toString().trim().isEmpty) {
+        line(a, style);
+      }
+      inText.add(style);
+      continue;
+    }
     double v(String k) {
       final n = _nums(a[k]);
       return n.isEmpty ? 0 : n[0];
@@ -234,22 +563,83 @@ Future<List<Shape>?> importSvg(double width, double height) async {
     } else {
       continue;
     }
+    final local = path.getBounds(); // as written, for gradients
     path = path.transform(Float64List.fromList([
       m[0], m[1], 0, 0, m[2], m[3], 0, 0, //
       0, 0, 1, 0, m[4], m[5], 0, 1
     ]));
-    found.add((path, style, math.sqrt((m[0] * m[3] - m[1] * m[2]).abs())));
+    found.add((path, null, style, m, local));
   }
+  found.removeWhere(
+      (f) => f.$2 != null && f.$2!.text.toString().trim().isEmpty);
   if (found.isEmpty) return [];
-  final all = found
-      .map((f) => f.$1.getBounds())
-      .reduce((a, b) => a.expandToInclude(b));
+  // the page of the file, for gradients written in percent
+  final root = RegExp(r'<svg\b[^>]*>').firstMatch(text)?[0] ?? '';
+  final box = _nums(RegExp(r'''viewBox\s*=\s*["']([^"']*)''').firstMatch(root)?[1]);
+  final view = box.length == 4 ? math.max(box[2], box[3]) : math.max(width, height);
+  // words have no outline to measure yet, so their place is estimated
+  Rect boundsOf((Path?, _Words?, Map<String, String>, _M, Rect) f) {
+    final w = f.$2;
+    if (w == null) return f.$1!.getBounds();
+    final m = f.$4;
+    final n = _nums(f.$3['font-size']);
+    final size = n.isEmpty ? 16.0 : n[0];
+    final long = size * 0.55 * w.text.toString().trim().length;
+    final left = w.x -
+        switch (f.$3['text-anchor']) {
+          'middle' => long / 2,
+          'end' => long,
+          _ => 0.0,
+        };
+    final points = [
+      for (final p in [
+        Offset(left, w.y - size),
+        Offset(left + long, w.y - size),
+        Offset(left, w.y + size * 0.3),
+        Offset(left + long, w.y + size * 0.3),
+      ])
+        Offset(m[0] * p.dx + m[2] * p.dy + m[4],
+            m[1] * p.dx + m[3] * p.dy + m[5])
+    ];
+    return points
+        .map((p) => Rect.fromPoints(p, p))
+        .reduce((a, b) => a.expandToInclude(b));
+  }
+
+  final all =
+      found.map(boundsOf).reduce((a, b) => a.expandToInclude(b));
   if (all.longestSide <= 0) return [];
   final k = math.min(width, height) * 0.8 / all.longestSide;
   final move = Offset(width / 2, height / 2) - all.center * k;
 
   final out = <Shape>[];
-  for (final (path, style, scale) in found) {
+  for (final (path, wording, style, m, local) in found) {
+    if (wording != null) {
+      final made = _textShape(wording, m, k, move);
+      if (made == null) continue;
+      final g = _gradientOf(style['fill'], gradients);
+      // the gradient is measured on the box of the words
+      final r = made.box;
+      out.add(g == null
+          ? made
+          : _paintWith(
+              made,
+              g,
+              g.values['gradientUnits'] == 'userSpaceOnUse'
+                  ? r
+                  : Rect.fromLTWH(0, 0, r.width, r.height),
+              g.values['gradientUnits'] == 'userSpaceOnUse'
+                  ? m
+                  : [1 / k, 0, 0, 1 / k, (r.left - move.dx) / k,
+                      (r.top - move.dy) / k],
+              k,
+              move,
+              view));
+      continue;
+    }
+    final scale = math.sqrt((m[0] * m[3] - m[1] * m[2]).abs());
+    // the outline as it is written, for gradients
+    final g = _gradientOf(style['fill'], gradients);
     final opacity = double.tryParse(style['opacity'] ?? '') ?? 1;
     final fill = _color(style['fill'] ?? 'black',
         double.tryParse(style['fill-opacity'] ?? '') ?? 1);
@@ -258,7 +648,7 @@ Future<List<Shape>?> importSvg(double width, double height) async {
     final sw = _nums(style['stroke-width']);
     final width = line.a == 0 ? 0.0 : (sw.isEmpty ? 1 : sw[0]) * scale * k;
     final parts = <Shape>[];
-    for (final c in path.computeMetrics()) {
+    for (final c in path!.computeMetrics()) {
       final n = (c.length * k / 3).ceil().clamp(8, 600);
       final points = [
         for (var i = 0; i <= n; i++)
@@ -268,18 +658,21 @@ Future<List<Shape>?> importSvg(double width, double height) async {
       parts.add(Shape(open ? 'pencil' : 'poly', points, open ? line : fill,
           stroke: line, width: width, opacity: opacity));
     }
+    Shape painted(Shape x) => g == null || x.isLine || fill.a == 0
+        ? x
+        : _paintWith(x, g, local, m, k, move, view);
     if (parts.length < 2 || fill.a == 0) {
-      out.addAll(parts);
+      out.addAll(parts.map(painted));
     } else {
       // several outlines in one path: keep the holes
       final b = combinePaths(parts, 3).getBounds();
-      out.add(Shape('combo', [b.topLeft, b.bottomRight], fill,
+      out.add(painted(Shape('combo', [b.topLeft, b.bottomRight], fill,
           stroke: line,
           width: width,
           opacity: opacity,
           kids: parts,
           op: 3,
-          source: b));
+          source: b)));
     }
   }
   return out;

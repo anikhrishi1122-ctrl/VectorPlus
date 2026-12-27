@@ -1,4 +1,4 @@
-// EDITOR FILE V53
+// EDITOR FILE V54
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -432,30 +432,55 @@ class Shape {
 
   Shader? get shader => color2 == null ? null : gradientIn(box);
 
-  /// One piece for every word and every gap. Words are never cut inside,
-  /// so joined Bangla letters stay joined.
-  List<TextSpan> _wordSpans(Paint? foreground) {
-    var word = 0;
-    return [
-      for (final m in RegExp(r'\s+|\S+').allMatches(text))
-        () {
-          final part = m[0]!;
-          final own = part.trim().isEmpty ? null : fx.words[word++];
-          if (own == null) return TextSpan(text: part);
-          return TextSpan(
-              text: part,
-              style: foreground == null
-                  ? TextStyle(color: Color(own))
-                  : TextStyle(foreground: Paint()..color = Color(own)));
-        }()
-    ];
+  /// The text in pieces that differ in colour or letter room. It is only
+  /// cut between whole letters, so joined Bangla letters stay joined.
+  List<TextSpan> _spans(Paint? foreground, bool own) {
+    final out = <TextSpan>[];
+    var word = -1;
+    var inWord = false;
+    var buffer = '';
+    (int?, double) look = (null, spacing);
+    void flush() {
+      if (buffer.isEmpty) return;
+      final (colour, gap) = look;
+      out.add(TextSpan(
+          text: buffer,
+          style: TextStyle(
+              letterSpacing: gap,
+              color: colour == null || foreground != null
+                  ? null
+                  : Color(colour),
+              foreground: colour == null || foreground == null
+                  ? null
+                  : (Paint()..color = Color(colour)))));
+      buffer = '';
+    }
+
+    var i = 0;
+    for (final letter in lettersOf(text)) {
+      final blank = letter.trim().isEmpty;
+      if (!blank && !inWord) word++;
+      inWord = !blank;
+      final next = (
+        own && !blank ? fx.words[word] : null,
+        spacing + (fx.kern[i] ?? 0)
+      );
+      if (next != look) flush();
+      look = next;
+      buffer += letter;
+      i++;
+    }
+    flush();
+    return out;
   }
 
   /// [own]: words that have their own colour keep it.
-  TextPainter _layout(Paint? foreground, {bool own = false}) => TextPainter(
+  TextPainter _layout(Paint? foreground, {bool own = false}) {
+    final pieces = fx.kern.isNotEmpty || (own && fx.words.isNotEmpty);
+    return TextPainter(
         text: TextSpan(
-            text: own && fx.words.isNotEmpty ? null : text,
-            children: own && fx.words.isNotEmpty ? _wordSpans(foreground) : null,
+            text: pieces ? null : text,
+            children: pieces ? _spans(foreground, own) : null,
             style: TextStyle(
                 color: foreground == null ? color : null,
                 foreground: foreground,
@@ -473,6 +498,7 @@ class Shape {
         ][textAlign],
         textDirection: TextDirection.ltr,
       )..layout();
+  }
 
   TextPainter get textPainter => _layout(null);
 
@@ -3607,7 +3633,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final i = picked.first;
     final value = await askText(shapes[i].text);
     if (value == null || value.trim().isEmpty || !mounted) return;
-    edit((s) => s.copy(text: value));
+    edit((s) => s.copy(
+        text: value,
+        fx: s.fx.copy(kern: shiftKern(s.text, value, s.fx.kern))));
   }
 
   int newGroup() =>
@@ -4068,21 +4096,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// A small grid of buttons; tapping one closes it.
   /// Which group a choice of the Edit menu belongs to:
   /// 0 = what is inside, 1 = the outline's form, 2 = the rest.
+  /// The Edit menu's sections: 0 text or photo, 1 shape, 2 path, 3 style,
+  /// 4 arrange.
   static int editGroup(String label) {
-    if (const [
-      'Size', 'Curve', 'On path', 'To Outline', 'Cut', 'Corner', 'Points', //
-      'Offset Path', 'Join', 'Smooth', 'Shear', 'Again', 'Outline Stroke',
-      'Distort'
-    ].contains(label)) {
+    if (const ['Size', 'Corner', 'Split', 'Shear', 'Distort'].contains(label)) {
       return 1;
     }
-    return const [
-      'Offset', 'Stroke', 'Repeat', 'Copy style', 'Paste style', 'Isolate'
-    ]
-            .contains(label)
-        ? 2
-        : 0;
+    if (const ['Points', 'Join', 'Smooth', 'Offset Path', 'Border to Shape']
+        .contains(label)) {
+      return 2;
+    }
+    if (const [
+      'Gradient', 'Border', 'Back Border', 'Copy style', 'Paste style' //
+    ].contains(label)) {
+      return 3;
+    }
+    return const ['Repeat', 'Again', 'Isolate'].contains(label) ? 4 : 0;
   }
+
+  int editTab = 0; // the section last opened in the Edit menu
 
   /// The second group's colour must stay apart from the accent.
   Color groupColour(int group) {
@@ -4094,49 +4126,64 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void menu(String title, List<(IconData, String, VoidCallback, bool)> items,
       {bool grouped = false}) {
-    // keeps the order inside each group
-    final shown = grouped
-        ? [
-            for (var g = 0; g < 3; g++)
-              ...items.where((e) => editGroup(e.$2) == g)
-          ]
-        : items;
     final scroll = ScrollController();
-    Widget legend(int group, String label) => Padding(
-          padding: const EdgeInsets.only(left: 10),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            CircleAvatar(radius: 4, backgroundColor: groupColour(group)),
-            const SizedBox(width: 4),
-            Text(label,
-                style: const TextStyle(fontSize: 11, color: Colors.white60)),
-          ]),
-        );
-    sheet((c, _) => Column(
+    final groups = [
+      for (var g = 0; g < 5; g++)
+        if (items.any((e) => editGroup(e.$2) == g)) g
+    ];
+    String section(int g) => switch (g) {
+          0 => items.any((e) => e.$2 == 'Edit text' || e.$2 == 'On path')
+              ? both('Text', 'লেখা')
+              : both('Photo', 'ছবি'),
+          1 => both('Shape', 'আকৃতি'),
+          2 => both('Path', 'পাথ'),
+          3 => both('Style', 'স্টাইল'),
+          _ => both('Arrange', 'সাজান'),
+        };
+    sheet((c, setSheet) {
+      final tab = !grouped || groups.contains(editTab) ? editTab : groups.first;
+      final shown = grouped
+          ? [...items.where((e) => editGroup(e.$2) == tab)]
+          : items;
+      return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // the title stays while the buttons scroll
+            // the title or the sections stay while the buttons scroll
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Row(children: [
-                Text(tr(title),
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.bold)),
-                Expanded(
-                  child: !grouped
-                      ? const SizedBox()
-                      : FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerRight,
-                          child: Row(children: [
-                            if (shown.any((e) => editGroup(e.$2) == 0))
-                              legend(0, both('Content', 'ভেতরে')),
-                            legend(1, both('Form', 'আকৃতি')),
-                            legend(2, both('More', 'অন্যান্য')),
-                          ]),
+              child: !grouped
+                  ? Text(tr(title),
+                      style: const TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.bold))
+                  : Row(children: [
+                      for (final g in groups)
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setSheet(() => editTab = g),
+                            child: Container(
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              decoration: BoxDecoration(
+                                  color: g == tab
+                                      ? _orange.withValues(alpha: 0.22)
+                                      : null,
+                                  borderRadius: BorderRadius.circular(10)),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(section(g),
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: g == tab
+                                            ? _orange
+                                            : Colors.white60)),
+                              ),
+                            ),
+                          ),
                         ),
-                ),
-              ]),
+                    ]),
             ),
             Flexible(
               child: Padding(
@@ -4163,9 +4210,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                                   menuTile(
                                       icon,
                                       label,
-                                      grouped
-                                          ? groupColour(editGroup(label))
-                                          : _orange,
+                                      _orange,
                                       on,
                                       wide, () {
                                     Navigator.pop(c);
@@ -4180,7 +4225,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ),
             ),
           ],
-        ));
+        );
+    });
   }
 
   /// A tinted icon with its name below; filled when it is switched on.
@@ -4763,7 +4809,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final items = <(IconData, String, VoidCallback, bool)>[
       if (n > 1) ...[
         (Icons.join_full, 'Unite', () => combine(0), false),
-        (Icons.join_left, 'Cut front', () => combine(1), false),
+        (Icons.join_left, 'Minus Front', () => combine(1), false),
         (Icons.join_inner, 'Overlap', () => combine(2), false),
         (Icons.flip_to_front, 'Exclude', () => combine(3), false),
         if (n <= 4) (Icons.grid_view, 'Divide', divide, false),
@@ -4783,7 +4829,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void copyStyle() {
     styleClip = shapes[picked.first];
-    message('Style copied. Select another shape, then Edit > Paste style');
+    message('Style copied. Select another shape, then Edit > Style > Paste style');
   }
 
   /// Colours, border and shadow of the copied shape, on everything selected.
@@ -4972,6 +5018,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.edit_note, 'Edit text', editText, false),
         (Icons.font_download_outlined, 'Font', fontSheet, false),
         (Icons.text_format, 'Style', textStyleSheet, false),
+        (Icons.space_bar, 'Kerning', kerningSheet, first.fx.kern.isNotEmpty),
         (Icons.auto_awesome_motion, 'Text FX', textFxSheet, first.fx.active),
         (Icons.looks, 'Curve', curveSheet, false),
         (Icons.highlight, 'Highlight', highlightSheet, first.fx.box != 0),
@@ -5007,8 +5054,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.format_paint_outlined, 'Copy style', copyStyle, false),
       if (styleClip != null)
         (Icons.format_paint, 'Paste style', pasteStyle, false),
-      (Icons.content_cut, 'Cut', cutSheet, false),
-      (Icons.filter_none, 'Offset', offsetSheet, false),
+      (Icons.content_cut, 'Split', cutSheet, false),
+      (Icons.filter_none, 'Back Border', offsetSheet, false),
       (Icons.motion_photos_on_outlined, 'Offset Path', offsetPathSheet, false),
       if (picked.any((i) => shapes[i].isLine))
         (Icons.link, 'Join', joinPicked, false),
@@ -5016,14 +5063,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.format_italic, 'Shear', shearSheet, false),
       (Icons.replay, 'Again', againSheet, false),
       if (picked.any((i) => canEdit(shapes[i]) && shapes[i].width > 0))
-        (Icons.border_style, 'Outline Stroke', outlineBorder, false),
+        (Icons.border_style, 'Border to Shape', outlineBorder, false),
       if (picked.any((i) => canEdit(shapes[i])))
         (Icons.transform, 'Distort', freeDistort, false),
       if (first.group != 0 &&
           first.group != inside &&
           picked.every((i) => shapes[i].group == first.group))
         (Icons.center_focus_strong, 'Isolate', isolate, false),
-      (Icons.line_style, 'Stroke', () => colorSheet(1), first.dash > 0),
+      (Icons.line_style, 'Border', () => colorSheet(1), first.dash > 0),
       (Icons.copy_all, 'Repeat', repeatSheet, false),
       if (const ['rect', 'image', 'poly'].contains(one?.type))
         (Icons.rounded_corner, 'Corner', cornerSheet, false),
@@ -5046,7 +5093,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final one = picked.length == 1 ? first : null;
     menu('Effect', [
       (Icons.filter_drama_outlined, 'Shadow', shadowSheet, first.hasShadow),
-      (Icons.auto_awesome, 'Effects', effectSheet, false),
+      (Icons.auto_awesome, 'Glow & FX', effectSheet, false),
       (Icons.blur_on, 'Blur', blurSheet, first.blurStyle != 0),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
@@ -5685,6 +5732,72 @@ class _CanvasScreenState extends State<CanvasScreen> {
           _slider('Lines', s.lineHeight == 0 ? 1.2 : s.lineHeight, 0.7, 2.5,
               (v) => apply((x) => x.copy(lineHeight: v))),
         ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
+  /// Room between any two letters.
+  Future<void> kerningSheet() async {
+    final old = shapes;
+    final i = picked.first;
+    final letters = lettersOf(shapes[i].text);
+    final gaps = [
+      for (var g = 0; g + 1 < letters.length; g++)
+        if (!letters[g].contains('\n') && !letters[g + 1].contains('\n')) g
+    ];
+    if (gaps.isEmpty || shapes[i].locked) {
+      message(both('This needs unlocked text with two letters',
+          'আনলক করা অন্তত দুই অক্ষরের লেখা লাগবে'));
+      return;
+    }
+    var at = gaps.first;
+    String seen(String letter) => letter.trim().isEmpty ? '␣' : letter;
+    await sheet((c, setSheet) {
+      final s = shapes[i];
+      final most = math.max(20.0, s.size);
+      void set(Map<int, double> kern) {
+        setState(() => shapes = [...shapes]
+          ..[i] = shapes[i].copy(fx: shapes[i].fx.copy(kern: kern)));
+        setSheet(() {});
+      }
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(both('Pick two letters, then move the slider',
+              'দুটি অক্ষর বেছে স্লাইডার টানুন')),
+          const SizedBox(height: 8),
+          Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              alignment: WrapAlignment.center,
+              children: [
+                for (final g in gaps)
+                  ChoiceChip(
+                      label:
+                          Text('${seen(letters[g])} | ${seen(letters[g + 1])}'),
+                      selected: at == g,
+                      onSelected: (_) => setSheet(() => at = g)),
+              ]),
+          _slider(
+              '${both('Gap', 'ফাঁক')} ${(s.fx.kern[at] ?? 0).round()}',
+              (s.fx.kern[at] ?? 0).clamp(-most / 2, most).toDouble(),
+              -most / 2,
+              most, (v) {
+            final next = {...shapes[i].fx.kern, at: v.roundToDouble()};
+            if (v.round() == 0) next.remove(at);
+            set(next);
+          }),
+          Wrap(spacing: 8, children: [
+            OutlinedButton(
+                onPressed: () => set({...shapes[i].fx.kern}..remove(at)),
+                child: Text(both('Reset this', 'এটি আগের মতো'))),
+            OutlinedButton(
+                onPressed: () => set({}),
+                child: Text(both('Reset all', 'সব আগের মতো'))),
+          ]),
+        ]),
       );
     });
     if (mounted) setState(() => commit(old));
