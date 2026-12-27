@@ -1329,7 +1329,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> save() async {
     final data = encodeDoc();
     final prefs = await Store.getInstance();
-    await prefs.setString('doc_$id', data);
+    if (!await prefs.setString('doc_$id', data) && mounted) {
+      message(both('Not saved! Free some phone storage',
+          'সেভ হয়নি! ফোনের জায়গা খালি করুন'));
+    }
     // a copy every few minutes of work (see Settings)
     if (DateTime.now().difference(lastVersion).inMinutes >= look.versionMinutes) {
       await keepVersion('Auto');
@@ -1429,6 +1432,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void commit(List<Shape> old) {
     if (identical(old, shapes)) return;
     undoList.add(old);
+    if (undoList.length > 100) undoList.removeAt(0);
     redoList.clear();
     save();
   }
@@ -4738,7 +4742,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               height: MediaQuery.sizeOf(c).height * (sheetFull ? 1 : 0.45),
               child: TabBarView(children: [
                 GridView.count(
-                  crossAxisCount: 6,
+                  crossAxisCount: 5,
                   children: [
                     for (final s in stickers)
                       InkWell(
@@ -5003,7 +5007,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void backgroundSheet() {
     sheet((c, _) => GridView.count(
           shrinkWrap: true,
-          crossAxisCount: 4,
+          crossAxisCount: 5,
           padding: const EdgeInsets.all(16),
           mainAxisSpacing: 10,
           crossAxisSpacing: 10,
@@ -5629,6 +5633,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.blur_on, 'Blur', blurSheet, first.blurStyle != 0),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
+      (Icons.dashboard_customize, both('Magic layout', 'ম্যাজিক লেআউট'),
+          layoutMenu, false),
+      (Icons.colorize, both('Colour match', 'রং মেলানো'), colorMatch, false),
+      if (one?.type == 'text')
+        (Icons.visibility, both('Readable', 'পড়া-যায়'), autoReadable, false),
+      if (one?.type == 'image')
+        (Icons.person, both('Pop-out', 'পপ-আউট'), popOut, false),
       (Icons.gradient, 'Fade', fadeSheet, first.fade != 0),
       if (one?.type == 'image' || one?.picture != null)
         (Icons.auto_fix_high, 'Filter', filterSheet, false),
@@ -7084,6 +7095,148 @@ class _CanvasScreenState extends State<CanvasScreen> {
       });
     });
     if (mounted) setState(() => commit(old));
+  }
+
+  /// The biggest photo on the page, or -1.
+  int bigPhoto({bool lockedToo = false}) {
+    var best = -1;
+    var most = 0.0;
+    for (var i = 0; i < shapes.length; i++) {
+      final s = shapes[i];
+      if (s.type != 'image' || s.hidden || (s.locked && !lockedToo)) continue;
+      final area = s.box.width * s.box.height;
+      if (area > most) {
+        best = i;
+        most = area;
+      }
+    }
+    return best;
+  }
+
+  void layoutMenu() {
+    final names = [
+      both('Text left', 'লেখা বামে'),
+      both('Text right', 'লেখা ডানে'),
+      both('Top and bottom', 'উপরে-নিচে'),
+      both('Text on top', 'লেখা উপরে'),
+      both('Text below', 'লেখা নিচে'),
+    ];
+    menu(both('Magic layout', 'ম্যাজিক লেআউট'), [
+      for (var i = 0; i < names.length; i++)
+        (Icons.dashboard, names[i], () => magicLayout(i), false),
+    ]);
+  }
+
+  /// Arranges the biggest photo, title and second text. One undo step.
+  void magicLayout(int kind) {
+    // page fractions (left, top, width, height): photo, title, second text
+    const plans = [
+      [.52, .04, .46, .92, .04, .18, .46, .34, .04, .58, .42, .18],
+      [.02, .04, .46, .92, .50, .18, .46, .34, .54, .58, .42, .18],
+      [.15, .24, .70, .52, .05, .03, .90, .19, .10, .79, .80, .16],
+      [.08, .36, .84, .62, .05, .04, .90, .22, .15, .27, .70, .09],
+      [.08, .02, .84, .62, .05, .66, .90, .20, .15, .87, .70, .10],
+    ];
+    final p = plans[kind];
+    Rect place(int n) => Rect.fromLTWH(p[n] * widget.width,
+        p[n + 1] * widget.height, p[n + 2] * widget.width,
+        p[n + 3] * widget.height);
+    final texts = [
+      for (final s in shapes)
+        if (s.type == 'text' && !s.hidden && !s.locked) s
+    ]..sort((a, b) => b.size.compareTo(a.size));
+    final photo = bigPhoto();
+    if (photo < 0 && texts.isEmpty) {
+      message(both('Add a photo or text first', 'আগে ছবি বা লেখা দিন'));
+      return;
+    }
+    final next = [...shapes];
+    if (photo >= 0) {
+      final s = next[photo];
+      final to = place(0);
+      final f = math.min(to.width / s.box.width, to.height / s.box.height);
+      next[photo] = s.copy(points: [
+        for (final q in s.points) to.center + (q - s.box.center) * f
+      ]);
+    }
+    for (var i = 0; i < texts.length && i < 2; i++) {
+      final s = texts[i];
+      final to = place(4 + i * 4);
+      final f = math.min(to.width / s.box.width, to.height / s.box.height);
+      final big = s.copy(size: s.size * f);
+      final moved = big.copy(points: [
+        for (final q in big.points) q + (to.center - big.box.center)
+      ]);
+      next.remove(s); // texts go above the photo
+      next.add(moved);
+    }
+    setState(() => picked = {});
+    change(next);
+  }
+
+  /// Text colours that stand out against the colours of the photo.
+  Future<void> colorMatch() async {
+    final photo = bigPhoto(lockedToo: true);
+    final image = photo < 0 ? null : shapes[photo].picture?.image;
+    if (image == null) {
+      message(both('Add a photo first', 'আগে একটা ছবি দিন'));
+      return;
+    }
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null || !mounted) return;
+    final weight = List<double>.filled(12, 0);
+    final step = math.max(1, image.width * image.height ~/ 4000) * 4;
+    for (var i = 0; i + 3 < data.lengthInBytes; i += step) {
+      if (data.getUint8(i + 3) < 128) continue;
+      final c = HSVColor.fromColor(Color.fromARGB(255, data.getUint8(i),
+          data.getUint8(i + 1), data.getUint8(i + 2)));
+      weight[(c.hue ~/ 30) % 12] += c.saturation * c.value;
+    }
+    final most = weight.reduce(math.max);
+    final accent = most < 1
+        ? const Color(0xFFFFD166) // a grey photo: warm yellow
+        : HSVColor.fromAHSV(
+                1, (weight.indexOf(most) * 30 + 195) % 360, .85, 1)
+            .toColor();
+    var title = 0.0;
+    for (final s in shapes) {
+      if (s.type == 'text' && !s.locked) title = math.max(title, s.size);
+    }
+    if (title == 0) {
+      message(both('Add text first', 'আগে লেখা দিন'));
+      return;
+    }
+    change([
+      for (final s in shapes)
+        s.type == 'text' && !s.locked && !s.hidden
+            ? s.copy(
+                color: s.size == title ? accent : Colors.white,
+                noGradient: true,
+                stroke: const Color(0xFF101014),
+                outline: s.size * 0.06)
+            : s
+    ]);
+  }
+
+  /// Dark edge for light letters, light edge for dark ones, and a shadow.
+  void autoReadable() => edit((s) => s.copy(
+      outline: s.size * 0.06,
+      stroke: s.color.computeLuminance() > 0.35 ? Colors.black : Colors.white,
+      shadow: s.size * 0.05,
+      blur: s.size * 0.08));
+
+  /// Remove BG, then a white edge and a shadow. Nothing changes on cancel.
+  Future<void> popOut() async {
+    final old = shapes[picked.first].picture;
+    await removeBackground();
+    if (!mounted || picked.isEmpty || shapes[picked.first].picture == old) {
+      return;
+    }
+    edit((s) => s.copy(
+        outline: widget.width / 80,
+        stroke: Colors.white,
+        shadow: widget.width / 90,
+        blur: widget.width / 60));
   }
 
   Future<void> removeBackground() async {
