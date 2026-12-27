@@ -165,6 +165,7 @@ class Shape {
       this.width = 3,
       this.text = '',
       this.name = '',
+      this.sym = 0,
       this.angle = 0,
       this.size = 80,
       this.closed = false,
@@ -228,6 +229,7 @@ class Shape {
   final int side; // border: 0 centre, 1 inside, 2 outside
   final int headA, headB; // line ends
   final double headSize;
+  final int sym; // copies of one symbol share this number; 0 = none
   final int profile; // border shape: 0 even, 1-3 taper, 4 swell
 
   List<(double, Color)> get stopList => stops.isEmpty
@@ -323,6 +325,7 @@ class Shape {
           bool noGradient = false,
           String? text,
           String? name,
+          int? sym,
           double? width,
           double? angle,
           double? size,
@@ -384,6 +387,7 @@ class Shape {
           bold: bold ?? this.bold,
           text: text ?? this.text,
           name: name ?? this.name,
+          sym: sym ?? this.sym,
           kids: kids,
           op: op,
           source: source,
@@ -837,6 +841,7 @@ class Shape {
         'hb': headB,
         'hs': headSize,
         'pf': profile,
+        if (sym != 0) 'sy': sym,
         'cv': curve,
         'sl': slide,
         'fi': filter,
@@ -900,6 +905,7 @@ class Shape {
       headB: j['hb'] ?? 0,
       headSize: (j['hs'] as num?)?.toDouble() ?? 1,
       profile: j['pf'] ?? 0,
+      sym: j['sy'] ?? 0,
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       radii: [for (final v in j['rs'] ?? []) (v as num).toDouble()],
       picture: pictures?[j['img']],
@@ -4892,7 +4898,74 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
   }
 
+  /// The picked objects become one symbol (one group with one number).
+  void makeSymbol() {
+    if (picked.isEmpty) {
+      message('Select something first');
+      return;
+    }
+    var id = DateTime.now().millisecondsSinceEpoch;
+    for (final i in picked) {
+      if (shapes[i].sym != 0) id = shapes[i].sym;
+    }
+    final g = newGroup();
+    change([
+      for (var i = 0; i < shapes.length; i++)
+        picked.contains(i) ? shapes[i].copy(sym: id, group: g) : shapes[i]
+    ]);
+    message(both('Symbol made. Use Duplicate to make copies',
+        'Symbol হয়েছে। কপি বানাতে Duplicate চাপুন'));
+  }
+
+  /// Every other copy on this page is redrawn like the picked one,
+  /// keeping its own place and size.
+  void updateSymbol() {
+    final one = picked.isEmpty ? null : shapes[picked.first];
+    if (one == null || one.sym == 0 || one.group == 0) {
+      message(both('Select a symbol first', 'আগে একটি symbol select করুন'));
+      return;
+    }
+    Rect area(List<Shape> list) =>
+        list.map((s) => s.visual).reduce((a, b) => a.expandToInclude(b));
+    final master = [
+      for (final s in shapes)
+        if (s.sym == one.sym && s.group == one.group) s
+    ];
+    final others = <int, List<Shape>>{};
+    for (final s in shapes) {
+      if (s.sym == one.sym && s.group != one.group) {
+        (others[s.group] ??= []).add(s);
+      }
+    }
+    if (others.isEmpty) {
+      message(both('No other copy on this page', 'এই পেজে অন্য কপি নেই'));
+      return;
+    }
+    final from = area(master);
+    final next = <Shape>[];
+    final done = <int>{};
+    for (final s in shapes) {
+      final old = s.sym == one.sym ? others[s.group] : null;
+      if (old == null) {
+        next.add(s);
+      } else if (done.add(s.group)) {
+        final to = area(old);
+        final k = from.longestSide > 0
+            ? to.longestSide / from.longestSide
+            : 1.0;
+        next.addAll([
+          for (final m in master)
+            scaled(m, k, from.center, to.center).copy(group: s.group)
+        ]);
+      }
+    }
+    setState(() => picked = {});
+    change(next);
+  }
+
   void addMenu() => menu('Add', [
+        (Icons.hub_outlined, 'Make symbol', makeSymbol, false),
+        (Icons.sync, 'Update symbol', updateSymbol, false),
         (Icons.qr_code_2, 'QR code', addQr, false),
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
@@ -5530,14 +5603,38 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         'Taper both',
                         'Taper start',
                         'Taper end',
-                        'Swell'
+                        'Swell',
+                        'Custom'
                       ],
-                      s.profile,
+                      s.profile >= 100 ? 5 : s.profile,
                       (i) => apply(
                           () {},
                           (x) => x.copy(
-                              profile: i,
+                              // 10 at all five places: an even line
+                              profile: i < 5
+                                  ? i
+                                  : (x.profile >= 100
+                                      ? x.profile
+                                      : packWidths(List.filled(5, 10))),
                               width: x.width == 0 ? 8 : x.width)))),
+            if (s != null && s.profile >= 100)
+              for (final (k, name) in const [
+                'Start',
+                '25%',
+                'Middle',
+                '75%',
+                'End'
+              ].indexed)
+                _slider(
+                    '$name  ${widthPoints(s.profile)[k] * 10}%',
+                    widthPoints(s.profile)[k].toDouble(),
+                    0,
+                    20,
+                    (v) => apply(
+                        () {},
+                        (x) => x.copy(
+                            profile: packWidths(widthPoints(x.profile)
+                              ..[k] = v.round())))),
             labelled(
                 'Line',
                 chips(

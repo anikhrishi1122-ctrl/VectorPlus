@@ -44,6 +44,27 @@ List<Path> lineHeads(Shape s) {
   ];
 }
 
+// A custom width is kept inside [Shape.profile]: 100 plus five numbers
+// (0 to 20, meaning 0% to 200%) written in base 21.
+List<int> widthPoints(int profile) {
+  var v = profile - 100;
+  return [
+    for (var i = 0; i < 5; i++, v ~/= 21) v % 21
+  ];
+}
+
+int packWidths(List<int> points) =>
+    100 + points.reversed.fold(0, (int sum, p) => sum * 21 + p);
+
+double _widthAt(int profile, double t) {
+  final p = widthPoints(profile);
+  final at = (t * 4).clamp(0.0, 3.999);
+  final i = at.floor();
+  final k = at - i;
+  final soft = k * k * (3 - 2 * k);
+  return (p[i] + (p[i + 1] - p[i]) * soft) / 10;
+}
+
 /// Outline of a border whose width changes along the line.
 /// profile: 1 both ends thin, 2 thin start, 3 thin end, 4 swell.
 List<List<Offset>> profileShapes(Shape s) {
@@ -57,6 +78,7 @@ List<List<Offset>> profileShapes(Shape s) {
       final at = m.getTangentForOffset(m.length * t);
       if (at == null) continue;
       final f = switch (s.profile) {
+        >= 100 => _widthAt(s.profile, t),
         1 => math.sin(math.pi * t),
         2 => math.min(1.0, t / 0.6),
         3 => math.min(1.0, (1 - t) / 0.6),
