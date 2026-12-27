@@ -277,6 +277,8 @@ class _ColorPickerState extends State<ColorPicker> {
           }
         },
       ),
+      CmykBox(solid, (c) => use(HSVColor.fromColor(c).withAlpha(hsv.alpha)),
+          key: ValueKey('cmyk$hex')),
       ExpansionTile(
         title: const Text('RGB, Harmony, Image',
             style: TextStyle(fontSize: 13)),
@@ -332,4 +334,66 @@ class _ColorPickerState extends State<ColorPicker> {
       ),
     ]);
   }
+}
+
+/// Type the four printing inks, 0 to 100.
+class CmykBox extends StatefulWidget {
+  const CmykBox(this.color, this.onPick, {super.key});
+  final Color color;
+  final ValueChanged<Color> onPick;
+
+  @override
+  State<CmykBox> createState() => _CmykBoxState();
+}
+
+class _CmykBoxState extends State<CmykBox> {
+  late final boxes = () {
+    final c = widget.color;
+    final top = math.max(c.r, math.max(c.g, c.b));
+    double ink(double v) => top <= 0 ? 0 : (top - v) / top;
+    return [
+      for (final v in [ink(c.r), ink(c.g), ink(c.b), 1 - top])
+        TextEditingController(text: '${(v * 100).round()}')
+    ];
+  }();
+
+  @override
+  void dispose() {
+    for (final b in boxes) {
+      b.dispose();
+    }
+    super.dispose();
+  }
+
+  void apply() {
+    final v = [
+      for (final b in boxes)
+        (double.tryParse(b.text) ?? 0).clamp(0, 100) / 100
+    ];
+    int part(double ink) => (255 * (1 - ink) * (1 - v[3])).round();
+    widget.onPick(Color.fromARGB(255, part(v[0]), part(v[1]), part(v[2])));
+  }
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+        title: const Text('CMYK', style: TextStyle(fontSize: 13)),
+        tilePadding: EdgeInsets.zero,
+        shape: const Border(),
+        children: [
+          Row(children: [
+            for (var i = 0; i < 4; i++)
+              Expanded(
+                  child: Padding(
+                padding: const EdgeInsets.all(3),
+                child: TextField(
+                  controller: boxes[i],
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                      labelText: 'CMYK'[i], isDense: true, filled: true),
+                ),
+              )),
+            IconButton(onPressed: apply, icon: const Icon(Icons.check)),
+          ]),
+        ],
+      );
 }

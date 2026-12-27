@@ -14,6 +14,7 @@ import 'blur.dart';
 import 'combo.dart';
 import 'paint.dart';
 import 'pdf.dart';
+import 'outline.dart';
 import 'lang.dart';
 import 'look.dart';
 
@@ -83,9 +84,13 @@ Future<String> exportPdf(Doc d,
     {bool vector = true,
     bool cmyk = false,
     bool marks = false,
-    bool save = false}) async {
+    bool save = false,
+    double times = 1,
+    List<Doc>? pages}) async {
   if (vector) {
-    return _deliver(await vectorPdf(d, cmyk: cmyk, marks: marks),
+    return _deliver(
+        await vectorPdf(d,
+            cmyk: cmyk, marks: marks, times: times, pages: pages),
         'VectorPlus_${d.id}.pdf', 'application/pdf', save);
   }
   final image = await _render(d, 2, false);
@@ -224,6 +229,24 @@ class _ExportPanelState extends State<ExportPanel> {
   late bool clear = widget.doc.clear;
   bool only = false, busy = false;
   bool vector = true, cmyk = false; // for PDF
+  bool allPages = false, tenTimes = false;
+
+  /// Every page of this design in order; the open page as it is now.
+  Future<List<Doc>> pagesOfDesign() async {
+    final root = whole.id.split('_p').first;
+    final mine = RegExp('^${RegExp.escape(root)}(_p\\d+)?\$');
+    int number(Doc x) => x.id == root ? 1 : int.parse(x.id.split('_p').last);
+    final found = [
+      for (final x in await loadDocs())
+        if (mine.hasMatch(x.id) && x.id != whole.id)
+          Doc(x.id, x.w, x.h, x.time, [
+            for (final s in x.shapes)
+              if (s.name != 'Reference') s
+          ], clear: x.clear),
+      whole
+    ];
+    return found..sort((a, b) => number(a).compareTo(number(b)));
+  }
 
   /// The photo used for tracing is a guide, never part of the design.
   late final List<Shape> chosen = [
@@ -265,7 +288,12 @@ class _ExportPanelState extends State<ExportPanel> {
         note = await exportSvg(d, background: !see, save: gallery);
       } else {
         note = await exportPdf(d,
-            vector: vector, cmyk: cmyk, marks: look.marks, save: gallery);
+            vector: vector,
+            cmyk: cmyk,
+            marks: look.marks,
+            save: gallery,
+            times: tenTimes ? 10 : 1,
+            pages: vector && allPages ? await pagesOfDesign() : null);
       }
     } catch (_) {
       note = 'Export failed. Try a smaller size.';
@@ -363,6 +391,19 @@ class _ExportPanelState extends State<ExportPanel> {
                   'ভেক্টর (যেকোনো মাপে ঝকঝকে)')),
               value: vector,
               onChanged: (v) => setState(() => vector = v)),
+          if (vector)
+            SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(both('All pages in one PDF', 'সব পেজ এক PDF-এ')),
+                value: allPages,
+                onChanged: (v) => setState(() => allPages = v)),
+          if (vector)
+            SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(both('10× size (for 1:10 banner)',
+                    '১০ গুণ মাপ (1:10 ব্যানারের জন্য)')),
+                value: tenTimes,
+                onChanged: (v) => setState(() => tenTimes = v)),
           if (vector)
             SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -547,6 +588,15 @@ Future<(ui.Rect, String)> _bake(Shape s) async {
 
 Future<String> exportSvg(Doc d,
     {bool background = true, bool save = false}) async {
+  // letters become real curves, so no font is needed to open the file
+  final shapes = <Shape>[];
+  for (final s in d.shapes) {
+    final made = s.type == 'text' && !s.hidden && textAsCurves(s)
+        ? await outlineText(s, 0)
+        : <Shape>[];
+    shapes.addAll(made.isEmpty ? [s] : made);
+  }
+  d = Doc(d.id, d.w, d.h, d.time, shapes, clear: d.clear);
   final baked = <Shape, (ui.Rect, String)>{};
   for (final s in _everyShape(d.shapes)) {
     if (!s.hidden && s.needsBake) baked[s] = await _bake(s);

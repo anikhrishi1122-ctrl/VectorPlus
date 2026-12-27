@@ -27,6 +27,15 @@ const readySizes = [
   ('Facebook পোস্ট', 1080.0, 1080.0),
   ('Instagram পোস্ট', 1080.0, 1350.0),
   ('Story', 1080.0, 1920.0),
+  // print sizes, 300 pixels to an inch
+  ('A4', 2480.0, 3508.0),
+  ('A5 Flyer', 1748.0, 2480.0),
+  ('A3 Poster', 3508.0, 4961.0),
+  ('Visiting 89×51mm', 1051.0, 602.0),
+  ('Credit card', 1011.0, 638.0),
+  // banners drawn at 1:10
+  ('Banner 6×3ft 1:10', 2160.0, 1080.0),
+  ('Banner 8×4ft 1:10', 2880.0, 1440.0),
 ];
 
 Shape slot(double l, double t, double r, double b, [double radius = 0]) =>

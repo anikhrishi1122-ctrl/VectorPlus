@@ -212,7 +212,7 @@ bool _asPicture(Shape s) {
   return false;
 }
 
-bool _textAsCurves(Shape s) =>
+bool textAsCurves(Shape s) =>
     s.picture == null &&
     s.deco.pattern == 0 &&
     !s.hasShadow &&
@@ -393,7 +393,7 @@ Future<void> _shape(_Pdf pdf, Shape s) async {
   // can the shape, without shadow and see-through, be written as curves?
   final plain = s.copy(shadow: 0, blur: 0, opacity: 1, blend: 0);
   final curves =
-      s.type == 'text' ? _textAsCurves(plain) : !_asPicture(plain);
+      s.type == 'text' ? textAsCurves(plain) : !_asPicture(plain);
   if (curves && s.hasShadow) {
     await _picture(pdf, s, shadowOnly: true);
     return _shape(pdf, s.copy(shadow: 0, blur: 0));
@@ -402,7 +402,7 @@ Future<void> _shape(_Pdf pdf, Shape s) async {
     return _group(pdf, s, plain);
   }
   if (s.type == 'text') {
-    if (_textAsCurves(s)) {
+    if (textAsCurves(s)) {
       final made = await outlineText(s, 0);
       if (made.isNotEmpty) {
         for (final piece in made) {
@@ -491,15 +491,24 @@ Shape _bleeding(Shape s, Doc d, double extra) {
 /// A one page PDF of the design.
 /// [marks]: 3 mm bleed around the page and crop marks outside it.
 Future<Uint8List> vectorPdf(Doc d,
-    {bool cmyk = false, bool marks = false}) async {
+    {bool cmyk = false,
+    bool marks = false,
+    double times = 1,
+    List<Doc>? pages}) async {
   final pdf = _Pdf(cmyk);
   // the app counts 300 design pixels to an inch, a PDF 72 points
-  const unit = 72 / 300;
-  final w = d.w * unit, h = d.h * unit;
+  // [times]: 10 prints a 1:10 banner drawing at its real size
+  final unit = 72 / 300 * times;
   const bleed = 3 * 72 / 25.4; // 3 mm in points
   const long = 18.0; // length of a crop mark
   final edge = marks ? bleed + long : 0.0;
   final extra = marks ? bleed / unit : 0.0; // the bleed in design pixels
+  final kids = <int>[];
+  var first = '';
+  final list = pages ?? [d];
+  for (final d in list) {
+  pdf.body = StringBuffer();
+  final w = d.w * unit, h = d.h * unit;
   // from here on, places are design pixels counted from the top left
   pdf.body.write('q\n$unit 0 0 -$unit ${_n(edge)} ${_n(h + edge)} cm\n');
   final paper = '${_n(-extra)} ${_n(-extra)} '
@@ -529,19 +538,27 @@ Future<Uint8List> vectorPdf(Doc d,
   final content = zlib.encode(pdf.body.toString().codeUnits);
   final drawing = pdf.add(
       '<< /Filter /FlateDecode /Length ${content.length} >>', content);
+  final page = '<< /Type /Page /Parent 2 0 R '
+      '/MediaBox [0 0 ${_n(w + edge * 2)} ${_n(h + edge * 2)}] '
+      '/TrimBox [${_n(edge)} ${_n(edge)} ${_n(w + edge)} ${_n(h + edge)}] '
+      '/BleedBox [${_n(edge - (marks ? bleed : 0))} '
+      '${_n(edge - (marks ? bleed : 0))} '
+      '${_n(w + edge + (marks ? bleed : 0))} '
+      '${_n(h + edge + (marks ? bleed : 0))}] '
+      '/Group << /S /Transparency /CS ${pdf.space} >> '
+      '/Resources 4 0 R /Contents $drawing 0 R >>\n';
+  if (first.isEmpty) {
+    first = page;
+  } else {
+    kids.add(pdf.add(page));
+  }
+  }
   final all = <List<int>>[
     '<< /Type /Catalog /Pages 2 0 R >>\n'.codeUnits,
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n'.codeUnits,
-    ('<< /Type /Page /Parent 2 0 R '
-            '/MediaBox [0 0 ${_n(w + edge * 2)} ${_n(h + edge * 2)}] '
-            '/TrimBox [${_n(edge)} ${_n(edge)} ${_n(w + edge)} ${_n(h + edge)}] '
-            '/BleedBox [${_n(edge - (marks ? bleed : 0))} '
-            '${_n(edge - (marks ? bleed : 0))} '
-            '${_n(w + edge + (marks ? bleed : 0))} '
-            '${_n(h + edge + (marks ? bleed : 0))}] '
-            '/Group << /S /Transparency /CS ${pdf.space} >> '
-            '/Resources 4 0 R /Contents $drawing 0 R >>\n')
+    '<< /Type /Pages /Kids [3 0 R ${kids.map((i) => '$i 0 R').join(' ')}] '
+            '/Count ${kids.length + 1} >>\n'
         .codeUnits,
+    first.codeUnits,
     '${pdf.resources}\n'.codeUnits,
     ...pdf.objects,
   ];

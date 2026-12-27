@@ -27,6 +27,7 @@ import 'blur.dart';
 import 'outline.dart';
 import 'pathtools.dart';
 import 'pen.dart';
+import 'qrmake.dart';
 
 Color get _orange => look.accent;
 Color get _panel => look.panel;
@@ -4877,7 +4878,22 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change([made, ...shapes.skip(had ? 1 : 0)]);
   }
 
+  Future<void> addQr() async {
+    final text = await askQrText(context);
+    if (text == null || text.isEmpty || !mounted) return;
+    try {
+      change([
+        ...shapes,
+        ...qrShapes(text, widget.width, widget.height, newGroup())
+      ]);
+    } catch (_) {
+      message(both('This text is too long for a QR code',
+          'এই লেখা QR কোডের জন্য বেশি লম্বা'));
+    }
+  }
+
   void addMenu() => menu('Add', [
+        (Icons.qr_code_2, 'QR code', addQr, false),
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
