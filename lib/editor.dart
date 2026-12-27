@@ -1,4 +1,4 @@
-// EDITOR FILE V50
+// EDITOR FILE V51
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -26,6 +26,7 @@ import 'templates.dart';
 import 'blur.dart';
 import 'outline.dart';
 import 'pathtools.dart';
+import 'pen.dart';
 
 Color get _orange => look.accent;
 Color get _panel => look.panel;
@@ -1069,6 +1070,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
   int node = -1;
   int handle = -1;
   bool closing = false;
+  String penMode = 'draw'; // draw, move, add, delete, curve, join, cut
+  bool autoJoin = true, outlineOnly = false, loupeOn = true;
+  Offset? loupe; // where the finger is, for the magnifier
+  (Shape, bool)? joinFrom; // the first end tapped with Join
+  (Shape, bool)? joinBefore;
   double? guideX, guideY; // where the moving shape is snapping
   List<double> vGuides = [], hGuides = []; // lines pulled from the ruler
   List<double> oldV = [], oldH = [];
@@ -1469,6 +1475,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       setState(() => builderTouch(start));
       return;
     }
+    if (tool == 'pen') loupe = e.localPosition;
     var onGuide = false;
     setState(() => onGuide = guideDown());
     if (onGuide) return;
@@ -1626,43 +1633,508 @@ class _CanvasScreenState extends State<CanvasScreen> {
     dragSet = {...picked};
   }
 
+  // ---------------- pen ----------------
+
+  double get snap => 26 / zoom;
+
+  bool openLine(Shape s) =>
+      s.isLine &&
+      !s.hidden &&
+      !s.locked &&
+      s.breaks.isEmpty &&
+      (inside == 0 || s.group == inside);
+
+  /// The first and last place of an open line.
+  (Offset, Offset) endsOf(Shape s) {
+    final c = s.box.center;
+    final last = s.type == 'pen' ? s.points.length - 3 : s.points.length - 1;
+    return (
+      turn(s.points.first, c, s.angle),
+      turn(s.points[last], c, s.angle)
+    );
+  }
+
+  /// The open line with an end near [p]: (number, true for its last end).
+  (int, bool)? endNear(Offset p, {int skip = -1}) {
+    (int, bool)? best;
+    var near = snap;
+    for (var i = shapes.length - 1; i >= 0; i--) {
+      if (i == skip || !openLine(shapes[i])) continue;
+      final (a, b) = endsOf(shapes[i]);
+      if ((a - p).distance < near) {
+        near = (a - p).distance;
+        best = (i, false);
+      }
+      if ((b - p).distance < near) {
+        near = (b - p).distance;
+        best = (i, true);
+      }
+    }
+    return best;
+  }
+
+  /// [x] redrawn along [points]. A line that gets closed stays unfilled.
+  Shape lineAs(Shape x, List<Offset> points, bool closed) {
+    final next = penFrom(x, [points], closed);
+    return closed && x.isLine
+        ? next.copy(color: const Color(0x00000000), noGradient: true)
+        : next;
+  }
+
+  /// Any editable shape as pen points on the page.
+  List<Offset> penPointsOf(Shape s) {
+    if (s.isLine) return openPoints(s);
+    var x = s;
+    if (x.type == 'rect' || x.type == 'oval') {
+      if (x.radius == 0 && x.radii.isEmpty) x = withPoints(x);
+    }
+    if (x.type == 'pen') {
+      final c = x.box.center;
+      return [for (final q in x.points) turn(q, c, x.angle)];
+    }
+    final rings = contoursOf(s.worldPath);
+    return rings.isEmpty ? [] : ringPoints(rings.first.$1);
+  }
+
+  bool penEditable(Shape s) =>
+      !s.hidden &&
+      canEdit(s) &&
+      s.type != 'combo' &&
+      s.breaks.isEmpty &&
+      (inside == 0 || s.group == inside);
+
   void penDown() {
     closing = false;
     penBefore = penIndex;
+    joinBefore = joinFrom;
+    if (penMode != 'draw') {
+      penEdit();
+      return;
+    }
     drag = 'pen';
+    nodeMode = false;
     final point = [start, start, start];
     if (penIndex == -1) {
-      shapes = [
-        ...shapes,
-        Shape('pen', point, fill,
-            stroke: stroke,
-            color2: fill2,
-            opacity: opacity,
-            width: lineWidth)
-      ];
-      penIndex = shapes.length - 1;
-    } else {
-      final s = shapes[penIndex];
-      if (s.points.length >= 9 &&
-          (s.points[0] - start).distance < 22 / zoom) {
-        closing = true;
+      picked = {};
+      final end = endNear(start);
+      if (end != null) {
+        // carry on an old line from the end that was touched
+        final (i, last) = end;
+        final old = openPoints(shapes[i]);
+        shapes = [...shapes]
+          ..[i] = lineAs(shapes[i], last ? old : reversePath(old), false);
+        penIndex = i;
+        drag = '';
         return;
       }
-      shapes = [...shapes];
-      shapes[penIndex] = s.copy(points: [...s.points, ...point]);
+      shapes = [
+        ...shapes,
+        Shape('pen', point, outlineOnly ? const Color(0x00000000) : fill,
+            stroke: stroke,
+            color2: outlineOnly ? null : fill2,
+            opacity: opacity,
+            width: lineWidth > 0 ? lineWidth : 3)
+      ];
+      penIndex = shapes.length - 1;
+      return;
     }
-    picked = {};
+    final s = shapes[penIndex];
+    if (s.points.length >= 9 && (s.points[0] - start).distance < 22 / zoom) {
+      closing = true;
+      return;
+    }
+    final other = endNear(start, skip: penIndex);
+    if (other != null) {
+      // touching the end of another line joins the two
+      final (j, last) = other;
+      final q = openPoints(shapes[j]);
+      var all =
+          appendPath(s.points, last ? reversePath(q) : q, 0.5);
+      final ring = closePath(all, snap);
+      final closed = ring.length < all.length;
+      shapes = [...shapes]..[penIndex] = lineAs(s, ring, closed);
+      shapes.removeAt(j);
+      if (j < penIndex) penIndex--;
+      if (closed) penIndex = -1;
+      drag = '';
+      return;
+    }
+    shapes = [...shapes]
+      ..[penIndex] = s.copy(points: [...s.points, ...point]);
+  }
+
+  /// Every Pen mode other than Draw.
+  void penEdit() {
+    drag = '';
+    if (penMode == 'join') {
+      penJoin();
+      return;
+    }
+    if (penMode == 'move' && nodeMode && picked.length == 1) {
+      node = shapes[picked.first].nodeAt(start, 28 / zoom, chosenPoint);
+      if (node != -1) {
+        grabNode(picked.first);
+        return;
+      }
+    }
+    for (var i = shapes.length - 1; i >= 0; i--) {
+      final s = shapes[i];
+      if (!penEditable(s) ||
+          !s.visual.inflate(30 / zoom).contains(start)) {
+        continue;
+      }
+      final pts = penPointsOf(s);
+      if (pts.length < 6) continue;
+      final closed = !s.isLine;
+      final (piece, t, far) = nearestPiece(pts, closed, start);
+      var at = -1;
+      var near = 28 / zoom;
+      for (var k = 0; k < countOf(pts); k++) {
+        final away = (anchorAt(pts, k) - start).distance;
+        if (away < near) {
+          near = away;
+          at = k;
+        }
+      }
+      // handles may stick out far from the line, so Move looks at them too
+      final onLine = far < 24 / zoom;
+      if (at < 0 && !(onLine && (penMode == 'add' || penMode == 'move'))) {
+        continue;
+      }
+      picked = {i};
+      nodeMode = true;
+      var next = pts;
+      switch (penMode) {
+        case 'move':
+          // a drag starts from [before], so the change to pen points is
+          // made a step of its own first
+          if (s.type != 'pen' || s.angle != 0) {
+            final old = shapes;
+            shapes = [...shapes]..[i] = lineAs(s, pts, closed);
+            commit(old);
+            before = shapes;
+          }
+          node = shapes[i].nodeAt(start, 28 / zoom);
+          chosenPoint = node < 0 ? -1 : node ~/ 3;
+          if (node != -1) grabNode(i);
+          return;
+        case 'add':
+          next = splitPiece(pts, piece, t);
+          chosenPoint = piece + 1;
+        case 'delete':
+          if (countOf(pts) <= (closed ? 3 : 2)) {
+            message(both('No more points can be removed',
+                'আর পয়েন্ট মোছা যাবে না'));
+            return;
+          }
+          next = [...pts]..removeRange(at * 3, at * 3 + 3);
+          chosenPoint = -1;
+        case 'curve':
+          final n = countOf(pts);
+          final p = anchorAt(pts, at);
+          final before = closed || at > 0 ? anchorAt(pts, (at + n - 1) % n) : p;
+          final after = closed || at < n - 1 ? anchorAt(pts, (at + 1) % n) : p;
+          final d = after - before;
+          var into = p, out = p;
+          if (isCorner(pts, at) && d.distance > 0) {
+            final way = d / d.distance;
+            into = p - way * ((p - before).distance / 3);
+            out = p + way * ((after - p).distance / 3);
+          }
+          next = [...pts]..setRange(at * 3, at * 3 + 3, [p, into, out]);
+          chosenPoint = at;
+        case 'cut':
+          if (!closed && (at == 0 || at == countOf(pts) - 1)) {
+            message(both('This is already an end', 'এটি আগে থেকেই শেষ মাথা'));
+            return;
+          }
+          final parts = cutPath(pts, closed, at);
+          shapes = [...shapes]
+            ..replaceRange(
+                i, i + 1, [for (final q in parts) lineAs(s, q, false)]);
+          picked = {};
+          nodeMode = false;
+          return;
+      }
+      shapes = [...shapes]..[i] = lineAs(s, next, closed);
+      return;
+    }
+    drag = 'pan';
+  }
+
+  void grabNode(int i) {
+    grab = shapes[i].nodePlace(node) - start;
+    chosenPoint = node ~/ 3;
+    drag = 'node';
+  }
+
+  /// Join: tap one end, then the end it should meet.
+  void penJoin() {
+    final end = endNear(start);
+    if (end == null) {
+      drag = 'pan';
+      return;
+    }
+    final (j, last) = end;
+    final first = joinFrom;
+    final i = first == null ? -1 : shapes.indexOf(first.$1);
+    if (first == null || i < 0) {
+      joinFrom = (shapes[j], last);
+      return;
+    }
+    joinFrom = null;
+    if (i == j) {
+      if (first.$2 == last) return; // the same end again: start over
+      final p = openPoints(shapes[i]);
+      if (countOf(p) < 2) return;
+      shapes = [...shapes]
+        ..[i] = lineAs(shapes[i], closePath(p, snap), true);
+      return;
+    }
+    var a = openPoints(shapes[i]), b = openPoints(shapes[j]);
+    if (!first.$2) a = reversePath(a);
+    if (last) b = reversePath(b);
+    final all = appendPath(a, b, snap);
+    final ring = closePath(all, snap);
+    shapes = [...shapes]
+      ..[i] = lineAs(shapes[i], ring, ring.length < all.length);
+    shapes.removeAt(j);
+  }
+
+  /// After a pencil stroke: stick it to the ends it touches.
+  void joinStroke() {
+    final n = shapes.length - 1;
+    final s = shapes[n];
+    if (!openLine(s)) return;
+    final (from, to) = endsOf(s);
+    final a = endNear(from, skip: n);
+    var b = endNear(to, skip: n);
+    var closed = false;
+    if (a != null && b != null && a.$1 == b.$1) {
+      closed = a.$2 != b.$2; // both ends of one line: a ring
+      b = null;
+    }
+    final selfRing = a == null &&
+        b == null &&
+        (from - to).distance < snap &&
+        s.box.longestSide > snap * 3;
+    if (a == null && b == null && !selfRing) return;
+    var all = openPoints(s);
+    if (a != null) {
+      final q = openPoints(shapes[a.$1]);
+      all = appendPath(a.$2 ? q : reversePath(q), all, snap);
+    }
+    if (b != null) {
+      final q = openPoints(shapes[b.$1]);
+      all = appendPath(all, b.$2 ? reversePath(q) : q, snap);
+    }
+    final ring = closePath(all, snap);
+    closed = closed || ring.length < all.length;
+    final at = a?.$1 ?? b?.$1 ?? n;
+    final next = [...shapes];
+    next[at] = lineAs(shapes[at], closed ? ring : all, closed);
+    final gone = [n, if (a != null) a.$1, if (b != null) b.$1]
+      ..remove(at)
+      ..sort();
+    for (final i in gone.reversed) {
+      next.removeAt(i);
+    }
+    shapes = next;
+  }
+
+  /// A path of a single point is nothing; it is removed.
+  void endPath() {
+    if (penIndex >= 0 &&
+        penIndex < shapes.length &&
+        shapes[penIndex].points.length < 6) {
+      shapes = [...shapes]..removeAt(penIndex);
+    }
+    penIndex = -1;
+  }
+
+  void closeNow() {
+    final old = shapes;
+    final i = penIndex >= 0
+        ? penIndex
+        : (picked.length == 1 ? picked.first : -1);
+    if (i < 0 || !openLine(shapes[i])) {
+      message(both('Choose an open line first', 'আগে একটি খোলা লাইন বাছুন'));
+      return;
+    }
+    final p = openPoints(shapes[i]);
+    if (countOf(p) < 3) {
+      message(both('At least 3 points are needed', 'অন্তত ৩টি পয়েন্ট লাগবে'));
+      return;
+    }
+    setState(() {
+      shapes = [...shapes]
+        ..[i] = lineAs(shapes[i], closePath(p, snap), true);
+      penIndex = -1;
+      picked = {};
+      nodeMode = false;
+      commit(old);
+    });
+  }
+
+  void undoPoint() {
+    if (penIndex < 0 || shapes[penIndex].points.length < 6) {
+      history(undoList, redoList);
+      return;
+    }
+    final old = shapes;
+    final s = shapes[penIndex];
+    setState(() {
+      shapes = [...shapes]
+        ..[penIndex] =
+            s.copy(points: s.points.sublist(0, s.points.length - 3));
+      commit(old);
+    });
+  }
+
+  Future<void> addReference() async {
+    final picture = await choosePhoto();
+    final image = picture?.image;
+    if (!mounted || image == null) return;
+    final k = math.min(
+        widget.width / image.width, widget.height / image.height);
+    final r = Rect.fromCenter(
+        center: Offset(widget.width / 2, widget.height / 2),
+        width: image.width * k,
+        height: image.height * k);
+    final old = shapes;
+    setState(() {
+      endPath();
+      // above the background, below everything that will be drawn
+      final at = shapes.lastIndexWhere((s) => s.name == 'Background') + 1;
+      shapes = [...shapes]..insert(
+          at,
+          Shape('image', [r.topLeft, r.bottomRight], Colors.white,
+              width: 0,
+              opacity: 0.45,
+              locked: true,
+              name: 'Reference',
+              picture: picture));
+      outlineOnly = true;
+      picked = {};
+      nodeMode = false;
+      commit(old);
+    });
+  }
+
+  void changeReference(Shape? Function(Shape) change) {
+    final old = shapes;
+    setState(() {
+      endPath();
+      picked = {};
+      nodeMode = false;
+      shapes = [
+        for (final s in shapes)
+          if (s.name != 'Reference') s else if (change(s) case final next?) next
+      ];
+      commit(old);
+    });
+  }
+
+  Widget penChip(String label, IconData icon, VoidCallback run,
+          [bool on = false]) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: ChoiceChip(
+            visualDensity: VisualDensity.compact,
+            showCheckmark: false,
+            avatar: Icon(icon, size: 16),
+            label: Text(label),
+            selected: on,
+            onSelected: (_) => run()),
+      );
+
+  Widget penBar() {
+    Widget row(List<Widget> children) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: children));
+    final hasPhoto = shapes.any((s) => s.name == 'Reference');
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          row([
+            for (final (mode, label, icon) in const [
+              ('draw', 'Draw', Icons.draw),
+              ('move', 'Move', Icons.open_with),
+              ('add', 'Add', Icons.add_circle_outline),
+              ('delete', 'Delete', Icons.remove_circle_outline),
+              ('curve', 'Curve', Icons.gesture),
+              ('join', 'Join', Icons.link),
+              ('cut', 'Cut', Icons.content_cut),
+            ])
+              penChip(label, icon, () {
+                final old = shapes;
+                setState(() {
+                  penMode = mode;
+                  joinFrom = null;
+                  endPath();
+                  if (mode == 'draw') {
+                    picked = {};
+                    nodeMode = false;
+                  }
+                  commit(old);
+                });
+              }, penMode == mode),
+          ]),
+          row([
+            penChip('Done', Icons.check, () {
+              final old = shapes;
+              setState(() {
+                endPath();
+                picked = {};
+                nodeMode = false;
+                joinFrom = null;
+                commit(old);
+              });
+            }),
+            penChip('Close', Icons.radio_button_unchecked, closeNow),
+            penChip('Undo', Icons.undo, undoPoint),
+            if (!hasPhoto)
+              penChip('Trace photo', Icons.add_photo_alternate_outlined,
+                  addReference)
+            else ...[
+              penChip(
+                  'Dim',
+                  Icons.opacity,
+                  () => changeReference((s) => s.copy(
+                      opacity: s.opacity > 0.6
+                          ? 0.25
+                          : (s.opacity > 0.3 ? 0.7 : 0.45)))),
+              penChip('Remove photo', Icons.hide_image_outlined,
+                  () => changeReference((_) => null)),
+            ],
+            penChip('No fill', Icons.format_color_reset,
+                () => setState(() => outlineOnly = !outlineOnly), outlineOnly),
+            penChip('Zoom lens', Icons.search,
+                () => setState(() => loupeOn = !loupeOn), loupeOn),
+            penChip('Exit', Icons.close, () => choose('select')),
+          ]),
+        ]),
+      ),
+    );
   }
 
   void cancelDrag() {
     setState(() {
+      loupe = null;
       shapes = before;
       if (drag.endsWith('guide')) {
         vGuides = oldV;
         hGuides = oldH;
       }
       if (drag == 'move') picked = dragSet;
-      if (drag == 'pen') penIndex = penBefore;
+      // a second finger takes back whatever the first one did
+      if (tool == 'pen' && !drag.endsWith('guide')) {
+        penIndex = penBefore;
+        joinFrom = joinBefore;
+      }
       drag = '';
       guideX = guideY = null;
     });
@@ -1684,6 +2156,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return;
     }
     fingers[e.pointer] = e.localPosition;
+    if (loupe != null) setState(() => loupe = e.localPosition);
     if (!moved && (e.localPosition - downAt).distance < 6) return;
     moved = true;
     final p = toCanvas(e.localPosition);
@@ -1977,6 +2450,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void up(PointerEvent e) {
     if (fingers.remove(e.pointer) == null) return;
+    if (loupe != null) setState(() => loupe = null);
     if (pinching) {
       if (e is! PointerUpEvent) wandered = true;
       if (fingers.isEmpty) {
@@ -2057,8 +2531,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
       if (drag == 'pen') {
         if (closing) {
+          final ring = shapes[penIndex];
           shapes = [...shapes];
-          shapes[penIndex] = shapes[penIndex].copy(closed: true);
+          shapes[penIndex] = ring.copy(
+              closed: true,
+              width: lineWidth == 0 && !outlineOnly ? 0 : ring.width);
           penIndex = -1;
         }
       }
@@ -2070,6 +2547,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final drawn = drag == 'draw' && shapes.length > before.length;
       if (drawn && tool == 'brush') {
         shapes = [...before, brushStroke(shapes.last)];
+      }
+      if (drawn && tool == 'pencil' && autoJoin && !mirror && spokes == 0) {
+        joinStroke();
       }
       var made = drawn ? 1 : 0;
       if (drawn && mirror) {
@@ -2457,17 +2937,57 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void joinPicked() {
-    final ids = picked.toList()..sort();
-    final a = shapes[ids[0]], b = shapes[ids[1]];
-    if (!canEdit(a) || !canEdit(b) || !a.isLine || !b.isLine) {
-      message(both('Join needs two open lines',
-          'Join করতে দুটি খোলা লাইন বাছুন'));
+    final ids = [
+      for (final i in picked.toList()..sort())
+        if (openLine(shapes[i])) i
+    ];
+    if (ids.isEmpty) {
+      message(both('Join works with Pen, Pencil and Line strokes',
+          'Join শুধু Pen, Pencil আর Line-এ কাজ করে'));
       return;
     }
-    change([...shapes]
-      ..[ids[0]] = joinLines(a, b)
-      ..removeAt(ids[1]));
-    setState(() => picked = {ids[0]});
+    var all = openPoints(shapes[ids.first]);
+    final left = [for (final i in ids.skip(1)) openPoints(shapes[i])];
+    // always take the line whose end is closest to an end of the chain
+    while (left.isNotEmpty) {
+      var best = (0, false, false);
+      var near = double.infinity;
+      for (var n = 0; n < left.length; n++) {
+        for (final flipAll in [false, true]) {
+          for (final flip in [false, true]) {
+            final end = flipAll ? all.first : all[all.length - 3];
+            final from = flip ? left[n][left[n].length - 3] : left[n].first;
+            if ((end - from).distance < near) {
+              near = (end - from).distance;
+              best = (n, flipAll, flip);
+            }
+          }
+        }
+      }
+      final (n, flipAll, flip) = best;
+      final next = left.removeAt(n);
+      all = appendPath(flipAll ? reversePath(all) : all,
+          flip ? reversePath(next) : next, snap);
+    }
+    final ring = closePath(all, snap);
+    // one line alone is simply closed
+    final closed = ring.length < all.length || ids.length == 1;
+    if (closed && countOf(all) < 3) {
+      message(both('This line is too short to close',
+          'লাইনটি বন্ধ করার মতো বড় নয়'));
+      return;
+    }
+    final next = [...shapes]
+      ..[ids.first] =
+          lineAs(shapes[ids.first], closed ? ring : all, closed);
+    for (final i in ids.skip(1).toList().reversed) {
+      next.removeAt(i);
+    }
+    change(next);
+    setState(() {
+      picked = {ids.first};
+      nodeMode = false;
+    });
   }
 
   /// A pop-up that shows its result on the page while it is being set.
@@ -4395,7 +4915,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.content_cut, 'Cut', cutSheet, false),
       (Icons.filter_none, 'Offset', offsetSheet, false),
       (Icons.motion_photos_on_outlined, 'Offset Path', offsetPathSheet, false),
-      if (picked.length == 2) (Icons.link, 'Join', joinPicked, false),
+      if (picked.any((i) => shapes[i].isLine))
+        (Icons.link, 'Join', joinPicked, false),
       (Icons.auto_graph, 'Smooth', smoothSheet, false),
       (Icons.format_italic, 'Shear', shearSheet, false),
       (Icons.replay, 'Again', againSheet, false),
@@ -5561,6 +6082,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
       );
 
   void choose(String name) {
+    final drawn = shapes;
+    endPath();
+    commit(drawn);
+    penMode = 'draw';
+    joinFrom = null;
     setState(() {
       picking = -1;
       tool = name;
@@ -6175,14 +6701,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     onPressed: () => setState(() => gradAt = -1),
                     child: const Text('Done')),
               ),
-            if (penIndex != -1)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: FilledButton(
-                    onPressed: () => setState(() => penIndex = -1),
-                    child: const Text('Done')),
-              ),
             if (picking != -1)
               Positioned(
                 top: 8,
@@ -6208,10 +6726,44 @@ class _CanvasScreenState extends State<CanvasScreen> {
                           }),
                       icon: const Icon(Icons.close),
                       label: Text(both('Exit group', 'গ্রুপ থেকে বের হন')))),
-            if (nodeMode && picked.length == 1 && penIndex == -1)
+            if (tool == 'pen')
+              Positioned(left: 6, right: 6, bottom: 6, child: penBar()),
+            if (tool == 'pencil')
+              Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: penChip('Auto join', Icons.link,
+                      () => setState(() => autoJoin = !autoJoin), autoJoin)),
+            if (loupe != null && loupeOn && tool == 'pen')
+              Positioned(
+                  top: 26,
+                  // on the side away from the finger
+                  left: loupe!.dx > limits.maxWidth / 2 ? 26 : null,
+                  right: loupe!.dx > limits.maxWidth / 2 ? null : 8,
+                  child: IgnorePointer(
+                    child: RawMagnifier(
+                      size: const Size(120, 120),
+                      magnificationScale: 2,
+                      focalPointOffset: loupe! -
+                          Offset(
+                              loupe!.dx > limits.maxWidth / 2
+                                  ? 86
+                                  : limits.maxWidth - 68,
+                              86),
+                      decoration: MagnifierDecoration(
+                          shape: CircleBorder(
+                              side: BorderSide(color: _orange, width: 2))),
+                      child: Center(
+                          child: Icon(Icons.add, size: 18, color: _orange)),
+                    ),
+                  )),
+            if (nodeMode &&
+                picked.length == 1 &&
+                penIndex == -1 &&
+                tool != 'pen')
               Positioned(left: 6, right: 6, top: 6, child: pointBar()),
             // lies over the canvas, so the canvas never changes size
-            if (picked.isNotEmpty)
+            if (picked.isNotEmpty && tool != 'pen')
               Positioned(
                   left: 6, right: 6, bottom: 6, child: selectionBar()),
           ],
@@ -6292,6 +6844,28 @@ class _EditorPainter extends CustomPainter {
         drawing.$2.dispose();
         return true;
       });
+    }
+
+    if (state.tool == 'pen' || (state.tool == 'pencil' && state.autoJoin)) {
+      final rim = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2 / z
+        ..color = const Color(0xFF00B0FF);
+      final white = Paint()..color = Colors.white;
+      for (final s in state.shapes) {
+        if (!state.openLine(s)) continue;
+        final (a, b) = state.endsOf(s);
+        for (final at in [a, b]) {
+          final r = Rect.fromCircle(center: at, radius: 4.5 / z);
+          canvas.drawRect(r, white);
+          canvas.drawRect(r, rim);
+        }
+      }
+      final first = state.joinFrom;
+      if (first != null && state.shapes.contains(first.$1)) {
+        final (a, b) = state.endsOf(first.$1);
+        canvas.drawCircle(first.$2 ? b : a, 12 / z, rim);
+      }
     }
 
     if (state.tool == 'builder') {

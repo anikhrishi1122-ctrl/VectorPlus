@@ -259,6 +259,12 @@ List<Offset> _backwards(List<Offset> p) => [
       for (var i = p.length - 3; i >= 0; i -= 3) ...[p[i], p[i + 2], p[i + 1]]
     ];
 
+/// Pen points around a closed outline, for the Pen tool.
+List<Offset> ringPoints(List<Offset> line) => fit(line, true, tol: 0.6);
+
+/// The pen points of an open line, for the Pen tool.
+List<Offset> openPoints(Shape x) => _penPoints(x);
+
 /// Joins two open lines at their nearest ends.
 Shape joinLines(Shape a, Shape b) {
   var p = _penPoints(a), q = _penPoints(b);
