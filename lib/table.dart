@@ -1,8 +1,9 @@
-// TABLE FILE V2: a table made of ordinary boxes and texts.
+// TABLE FILE V3: a table made of ordinary boxes and texts.
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'editor.dart';
 import 'paint.dart';
+import 'tabletemplates.dart';
 
 /// What the editor has to do: [next] new shapes (or null), [picked] to select.
 typedef TableResult = ({List<Shape>? next, Set<int> picked});
@@ -26,7 +27,8 @@ Future<TableResult?> tableFlow(
     double pageW,
     double pageH,
     int group,
-    ValueChanged<List<Shape>> preview) async {
+    ValueChanged<List<Shape>> preview,
+    Future<TableStart?> Function() pick) async {
   String? id;
   var chosen = false;
   for (var i = 0; i < shapes.length; i++) {
@@ -108,29 +110,41 @@ Future<TableResult?> tableFlow(
             .clamp(3.0, 40.0)
     ];
   } else {
-    const start = [
-      ['Item', 'Price', 'Qty'],
-      ['Rice', '80', '5'],
-      ['Lentils', '120', '2'],
-    ];
-    for (var r = 0; r < start.length; r++) {
+    final start = await pick();
+    if (start == null || !context.mounted) return null;
+    final lines = start.rows.length;
+    for (var r = 0; r < lines; r++) {
+      final head = r < start.head;
+      final sum = start.total && r == lines - 1;
       grid.add([
-        for (final t in start[r])
-          _Cell(t, r == 0 ? 0xFF1F4E79 : 0xFFF5F5F5,
-              r == 0 ? 0xFFFFFFFF : 0xFF1E1E22, 1)
+        for (final (k, t) in start.rows[r].indexed)
+          _Cell(
+              t,
+              head
+                  ? 0xFF1F4E79
+                  : sum
+                      ? 0xFFFFD166
+                      : (start.stripes && r.isEven ? 0xFFD6E6F5 : 0xFFF5F5F5),
+              head
+                  ? 0xFFFFFFFF
+                  : (start.red.contains(k) ? 0xFFD7263D : 0xFF1E1E22),
+              1)
+            ..bold = head || sum
       ]);
     }
-    widths = [10, 10, 10];
-    final w = pageW * 0.8;
-    rowH = math.min(pageH * 0.8 / 3, w / 3 * 0.4);
-    area = Rect.fromLTWH((pageW - w) / 2, (pageH - rowH * 3) / 2, w, rowH * 3);
+    widths = [
+      for (var k = 0; k < start.rows.first.length; k++)
+        start.equal
+            ? 10.0
+            : (start.rows.map((l) => l[k].length).reduce(math.max) + 3.0)
+                .clamp(3.0, 40.0)
+    ];
+    final w = pageW * 0.9;
+    rowH = math.min(pageH * 0.8 / lines, w / widths.length * 0.4);
+    area = Rect.fromLTWH(
+        (pageW - w) / 2, (pageH - rowH * lines) / 2, w, rowH * lines);
   }
 
-  if (!editing) {
-    for (final c in grid.first) {
-      c.bold = true;
-    }
-  }
   // one text size for the whole table; a long word alone is made smaller
   var zoom = 1.0;
   for (final line in grid) {

@@ -28,6 +28,7 @@ import 'outline.dart';
 import 'pathtools.dart';
 import 'pen.dart';
 import 'table.dart';
+import 'tabletemplates.dart';
 import 'qrmake.dart';
 
 Color get _orange => look.accent;
@@ -4964,6 +4965,77 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(next);
   }
 
+  /// A pop-up of choices, five in a row; answers with the one tapped.
+  Future<int?> tilePick(String title, List<(IconData, String)> items) async {
+    int? got;
+    final scroll = ScrollController();
+    await sheet((c, setSheet) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.bold)),
+              ),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxHeight: sheetFull ? double.infinity : threeRows),
+                    child: Scrollbar(
+                      controller: scroll,
+                      thumbVisibility: true,
+                      child: SingleChildScrollView(
+                        controller: scroll,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: LayoutBuilder(builder: (c, limits) {
+                          final wide = (limits.maxWidth / 5).floorToDouble();
+                          return SizedBox(
+                            width: limits.maxWidth,
+                            child: Wrap(
+                                alignment: WrapAlignment.center,
+                                runSpacing: 10,
+                                children: [
+                                  for (final (n, item) in items.indexed)
+                                    menuTile(item.$1, item.$2, _orange, false,
+                                        wide, () {
+                                      got = n;
+                                      Navigator.pop(c);
+                                    }),
+                                ]),
+                          );
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ]));
+    return got;
+  }
+
+  /// Which table a new one starts as. A calendar asks for year and month.
+  Future<TableStart?> pickTable() async {
+    final bangla = look.bangla;
+    final choices = tableChoices(bangla);
+    final n = await tilePick(both('Table templates', 'টেবিল টেমপ্লেট'),
+        [for (final t in choices) (t.icon, t.name)]);
+    if (n == null || !mounted) return null;
+    if (choices[n].start != null) return choices[n].start;
+    final now = DateTime.now().year;
+    final y = await tilePick(both('Year', 'সাল'),
+        [for (var i = 0; i < 3; i++) (Icons.event, '${now + i}')]);
+    if (y == null || !mounted) return null;
+    final m = await tilePick(both('Month', 'মাস'), [
+      for (final name in monthNames(bangla)) (Icons.calendar_today, name)
+    ]);
+    if (m == null) return null;
+    return calendarTable(now + y, m + 1, bangla);
+  }
+
   Future<void> tableTool() async {
     final before = shapes;
     final made = await tableFlow(context, before, picked, widget.width,
@@ -4974,7 +5046,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           shapes = live;
         });
       }
-    });
+    }, pickTable);
     if (!mounted) return;
     setState(() => shapes = before); // the preview is not an undo step
     if (made == null) return;
