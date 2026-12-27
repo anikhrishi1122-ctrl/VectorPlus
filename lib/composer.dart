@@ -180,19 +180,7 @@ class _ComposerState extends State<_Composer> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: Row(children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                        color: look.accent,
-                        borderRadius: BorderRadius.circular(11)),
-                    child: const Text('V',
-                        style: TextStyle(
-                            color: Colors.black,
-                            fontSize: 19,
-                            fontWeight: FontWeight.bold)),
-                  ),
+                  const AppMark(size: 34),
                   const SizedBox(width: 10),
                   Expanded(
                     child: FittedBox(

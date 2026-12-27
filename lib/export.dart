@@ -300,7 +300,7 @@ class _ExportPanelState extends State<ExportPanel> {
     }
     if (!mounted) return;
     setState(() => busy = false);
-    if (note != '') widget.done(note);
+    if (note != '') widget.done(tr(note));
   }
 
   Future<void> versions() async {
@@ -314,7 +314,7 @@ class _ExportPanelState extends State<ExportPanel> {
     }
     if (!mounted) return;
     setState(() => busy = false);
-    if (note != '') widget.done(note);
+    if (note != '') widget.done(tr(note));
   }
 
   Widget chips(List<(String, bool, VoidCallback)> items) => Wrap(
@@ -365,12 +365,12 @@ class _ExportPanelState extends State<ExportPanel> {
             onChanged: (v) => setState(() => width = v),
           ),
           const SizedBox(height: 8),
-          Text('Picture size: ${(d.w * k).round()} × '
+          Text('${tr('Picture size')}: ${(d.w * k).round()} × '
               '${(d.h * k).round()} px'),
         ],
         if (kind == 'JPG')
           Row(children: [
-            Text('Quality ${quality.round()}'),
+            Text('${tr('Quality')} ${quality.round()}'),
             Expanded(
                 child: Slider(
                     min: 40,

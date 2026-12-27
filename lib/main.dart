@@ -1,4 +1,4 @@
-// VERSION 45
+// VERSION 46
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -215,7 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void say(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(text))));
   }
 
   Future<void> backupProject(Doc d) async {
@@ -339,9 +339,26 @@ class _HomeScreenState extends State<HomeScreen> {
     if (choice == 'Rename') await rename(d);
     if (choice == 'Duplicate') await duplicateDoc(d);
     if (choice == 'Backup project') await backupProject(d);
-    if (choice == 'Delete') {
+    if (choice == 'Delete' && mounted) {
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(both('Delete "${docLabel(d)}"?',
+              '"${docLabel(d)}" মুছে ফেলবেন?')),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: Text(tr('Cancel'))),
+            TextButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(tr('Delete'),
+                    style: const TextStyle(color: Colors.redAccent))),
+          ],
+        ),
+      );
+      if (yes != true) return;
       await deleteDoc(d.id);
-      refresh();
+      await refresh();
     }
   }
 
@@ -349,7 +366,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('VectorPlus'),
+        title: const Row(mainAxisSize: MainAxisSize.min, children: [
+          AppMark(size: 32),
+          SizedBox(width: 10),
+          Text('VectorPlus'),
+        ]),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
@@ -369,17 +390,20 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(
               icon: const Icon(Icons.home), label: tr('Home')),
           NavigationDestination(
-              icon: const Icon(Icons.folder), label: tr('My Document')),
+              icon: const Icon(Icons.folder), label: tr('My Documents')),
         ],
       ),
     );
   }
 
   Widget home() {
+    // the rows that slide sideways reach the screen's edges, the rest keeps 16
+    Widget inset(Widget child) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16), child: child);
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
-        FilledButton.icon(
+        inset(FilledButton.icon(
           style: FilledButton.styleFrom(
             backgroundColor: look.accent,
             foregroundColor: Colors.black,
@@ -388,10 +412,11 @@ class _HomeScreenState extends State<HomeScreen> {
           onPressed: customSize,
           icon: const Icon(Icons.add),
           label: Text(tr('New document')),
-        ),
-        heading(tr('QUICK START')),
+        )),
+        inset(heading(tr('QUICK START'))),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
             for (final s in const [
               ('Square', 1080.0, 1080.0),
@@ -401,9 +426,10 @@ class _HomeScreenState extends State<HomeScreen> {
               sizeCard(tr(inEnglish(s.$1)), s.$2, s.$3),
           ]),
         ),
-        heading(tr('TEMPLATES')),
+        inset(heading(tr('TEMPLATES'))),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
             for (final (value, label) in [
               (null, both('All', 'সব')),
@@ -429,14 +455,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 12),
         if (group == 'mine' && mine.isEmpty)
-          Text(both('Press "Save as template" in the editor ⋮ menu to add one here',
-              'এডিটরের ৩-ডট মেনুতে "Save as template" চাপলে এখানে আসবে')),
-        GridView.count(
+          inset(Text(both('Press "Save as template" in the editor ⋮ menu to add one here',
+              'এডিটরের ৩-ডট মেনুতে "Save as template" চাপলে এখানে আসবে'))),
+        inset(GridView.count(
           crossAxisCount: look.columns,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
+          childAspectRatio: tileShape,
+          padding: EdgeInsets.zero,
           children: [
             if (group == null || group == 'mine')
               for (final t in mine)
@@ -454,7 +482,7 @@ class _HomeScreenState extends State<HomeScreen> {
               tile(inEnglish(t.name), t.w, t.h, t.build(),
                   () => openTemplate(t)),
           ],
-        ),
+        )),
       ],
     );
   }
@@ -517,10 +545,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Width to height of a card: three narrow ones need more height.
+  double get tileShape => look.columns == 2 ? 1.15 : 1.0;
+
   Widget tile(String name, double w, double h, List<Shape> shapes,
       VoidCallback onTap,
       [VoidCallback? onLongPress]) {
     return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
@@ -538,7 +571,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              Text(name),
+              Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
             ],
           ),
         ),
@@ -585,6 +618,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.all(16),
                   mainAxisSpacing: 12,
                   crossAxisSpacing: 12,
+                  childAspectRatio: tileShape,
                   children: [
                     for (final d in shown)
                       tile(
@@ -961,7 +995,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(note)));
+          .showSnackBar(SnackBar(content: Text(tr(note))));
     }
   }
 

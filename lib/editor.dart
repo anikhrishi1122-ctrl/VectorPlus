@@ -3988,7 +3988,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void message(String text) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(text)));
+        .showSnackBar(SnackBar(content: Text(tr(text))));
   }
 
   void combine(int op) {
@@ -4593,10 +4593,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return DefaultTabController(
         length: 3,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TabBar(labelColor: _orange, indicatorColor: _orange, tabs: const [
-            Tab(icon: Icon(Icons.emoji_emotions_outlined), text: 'Sticker'),
-            Tab(icon: Icon(Icons.category_outlined), text: 'Shapes'),
-            Tab(icon: Icon(Icons.workspace_premium_outlined), text: 'Badge'),
+          TabBar(labelColor: _orange, indicatorColor: _orange, tabs: [
+            Tab(icon: const Icon(Icons.emoji_emotions_outlined), text: tr('Sticker')),
+            Tab(icon: const Icon(Icons.category_outlined), text: tr('Shapes')),
+            Tab(icon: const Icon(Icons.workspace_premium_outlined), text: tr('Badge')),
           ]),
           Flexible(
             child: SizedBox(
@@ -7297,7 +7297,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         const Spacer(),
         if (picked.isNotEmpty || (tool == 'select' && shapes.isNotEmpty))
           floating([
-            IconButton(
+            if (picked.isNotEmpty) IconButton(
                 padding: EdgeInsets.zero,
                 iconSize: 20,
                 icon: const Icon(Icons.check, color: Colors.greenAccent),
@@ -7654,13 +7654,13 @@ class _EditorPainter extends CustomPainter {
 
     if (state.drag == 'box') {
       final area = Rect.fromPoints(state.start, state.boxTo);
-      canvas.drawRect(area, Paint()..color = const Color(0x222196F3));
+      canvas.drawRect(area, Paint()..color = _orange.withValues(alpha: 0.13));
       canvas.drawRect(
           area,
           Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1 / z
-            ..color = const Color(0xFF2196F3));
+            ..color = _orange);
     }
 
     final faint = Paint()

@@ -51,13 +51,13 @@ Future<TableResult?> tableFlow(
   if (id != null && !chosen) {
     final edit = await showDialog<bool>(
       context: context,
-      builder: (c) => SimpleDialog(title: const Text('Table'), children: [
+      builder: (c) => SimpleDialog(title: Text(tr('Table')), children: [
         SimpleDialogOption(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Edit table')),
+            child: Text(tr('Edit table'))),
         SimpleDialogOption(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('New table')),
+            child: Text(tr('New table'))),
       ]),
     );
     if (edit == null || !context.mounted) return null;
@@ -377,7 +377,7 @@ Future<TableResult?> tableFlow(
         return SizedBox(
           height: 40,
           child: Row(children: [
-            SizedBox(width: 36, child: Text(label)),
+            SizedBox(width: 36, child: Text(tr(label))),
             Expanded(
               child: ListView(scrollDirection: Axis.horizontal, children: [
                 for (final v in swatches)
@@ -471,21 +471,21 @@ Future<TableResult?> tableFlow(
         final ok = await showDialog<bool>(
           context: c,
           builder: (d) => AlertDialog(
-            title: const Text('Paste data'),
+            title: Text(tr('Paste data')),
             content: TextField(
                 autofocus: true,
                 minLines: 4,
                 maxLines: 8,
                 onChanged: (v) => text = v,
-                decoration: const InputDecoration(
-                    hintText: 'One row per line.\nCells: Tab, | or comma')),
+                decoration: InputDecoration(
+                    hintText: tr('One row per line.\nCells: Tab, | or comma'))),
             actions: [
               TextButton(
                   onPressed: () => Navigator.pop(d, false),
-                  child: const Text('Cancel')),
+                  child: Text(tr('Cancel'))),
               FilledButton(
                   onPressed: () => Navigator.pop(d, true),
-                  child: const Text('Fill')),
+                  child: Text(tr('Fill'))),
             ],
           ),
         );
@@ -561,10 +561,10 @@ Future<TableResult?> tableFlow(
               Expanded(
                 child: SegmentedButton<int>(
                     showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('Cell')),
-                      ButtonSegment(value: 1, label: Text('Layout')),
-                      ButtonSegment(value: 2, label: Text('Data')),
+                    segments: [
+                      ButtonSegment(value: 0, label: Text(tr('Cell'))),
+                      ButtonSegment(value: 1, label: Text(tr('Layout'))),
+                      ButtonSegment(value: 2, label: Text(tr('Data'))),
                     ],
                     selected: {tab},
                     onSelectionChanged: (v) => set(() => tab = v.first)),
@@ -644,11 +644,11 @@ Future<TableResult?> tableFlow(
                       const SizedBox(height: 8),
                       SegmentedButton<int>(
                           showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(value: 0, label: Text('Cell')),
-                            ButtonSegment(value: 1, label: Text('Row')),
-                            ButtonSegment(value: 2, label: Text('Column')),
-                            ButtonSegment(value: 3, label: Text('All')),
+                          segments: [
+                            ButtonSegment(value: 0, label: Text(tr('Cell'))),
+                            ButtonSegment(value: 1, label: Text(tr('Row'))),
+                            ButtonSegment(value: 2, label: Text(tr('Column'))),
+                            ButtonSegment(value: 3, label: Text(tr('All'))),
                           ],
                           selected: {scope},
                           onSelectionChanged: (v) =>
@@ -696,7 +696,7 @@ Future<TableResult?> tableFlow(
                               }
                             ));
                           },
-                          itemBuilder: (_) => const [
+                          itemBuilder: (_) => [
                             PopupMenuItem(
                                 value: 0, child: Text('Effects for boxes')),
                             PopupMenuItem(
@@ -849,7 +849,7 @@ Future<TableResult?> tableFlow(
                           Expanded(
                               child: TextButton(
                                   onPressed: paste,
-                                  child: const Text('Paste data'))),
+                                  child: Text(tr('Paste data')))),
                         ]),
                       ]),
                     ],

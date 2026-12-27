@@ -147,3 +147,55 @@ ThemeData appTheme() {
     cardTheme: base.cardTheme.copyWith(color: look.panel),
   );
 }
+
+/// The app's own mark, drawn like the launcher icon. It keeps its orange in
+/// every theme, so it always looks like the icon on the phone.
+class AppMark extends StatelessWidget {
+  const AppMark({super.key, this.size = 32});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: const _MarkPainter());
+}
+
+class _MarkPainter extends CustomPainter {
+  const _MarkPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const dark = Color(0xFF1C1C20);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Offset.zero & size, Radius.circular(size.width * 0.24)),
+        Paint()..color = dark);
+    // the icon's own numbers; its middle part is shown, so it reads when small
+    final k = size.width / 68;
+    canvas.scale(k);
+    canvas.translate(-20, -20);
+    Paint line(Color c, double w) => Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = w
+      ..color = c;
+    final white = Paint()..color = Colors.white;
+    canvas.drawPath(
+        Path()
+          ..moveTo(34, 39)
+          ..cubicTo(43, 44, 45, 70, 54, 70)
+          ..cubicTo(63, 70, 65, 44, 74, 39),
+        line(Color(accents.first), 10));
+    canvas.drawLine(
+        const Offset(37, 70), const Offset(71, 70), line(Colors.white, 2));
+    canvas.drawCircle(const Offset(37, 70), 3.5, white);
+    canvas.drawCircle(const Offset(71, 70), 3.5, white);
+    const node = Rect.fromLTWH(49, 65, 10, 10);
+    canvas.drawRect(node, Paint()..color = dark);
+    canvas.drawRect(node, line(Colors.white, 2.5));
+    canvas.drawRect(const Rect.fromLTWH(29, 34, 10, 10), white);
+    canvas.drawRect(const Rect.fromLTWH(69, 34, 10, 10), white);
+  }
+
+  @override
+  bool shouldRepaint(_MarkPainter old) => false;
+}
