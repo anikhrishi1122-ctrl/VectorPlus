@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -24,19 +24,16 @@ jobs:
           channel: stable
 
       - name: Use the same app signature every time
+        env:
+          APP_KEY_B64: ${{ secrets.APP_KEY_B64 }}
         run: |
-          if [ ! -f app-key.b64 ]; then
-            keytool -genkeypair -keystore new.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            base64 new.keystore > app-key.b64
-            git config user.name "github-actions"
-            git config user.email "github-actions@users.noreply.github.com"
-            git add app-key.b64
-            git commit -m "Add app signing key"
-            git push
+          if [ -z "$APP_KEY_B64" ]; then
+            echo "::error::Secret APP_KEY_B64 is missing"
+            exit 1
           fi
           KEY_DIR="${ANDROID_USER_HOME:-$HOME/.android}"
           mkdir -p "$KEY_DIR"
-          base64 -d app-key.b64 > "$KEY_DIR/debug.keystore"
+          printf '%s' "$APP_KEY_B64" | base64 -d > "$KEY_DIR/debug.keystore"
 
       - name: Download fonts
         run: |
