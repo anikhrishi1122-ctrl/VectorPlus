@@ -213,6 +213,8 @@ bool _asPicture(Shape s) {
 }
 
 bool textAsCurves(Shape s) =>
+    !s.underline &&
+    !s.strike &&
     s.picture == null &&
     s.deco.pattern == 0 &&
     !s.hasShadow &&

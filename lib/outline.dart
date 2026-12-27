@@ -413,6 +413,7 @@ Future<List<_Piece>?> _exact(Shape s) async {
   if (!simple || RegExp('f[filj]').hasMatch(s.text)) return null;
   final font = await _fontFor(s);
   if (font == null) return null;
+  if (s.underline || s.strike) return null;
   final painter = s.textPainter;
   final lines = painter.computeLineMetrics();
   final scale = s.size / font.unitsPerEm;

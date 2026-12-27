@@ -28,6 +28,7 @@ import 'outline.dart';
 import 'pathtools.dart';
 import 'pen.dart';
 import 'table.dart';
+import 'composer.dart';
 import 'tabletemplates.dart';
 import 'qrmake.dart';
 
@@ -194,6 +195,9 @@ class Shape {
       this.spacing = 0,
       this.lineHeight = 0,
       this.textAlign = 0,
+      this.underline = false,
+      this.strike = false,
+      this.wrap = 0,
       this.radius = 0,
       this.radii = const [],
       this.dash = 0,
@@ -267,7 +271,9 @@ class Shape {
   final Rect crop; // visible part of a photo, 0..1
   // text: edge thickness, letter gap, line gap (0 = normal), 0/1/2 = L/C/R
   final double outline, spacing, lineHeight;
-  final int textAlign;
+  final int textAlign; // 3 = justify
+  final bool underline, strike;
+  final double wrap; // width of the text box, 0 = no box
   final TextFx fx; // more outlines, glow, 3D
   final Deco deco; // warp and pattern
   final double radius; // round corners of boxes and photos
@@ -350,6 +356,9 @@ class Shape {
           double? spacing,
           double? lineHeight,
           int? textAlign,
+          bool? underline,
+          bool? strike,
+          double? wrap,
           double? radius,
           List<double>? radii,
           double? curve,
@@ -416,6 +425,9 @@ class Shape {
           spacing: spacing ?? this.spacing,
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
+          underline: underline ?? this.underline,
+          strike: strike ?? this.strike,
+          wrap: wrap ?? this.wrap,
           radius: radius ?? this.radius,
           // a new radius for all corners replaces the separate ones
           radii: radii ?? (radius != null ? const [] : this.radii),
@@ -497,14 +509,21 @@ class Shape {
                 fontVariations: [FontVariation('wght', bold ? 700 : 400)],
                 letterSpacing: spacing,
                 height: lineHeight == 0 ? null : lineHeight,
+                decoration: TextDecoration.combine([
+                  if (underline) TextDecoration.underline,
+                  if (strike) TextDecoration.lineThrough,
+                ]),
+                decorationColor: foreground?.color ?? color,
                 fontSize: size)),
         textAlign: const [
           TextAlign.left,
           TextAlign.center,
-          TextAlign.right
+          TextAlign.right,
+          TextAlign.justify
         ][textAlign],
         textDirection: TextDirection.ltr,
-      )..layout();
+      )..layout(
+          minWidth: wrap, maxWidth: wrap > 0 ? wrap : double.infinity);
   }
 
   TextPainter get textPainter => _layout(null);
@@ -660,6 +679,7 @@ class Shape {
           fx: fx.scaled(k),
           deco: deco.copy(size: deco.size * k),
           spacing: spacing * k,
+          wrap: wrap * k,
           guide: [for (final g in guide) g * k],
           points: [anchor + (points[0] - anchor) * k]);
     } else {
@@ -832,6 +852,9 @@ class Shape {
         'ls': spacing,
         'lh': lineHeight,
         'al': textAlign,
+        'un': underline,
+        'st': strike,
+        'wr': wrap,
         'rd': radius,
         if (radii.isNotEmpty) 'rs': radii,
         'ds': dash,
@@ -898,6 +921,9 @@ class Shape {
       spacing: (j['ls'] as num?)?.toDouble() ?? 0,
       lineHeight: (j['lh'] as num?)?.toDouble() ?? 0,
       textAlign: j['al'] ?? 0,
+      underline: j['un'] ?? false,
+      strike: j['st'] ?? false,
+      wrap: (j['wr'] as num?)?.toDouble() ?? 0,
       dash: j['ds'] is int ? j['ds'] : (j['ds'] == true ? 1 : 0),
       join: j['jn'] ?? 0,
       stops: [for (final v in j['gs'] ?? []) (v as num).toDouble()],
@@ -3707,7 +3733,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   Future<void> addText(Offset at) async {
-    final value = await askText('');
+    final value = await composeText(context, '');
     if (value == null || value.trim().isEmpty || !mounted) return;
     change([
       ...shapes,
@@ -3722,7 +3748,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Future<void> editText() async {
     final i = picked.first;
-    final value = await askText(shapes[i].text);
+    final value = await composeText(context, shapes[i].text);
     if (value == null || value.trim().isEmpty || !mounted) return;
     edit((s) => s.copy(
         text: value,
@@ -5990,11 +6016,38 @@ class _CanvasScreenState extends State<CanvasScreen> {
               ButtonSegment(value: 0, icon: Icon(Icons.format_align_left)),
               ButtonSegment(value: 1, icon: Icon(Icons.format_align_center)),
               ButtonSegment(value: 2, icon: Icon(Icons.format_align_right)),
+              ButtonSegment(value: 3, icon: Icon(Icons.format_align_justify)),
             ],
             selected: {s.textAlign},
-            onSelectionChanged: (v) =>
-                apply((x) => x.copy(textAlign: v.first)),
+            // justify needs a box to fill
+            onSelectionChanged: (v) => apply((x) => x.copy(
+                textAlign: v.first,
+                wrap: v.first == 3 && x.wrap == 0
+                    ? math.min(x.textPainter.width, widget.width * 0.9)
+                    : x.wrap)),
           ),
+          SwitchListTile(
+              dense: true,
+              title: Text(both('Underline', 'নিচে দাগ')),
+              value: s.underline,
+              onChanged: (v) => apply((x) => x.copy(underline: v))),
+          SwitchListTile(
+              dense: true,
+              title: Text(both('Strikethrough', 'কাটা দাগ')),
+              value: s.strike,
+              onChanged: (v) => apply((x) => x.copy(strike: v))),
+          SwitchListTile(
+              dense: true,
+              title: Text(both('Text box (auto wrap)', 'লেখার বাক্স')),
+              value: s.wrap > 0,
+              onChanged: (v) => apply((x) => x.copy(
+                  wrap: v
+                      ? math.min(x.textPainter.width, widget.width * 0.8)
+                      : 0,
+                  textAlign: !v && x.textAlign == 3 ? 0 : x.textAlign))),
+          if (s.wrap > 0)
+            _slider(both('Box width', 'বাক্সের চওড়া'), s.wrap, 40,
+                widget.width * 1.5, (v) => apply((x) => x.copy(wrap: v))),
           _slider('Outline', s.outline, 0, 40,
               (v) => apply((x) => x.copy(outline: v))),
           Wrap(

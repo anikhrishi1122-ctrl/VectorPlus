@@ -701,19 +701,36 @@ Future<String> exportSvg(Doc d,
     } else if (s.type == 'text') {
       final base = s.textPainter
           .computeDistanceToActualBaseline(TextBaseline.alphabetic);
-      final lines = s.text.split('\n');
+      // the lines as they are on the page, also where the box breaks them
+      final painter = s.textPainter;
+      final lines = <String>[];
+      for (var at = 0; at < s.text.length;) {
+        final line = painter.getLineBoundary(TextPosition(offset: at));
+        final end = math.max(line.end, at);
+        lines.add(s.text.substring(at, end).replaceAll('\n', ''));
+        at = end < s.text.length && (s.text[end] == '\n' || end == at)
+            ? end + 1
+            : end;
+      }
+      final side = s.textAlign % 3;
+      final deco = [
+        if (s.underline) 'underline',
+        if (s.strike) 'line-through'
+      ].join(' ');
       final step = r.height / lines.length;
       for (var i = 0; i < lines.length; i++) {
         final safe =
             const HtmlEscape(HtmlEscapeMode.element).convert(lines[i]);
-        final x = [r.left, r.center.dx, r.right][s.textAlign];
+        final x = [r.left, r.center.dx, r.right][side];
         final edge = s.outline > 0
             ? 'stroke="${_hex(s.stroke)}" stroke-width="${s.outline * 2}" '
                 'stroke-linejoin="round" paint-order="stroke"'
             : '';
         out.write('<text x="$x" y="${r.top + base + i * step}" '
-            'text-anchor="${['start', 'middle', 'end'][s.textAlign]}" '
+            'text-anchor="${['start', 'middle', 'end'][side]}" '
             'letter-spacing="${s.spacing}" $edge '
+            '${deco.isEmpty ? '' : 'text-decoration="$deco" '}'
+            '${s.textAlign == 3 && i < lines.length - 1 && lines[i].trim().contains(' ') ? 'textLength="${r.width}" lengthAdjust="spacing" ' : ''}'
             'font-family="${s.font.isEmpty ? 'Roboto, sans-serif' : "'${s.font}'"}" '
             'font-style="${s.italic ? 'italic' : 'normal'}" '
             'font-weight="${s.bold ? 'bold' : 'normal'}" '
