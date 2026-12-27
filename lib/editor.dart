@@ -1,4 +1,4 @@
-// EDITOR FILE V51
+// EDITOR FILE V52
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -699,7 +699,8 @@ class Shape {
       !const ['text', 'pencil', 'combo', 'clip', 'image'].contains(type);
 
   /// [chosen]: in outlined letters only this point shows its handles.
-  int nodeAt(Offset world, double slack, [int chosen = -1]) {
+  int nodeAt(Offset world, double slack,
+      [int chosen = -1, bool onlyChosen = false]) {
     if (!hasNodes) return -1;
     final p = turn(world, box.center, -angle);
     // the nearest one wins, not the first one in the list
@@ -715,7 +716,10 @@ class Shape {
     }
     if (type != 'pen') return best;
     for (var i = 0; i < points.length; i++) {
-      if (i % 3 == 0 || (breaks.isNotEmpty && i ~/ 3 != chosen)) continue;
+      if (i % 3 == 0 ||
+          ((breaks.isNotEmpty || onlyChosen) && i ~/ 3 != chosen)) {
+        continue;
+      }
       final away = (points[i] - p).distance;
       if (away < near) {
         near = away;
@@ -728,7 +732,9 @@ class Shape {
   /// Where a point is on the page.
   Offset nodePlace(int i) => turn(points[i], box.center, angle);
 
-  Shape moveNode(int i, Offset world) {
+  /// [link]: how the other handle follows. 'free' it stays, 'smooth' it
+  /// stays in line and keeps its length, 'mirror' it copies this one.
+  Shape moveNode(int i, Offset world, [String link = 'free']) {
     final local = turn(world, box.center, -angle);
     final list = [...points];
     if (type != 'pen') {
@@ -744,7 +750,12 @@ class Shape {
       final a = list[i] - anchor, b = list[other] - anchor;
       list[i] = local;
       if (breaks.isEmpty) {
-        list[other] = anchor * 2 - local;
+        final d = local - anchor;
+        if (link == 'mirror') {
+          list[other] = anchor - d;
+        } else if (link == 'smooth' && d.distance > 0) {
+          list[other] = anchor - d / d.distance * b.distance;
+        }
       } else {
         // outlined letters: corners stay corners, smooth points stay smooth
         final smooth = a.dx * b.dx + a.dy * b.dy <
@@ -1071,7 +1082,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
   int handle = -1;
   bool closing = false;
   String penMode = 'draw'; // draw, move, add, delete, curve, join, cut
-  bool autoJoin = true, outlineOnly = false, loupeOn = true;
+  bool autoJoin = true;
+  String handleLink = 'free'; // free, smooth, mirror
+  // while a photo is being traced, new paths are not filled over it
+  bool get outlineOnly => shapes.any((s) => s.name == 'Reference');
   Offset? loupe; // where the finger is, for the magnifier
   (Shape, bool)? joinFrom; // the first end tapped with Join
   (Shape, bool)? joinBefore;
@@ -1284,7 +1298,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
       to.add(shapes);
       shapes = from.removeLast();
       picked = {};
-      penIndex = -1;
+      if (!(tool == 'pen' &&
+          penIndex >= 0 &&
+          penIndex < shapes.length &&
+          shapes[penIndex].type == 'pen' &&
+          openLine(shapes[penIndex]))) {
+        penIndex = -1;
+      }
       nodeMode = false;
       gradAt = -1;
     });
@@ -1743,6 +1763,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       closing = true;
       return;
     }
+    // on the newest point: drag sets only the next handle, a tap makes
+    // the next piece start straight
+    if ((s.points[s.points.length - 3] - start).distance < 22 / zoom) {
+      drag = 'penOut';
+      return;
+    }
     final other = endNear(start, skip: penIndex);
     if (other != null) {
       // touching the end of another line joins the two
@@ -1771,7 +1797,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return;
     }
     if (penMode == 'move' && nodeMode && picked.length == 1) {
-      node = shapes[picked.first].nodeAt(start, 28 / zoom, chosenPoint);
+      node = shapes[picked.first]
+          .nodeAt(start, 28 / zoom, chosenPoint, true);
       if (node != -1) {
         grabNode(picked.first);
         return;
@@ -1814,7 +1841,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             commit(old);
             before = shapes;
           }
-          node = shapes[i].nodeAt(start, 28 / zoom);
+          node = shapes[i].nodeAt(start, 28 / zoom, -1, true);
           chosenPoint = node < 0 ? -1 : node ~/ 3;
           if (node != -1) grabNode(i);
           return;
@@ -1829,20 +1856,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
           }
           next = [...pts]..removeRange(at * 3, at * 3 + 3);
           chosenPoint = -1;
-        case 'curve':
-          final n = countOf(pts);
-          final p = anchorAt(pts, at);
-          final before = closed || at > 0 ? anchorAt(pts, (at + n - 1) % n) : p;
-          final after = closed || at < n - 1 ? anchorAt(pts, (at + 1) % n) : p;
-          final d = after - before;
-          var into = p, out = p;
-          if (isCorner(pts, at) && d.distance > 0) {
-            final way = d / d.distance;
-            into = p - way * ((p - before).distance / 3);
-            out = p + way * ((after - p).distance / 3);
-          }
-          next = [...pts]..setRange(at * 3, at * 3 + 3, [p, into, out]);
-          chosenPoint = at;
         case 'cut':
           if (!closed && (at == 0 || at == countOf(pts) - 1)) {
             message(both('This is already an end', 'এটি আগে থেকেই শেষ মাথা'));
@@ -1952,45 +1965,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
     penIndex = -1;
   }
 
-  void closeNow() {
-    final old = shapes;
-    final i = penIndex >= 0
-        ? penIndex
-        : (picked.length == 1 ? picked.first : -1);
-    if (i < 0 || !openLine(shapes[i])) {
-      message(both('Choose an open line first', 'আগে একটি খোলা লাইন বাছুন'));
-      return;
-    }
-    final p = openPoints(shapes[i]);
-    if (countOf(p) < 3) {
-      message(both('At least 3 points are needed', 'অন্তত ৩টি পয়েন্ট লাগবে'));
-      return;
-    }
-    setState(() {
-      shapes = [...shapes]
-        ..[i] = lineAs(shapes[i], closePath(p, snap), true);
-      penIndex = -1;
-      picked = {};
-      nodeMode = false;
-      commit(old);
-    });
-  }
-
-  void undoPoint() {
-    if (penIndex < 0 || shapes[penIndex].points.length < 6) {
-      history(undoList, redoList);
-      return;
-    }
-    final old = shapes;
-    final s = shapes[penIndex];
-    setState(() {
-      shapes = [...shapes]
-        ..[penIndex] =
-            s.copy(points: s.points.sublist(0, s.points.length - 3));
-      commit(old);
-    });
-  }
-
   Future<void> addReference() async {
     final picture = await choosePhoto();
     final image = picture?.image;
@@ -2014,7 +1988,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
               locked: true,
               name: 'Reference',
               picture: picture));
-      outlineOnly = true;
       picked = {};
       nodeMode = false;
       commit(old);
@@ -2048,73 +2021,157 @@ class _CanvasScreenState extends State<CanvasScreen> {
             onSelected: (_) => run()),
       );
 
+  void pickPenMode(String mode) {
+    final old = shapes;
+    setState(() {
+      penMode = mode;
+      joinFrom = null;
+      endPath();
+      if (mode == 'draw') {
+        picked = {};
+        nodeMode = false;
+      }
+      commit(old);
+    });
+  }
+
+  void finishPath() {
+    final old = shapes;
+    setState(() {
+      endPath();
+      picked = {};
+      nodeMode = false;
+      joinFrom = null;
+      commit(old);
+    });
+  }
+
+  /// Adds the photo to trace; once it is there, dims or removes it.
+  void photoMenu() {
+    if (!outlineOnly) {
+      addReference();
+      return;
+    }
+    sheet((c, setSheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          child: Wrap(alignment: WrapAlignment.center, runSpacing: 6, children: [
+            for (final (label, value) in const [
+              ('Light', 0.25),
+              ('Medium', 0.45),
+              ('Clear', 0.8)
+            ])
+              penChip(label, Icons.opacity,
+                  () => changeReference((s) => s.copy(opacity: value))),
+            penChip('Remove photo', Icons.hide_image_outlined, () {
+              Navigator.pop(c);
+              changeReference((_) => null);
+            }),
+          ]),
+        ));
+  }
+
+  /// What the touched point is, and how its two handles behave.
+  void setNode(String kind) {
+    final i = picked.first;
+    final s = shapes[i];
+    final k = chosenPoint;
+    if (s.type != 'pen' || k < 0 || k * 3 >= s.points.length) return;
+    final old = shapes;
+    final pts = [...s.points];
+    final p = pts[k * 3];
+    if (kind == 'corner') {
+      pts[k * 3 + 1] = pts[k * 3 + 2] = p;
+    } else {
+      var into = pts[k * 3 + 1] - p, out = pts[k * 3 + 2] - p;
+      final n = countOf(pts);
+      if (into.distance < 0.5 && out.distance < 0.5) {
+        // a sharp point gets handles that follow its neighbours
+        final before = s.closed || k > 0 ? anchorAt(pts, (k + n - 1) % n) : p;
+        final after = s.closed || k < n - 1 ? anchorAt(pts, (k + 1) % n) : p;
+        final d = after - before;
+        if (d.distance > 0) {
+          final way = d / d.distance;
+          into = way * -((p - before).distance / 3);
+          out = way * ((after - p).distance / 3);
+        }
+      }
+      if (kind != 'free') {
+        final d = out - into;
+        if (d.distance > 0) {
+          final way = d / d.distance;
+          final both = (into.distance + out.distance) / 2;
+          into = way * -(kind == 'mirror' ? both : into.distance);
+          out = way * (kind == 'mirror' ? both : out.distance);
+        }
+      }
+      pts[k * 3 + 1] = p + into;
+      pts[k * 3 + 2] = p + out;
+    }
+    setState(() {
+      if (kind != 'corner') handleLink = kind;
+      shapes = [...shapes]..[i] = s.copy(points: pts);
+      commit(old);
+    });
+  }
+
+  Widget penButton(String label, IconData icon, VoidCallback run,
+          [bool on = false]) =>
+      Expanded(
+        child: InkWell(
+          onTap: run,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+                color: on ? _orange.withValues(alpha: 0.22) : null,
+                borderRadius: BorderRadius.circular(12)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, size: 20, color: on ? _orange : Colors.white70),
+              const SizedBox(height: 2),
+              FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label, style: const TextStyle(fontSize: 11))),
+            ]),
+          ),
+        ),
+      );
+
   Widget penBar() {
-    Widget row(List<Widget> children) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: children));
-    final hasPhoto = shapes.any((s) => s.name == 'Reference');
+    final node = penMode == 'move' &&
+        nodeMode &&
+        picked.length == 1 &&
+        chosenPoint >= 0 &&
+        shapes[picked.first].type == 'pen';
     return Material(
       color: _panel,
       borderRadius: BorderRadius.circular(16),
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          row([
+          // kinds of point, only while one is touched
+          if (node)
+            Row(children: [
+              penButton('Free', Icons.call_split, () => setNode('free'),
+                  handleLink == 'free'),
+              penButton('Smooth', Icons.gesture, () => setNode('smooth'),
+                  handleLink == 'smooth'),
+              penButton('Mirror', Icons.sync_alt, () => setNode('mirror'),
+                  handleLink == 'mirror'),
+              penButton(
+                  'Corner', Icons.change_history, () => setNode('corner')),
+            ]),
+          Row(children: [
             for (final (mode, label, icon) in const [
               ('draw', 'Draw', Icons.draw),
-              ('move', 'Move', Icons.open_with),
+              ('move', 'Edit', Icons.open_with),
               ('add', 'Add', Icons.add_circle_outline),
               ('delete', 'Delete', Icons.remove_circle_outline),
-              ('curve', 'Curve', Icons.gesture),
               ('join', 'Join', Icons.link),
               ('cut', 'Cut', Icons.content_cut),
             ])
-              penChip(label, icon, () {
-                final old = shapes;
-                setState(() {
-                  penMode = mode;
-                  joinFrom = null;
-                  endPath();
-                  if (mode == 'draw') {
-                    picked = {};
-                    nodeMode = false;
-                  }
-                  commit(old);
-                });
-              }, penMode == mode),
-          ]),
-          row([
-            penChip('Done', Icons.check, () {
-              final old = shapes;
-              setState(() {
-                endPath();
-                picked = {};
-                nodeMode = false;
-                joinFrom = null;
-                commit(old);
-              });
-            }),
-            penChip('Close', Icons.radio_button_unchecked, closeNow),
-            penChip('Undo', Icons.undo, undoPoint),
-            if (!hasPhoto)
-              penChip('Trace photo', Icons.add_photo_alternate_outlined,
-                  addReference)
-            else ...[
-              penChip(
-                  'Dim',
-                  Icons.opacity,
-                  () => changeReference((s) => s.copy(
-                      opacity: s.opacity > 0.6
-                          ? 0.25
-                          : (s.opacity > 0.3 ? 0.7 : 0.45)))),
-              penChip('Remove photo', Icons.hide_image_outlined,
-                  () => changeReference((_) => null)),
-            ],
-            penChip('No fill', Icons.format_color_reset,
-                () => setState(() => outlineOnly = !outlineOnly), outlineOnly),
-            penChip('Zoom lens', Icons.search,
-                () => setState(() => loupeOn = !loupeOn), loupeOn),
-            penChip('Exit', Icons.close, () => choose('select')),
+              penButton(label, icon, () => pickPenMode(mode), penMode == mode),
+            penButton('Photo', Icons.image_outlined, photoMenu),
+            penButton('Done', Icons.check, finishPath),
           ]),
         ]),
       ),
@@ -2191,13 +2248,21 @@ class _CanvasScreenState extends State<CanvasScreen> {
         case 'node':
           shapes = [...before];
           shapes[picked.first] =
-              before[picked.first].moveNode(node, p + grab);
+              before[picked.first].moveNode(node, p + grab, handleLink);
+        case 'penOut':
+          final s = shapes[penIndex];
+          shapes = [...shapes]
+            ..[penIndex] = s.copy(points: [...s.points]..last = p);
         case 'pen':
-          if (closing) return;
           final s = shapes[penIndex];
           final list = [...s.points];
-          list[list.length - 2] = start * 2 - p;
-          list[list.length - 1] = p;
+          if (closing) {
+            // shapes the last piece, without touching the first one
+            list[1] = list[0] * 2 - p;
+          } else {
+            list[list.length - 2] = start * 2 - p;
+            list[list.length - 1] = p;
+          }
           shapes = [...shapes];
           shapes[penIndex] = s.copy(points: list);
         case 'draw':
@@ -2528,6 +2593,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if ((drag == 'pan' || drag == 'box') && !moved) {
         picked = {};
         nodeMode = false;
+      }
+      if (drag == 'penOut' && !moved) {
+        final s = shapes[penIndex];
+        shapes = [...shapes]
+          ..[penIndex] = s.copy(
+              points: [...s.points]..last = s.points[s.points.length - 3]);
       }
       if (drag == 'pen') {
         if (closing) {
@@ -6734,7 +6805,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   bottom: 8,
                   child: penChip('Auto join', Icons.link,
                       () => setState(() => autoJoin = !autoJoin), autoJoin)),
-            if (loupe != null && loupeOn && tool == 'pen')
+            if (loupe != null && tool == 'pen')
               Positioned(
                   top: 26,
                   // on the side away from the finger
@@ -6985,6 +7056,12 @@ class _EditorPainter extends CustomPainter {
           }
         }
         if (s.type == 'pen' && i % 3 != 0) {
+          if (state.tool == 'pen') {
+            final shown = state.penIndex != -1
+                ? s.points.length ~/ 3 - 1
+                : state.chosenPoint;
+            if (i ~/ 3 != shown) continue;
+          }
           final anchor = i - i % 3;
           if (s.points[i] == s.points[anchor]) continue;
           canvas.drawLine(at(anchor), at(i), line);
