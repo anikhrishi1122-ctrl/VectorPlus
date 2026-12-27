@@ -1,4 +1,4 @@
-// VERSION 1
+// VERSION 2
 // Blur for any shape, text or photo, and the photo inside a shape.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -10,22 +10,28 @@ import 'look.dart';
 /// Kinds of blur. The number is saved in the design: add new ones at the end.
 const blurKinds = [
   (Icons.block, 'None'),
-  (Icons.blur_on, 'Soft'),
+  (Icons.blur_on, 'Gaussian'),
   (Icons.swap_horiz, 'Motion H'),
   (Icons.swap_vert, 'Motion V'),
   (Icons.zoom_out_map, 'Zoom'),
   (Icons.rotate_right, 'Spin'),
   (Icons.light_mode_outlined, 'Glow'),
   (Icons.auto_awesome, 'Dreamy'),
+  (Icons.blur_linear, 'Frosted'),
+  (Icons.water_drop_outlined, 'Liquid'),
 ];
 
 /// Softness in page pixels. It grows with the shape.
 double _sigma(Shape s) =>
     s.blurAmount / 100 * s.box.shortestSide.clamp(20, 600) * 0.2;
 
+/// Blur of the things seen through frosted glass.
+double frostSigma(Shape s) => _sigma(s);
+
 /// How far the blur can reach outside the shape.
 double blurReach(Shape s) {
-  if (s.blurStyle == 0 || s.blurAmount <= 0) return 0;
+  // frosted glass stays inside the shape
+  if (s.blurStyle == 0 || s.blurStyle >= 8 || s.blurAmount <= 0) return 0;
   return switch (s.blurStyle) {
     2 || 3 => _sigma(s) * 6,
     4 || 5 => s.box.longestSide * s.blurAmount / 100 * 0.35,
@@ -156,7 +162,7 @@ class BlurPanel extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
       child: LayoutBuilder(builder: (context, limits) {
-        final wide = ((limits.maxWidth - 24) / 4).floorToDouble();
+        final wide = ((limits.maxWidth - 32) / 5).floorToDouble();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -167,7 +173,13 @@ class BlurPanel extends StatelessWidget {
                   style: const TextStyle(
                       fontSize: 14, fontWeight: FontWeight.bold)),
             ),
-            Wrap(spacing: 8, runSpacing: 8, children: [
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
               for (var i = 0; i < blurKinds.length; i++)
                 Material(
                   color: shape.blurStyle == i
@@ -197,7 +209,7 @@ class BlurPanel extends StatelessWidget {
                     ),
                   ),
                 ),
-            ]),
+            ])),
             if (shape.blurStyle != 0) ...[
               const SizedBox(height: 12),
               Row(children: [

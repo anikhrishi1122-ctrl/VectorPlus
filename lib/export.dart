@@ -1,4 +1,4 @@
-// EXPORT FILE V22
+// EXPORT FILE V23
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -567,6 +567,25 @@ Future<String> _fontStyles(Doc d) async {
   return css.isEmpty ? '' : '<style>$css</style>';
 }
 
+/// One pane of frosted glass with the blurred page seen through it.
+Future<(ui.Rect, String)> _bakeGlass(
+    Doc d, List<Shape> behind, Shape s, bool page) async {
+  final area = s.visual.inflate(
+      s.width * 2 + s.outline + s.size * 0.3 + s.shadow * 2 + s.blur * 2);
+  final k = math.min(2.0, 2048 / math.max(area.width, area.height));
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)
+    ..scale(k)
+    ..translate(-area.left, -area.top);
+  ArtPainter(const [], -1, background: page).paintFrosted(
+      canvas, ui.Size(d.w, d.h), behind, s.copy(blend: 0));
+  final image = await recorder.endRecording().toImage(
+      math.max(1, (area.width * k).ceil()),
+      math.max(1, (area.height * k).ceil()));
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return (area, base64Encode(data!.buffer.asUint8List()));
+}
+
 /// Curved text, photo text, text with FX and filtered photos go into the SVG as pictures.
 Future<(ui.Rect, String)> _bake(Shape s) async {
   final area =
@@ -602,6 +621,14 @@ Future<String> exportSvg(Doc d,
   for (final s in _everyShape(d.shapes)) {
     if (!s.hidden && s.needsBake) baked[s] = await _bake(s);
   }
+  // frosted glass needs what lies behind it, so it goes in as a picture
+  final glass = <Shape, (ui.Rect, String)>{};
+  for (var i = 0; i < d.shapes.length; i++) {
+    final s = d.shapes[i];
+    if (!s.hidden && s.frosted) {
+      glass[s] = await _bakeGlass(d, d.shapes.sublist(0, i), s, background);
+    }
+  }
   final out = StringBuffer()
     ..write('<svg xmlns="http://www.w3.org/2000/svg" '
         'xmlns:xlink="http://www.w3.org/1999/xlink" '
@@ -613,6 +640,14 @@ Future<String> exportSvg(Doc d,
   var gradient = 0;
   void write(Shape s) {
     if (s.hidden) return;
+    final pane = glass[s];
+    if (pane != null) {
+      final (a, data) = pane;
+      out.write('<image x="${a.left}" y="${a.top}" width="${a.width}" '
+          'height="${a.height}" preserveAspectRatio="none" '
+          'xlink:href="data:image/png;base64,$data"/>');
+      return;
+    }
     final r = s.box;
     if (s.blend != 0) {
       out.write('<g style="mix-blend-mode:${blendModes[s.blend].$2}">');

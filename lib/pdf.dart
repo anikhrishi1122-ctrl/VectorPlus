@@ -1,4 +1,4 @@
-// PDF FILE V3: a PDF made of real curves, in RGB or CMYK.
+// PDF FILE V4: a PDF made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:io' show zlib;
 import 'dart:math' as math;
@@ -36,6 +36,9 @@ class _Pdf {
   final states = <String, String>{}; // settings -> name
   final shades = <String>[];
   final images = <String>[];
+  // what lies under the shape being written, for frosted glass
+  List<Shape> behind = const [];
+  Size page = Size.zero;
 
   String get space => cmyk ? '/DeviceCMYK' : '/DeviceRGB';
 
@@ -261,6 +264,8 @@ Future<void> _picture(_Pdf pdf, Shape s, {bool shadowOnly = false}) async {
     canvas.translate(s.shadow, s.shadow);
     painter.drawShape(canvas, s.copy(blend: 0));
     canvas.restore();
+  } else if (s.frosted) {
+    painter.paintFrosted(canvas, pdf.page, pdf.behind, s.copy(blend: 0));
   } else {
     painter.drawWithShadow(canvas, s.copy(blend: 0));
   }
@@ -393,6 +398,7 @@ void _border(_Pdf pdf, Shape s, String geometry) {
 
 Future<void> _shape(_Pdf pdf, Shape s) async {
   if (s.hidden) return;
+  if (s.frosted) return _picture(pdf, s);
   // can the shape, without shadow and see-through, be written as curves?
   final plain = s.copy(shadow: 0, blur: 0, opacity: 1, blend: 0);
   final curves =
@@ -519,7 +525,10 @@ Future<Uint8List> vectorPdf(Doc d,
   if (marks) pdf.body.write('$paper W n\n');
   pdf.body.write(pdf.colour(Colors.white));
   pdf.body.write('$paper f\n');
-  for (final s in d.shapes) {
+  pdf.page = Size(d.w, d.h);
+  for (var i = 0; i < d.shapes.length; i++) {
+    final s = d.shapes[i];
+    pdf.behind = d.shapes.sublist(0, i);
     await _shape(pdf, marks ? _bleeding(s, d, extra) : s);
   }
   pdf.body.write('Q\n');

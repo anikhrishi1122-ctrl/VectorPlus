@@ -1,4 +1,4 @@
-// EDITOR FILE V55
+// EDITOR FILE V56
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -217,6 +217,12 @@ class Shape {
       this.bright = 0,
       this.contrast = 0,
       this.satur = 0,
+      this.exposure = 0,
+      this.warmth = 0,
+      this.tint = 0,
+      this.hue = 0,
+      this.washed = 0,
+      this.vignette = 0,
       this.blend = 0,
       this.turnColor = 0,
       this.radial = false,
@@ -270,12 +276,17 @@ class Shape {
           .createShader(r);
 
   final double curve, slide, bright, contrast, satur;
+  // more photo sliders; hue is in degrees, washed is the faded old look
+  final double exposure, warmth, tint, hue, washed, vignette;
   final List<Offset> guide; // text on path, measured from points[0]
   final int filter;
   bool get bent => type == 'text' && (curve != 0 || guide.length > 1);
+  // the two glass kinds: 8 frosted, 9 liquid
+  bool get frosted => blurStyle >= 8 && blurAmount > 0;
   bool get needsBake =>
       bent ||
       fade != 0 ||
+      vignette > 0 ||
       deco.active ||
       blurStyle != 0 ||
       (type != 'image' && picture != null) ||
@@ -381,6 +392,12 @@ class Shape {
           double? bright,
           double? contrast,
           double? satur,
+          double? exposure,
+          double? warmth,
+          double? tint,
+          double? hue,
+          double? washed,
+          double? vignette,
           int? blend,
           double? turnColor,
           bool? radial,
@@ -428,6 +445,12 @@ class Shape {
           bright: bright ?? this.bright,
           contrast: contrast ?? this.contrast,
           satur: satur ?? this.satur,
+          exposure: exposure ?? this.exposure,
+          warmth: warmth ?? this.warmth,
+          tint: tint ?? this.tint,
+          hue: hue ?? this.hue,
+          washed: washed ?? this.washed,
+          vignette: vignette ?? this.vignette,
           blend: blend ?? this.blend,
           turnColor: turnColor ?? this.turnColor,
           radial: radial ?? this.radial,
@@ -899,6 +922,12 @@ class Shape {
         'br': bright,
         'ct': contrast,
         'st': satur,
+        if (exposure != 0) 'ex': exposure,
+        if (warmth != 0) 'wm': warmth,
+        if (tint != 0) 'tn': tint,
+        if (hue != 0) 'hu': hue,
+        if (washed != 0) 'ws': washed,
+        if (vignette != 0) 'vg': vignette,
         'bm': blend,
         'gt': turnColor,
         'gr': radial,
@@ -977,6 +1006,12 @@ class Shape {
       bright: (j['br'] as num?)?.toDouble() ?? 0,
       contrast: (j['ct'] as num?)?.toDouble() ?? 0,
       satur: j['st'] is num ? (j['st'] as num).toDouble() : 0,
+      exposure: (j['ex'] as num?)?.toDouble() ?? 0,
+      warmth: (j['wm'] as num?)?.toDouble() ?? 0,
+      tint: (j['tn'] as num?)?.toDouble() ?? 0,
+      hue: (j['hu'] as num?)?.toDouble() ?? 0,
+      washed: (j['ws'] as num?)?.toDouble() ?? 0,
+      vignette: (j['vg'] as num?)?.toDouble() ?? 0,
       blend: j['bm'] ?? 0,
       turnColor: (j['gt'] as num?)?.toDouble() ?? 0,
       radial: j['gr'] ?? false,
@@ -3718,6 +3753,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
             blurAmount: x.blurAmount,
             picture: x.picture,
             crop: x.crop,
+            filter: x.filter,
+            bright: x.bright,
+            contrast: x.contrast,
+            satur: x.satur,
+            exposure: x.exposure,
+            warmth: x.warmth,
+            tint: x.tint,
+            hue: x.hue,
+            washed: x.washed,
+            vignette: x.vignette,
             fade: x.fade,
             fadeAngle: x.fadeAngle,
             fadeFrom: x.fadeFrom,
@@ -5485,7 +5530,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return;
     }
     final first = shapes[open.first];
-    var kind = first.fade == 0 ? 1 : first.fade;
+    // an older round "circle" fade opens as Radial
+    var kind = first.fade == 0 ? 1 : math.min(first.fade, 2);
     var angle = first.fadeAngle % 360;
     var from = first.fadeFrom, to = first.fadeTo;
     var flip = first.fadeFlip;
@@ -5509,7 +5555,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
             both('None', 'নেই'),
             both('Linear', 'সোজা'),
             both('Radial', 'রেডিয়াল'),
-            both('Circle', 'বৃত্ত'),
           ].indexed)
             ChoiceChip(
                 label: Text(label),
@@ -6353,8 +6398,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if (s.wrap > 0)
             _slider(both('Box width', 'বাক্সের চওড়া'), s.wrap, 40,
                 widget.width * 1.5, (v) => apply((x) => x.copy(wrap: v))),
-          _slider('Outline', s.outline, 0, 40,
-              (v) => apply((x) => x.copy(outline: v))),
           Wrap(
             alignment: WrapAlignment.center,
             spacing: 10,
@@ -6381,6 +6424,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 ),
             ],
           ),
+          const SizedBox(height: 4),
+          _slider('Outline', s.outline, 0, 40,
+              (v) => apply((x) => x.copy(outline: v))),
           const SizedBox(height: 8),
           _slider('Letters', s.spacing, -10, 60,
               (v) => apply((x) => x.copy(spacing: v))),
@@ -7135,19 +7181,41 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 avatar: const Icon(Icons.refresh, size: 18),
                 label: Text(both('Reset', 'আগের মতো')),
                 onPressed: () => apply((x) =>
-                    x.copy(filter: 0, bright: 0, contrast: 0, satur: 0))),
+                    x.copy(
+                    filter: 0,
+                    bright: 0,
+                    contrast: 0,
+                    satur: 0,
+                    exposure: 0,
+                    warmth: 0,
+                    tint: 0,
+                    hue: 0,
+                    washed: 0,
+                    vignette: 0))),
             for (var i = 0; i < filterNames.length; i++)
               ChoiceChip(
                   label: Text(filterNames[i]),
                   selected: s.filter == i,
                   onSelected: (_) => apply((x) => x.copy(filter: i))),
           ]),
+          _slider(both('Exposure', 'এক্সপোজার'), s.exposure, -1, 1,
+              (v) => apply((x) => x.copy(exposure: v))),
           _slider('Bright', s.bright, -1, 1,
               (v) => apply((x) => x.copy(bright: v))),
           _slider('Contrast', s.contrast, -0.8, 1,
               (v) => apply((x) => x.copy(contrast: v))),
-          _slider('Color', s.satur, -1, 1,
+          _slider(both('Saturation', 'রঙের ঘনত্ব'), s.satur, -1, 1,
               (v) => apply((x) => x.copy(satur: v))),
+          _slider(both('Warmth', 'উষ্ণতা'), s.warmth, -1, 1,
+              (v) => apply((x) => x.copy(warmth: v))),
+          _slider(both('Tint', 'আভা'), s.tint, -1, 1,
+              (v) => apply((x) => x.copy(tint: v))),
+          _slider(both('Hue', 'রং ঘোরানো'), s.hue, -180, 180,
+              (v) => apply((x) => x.copy(hue: v))),
+          _slider(both('Faded', 'ম্লান'), s.washed, 0, 1,
+              (v) => apply((x) => x.copy(washed: v))),
+          _slider(both('Vignette', 'কোণা অন্ধকার'), s.vignette, 0, 1,
+              (v) => apply((x) => x.copy(vignette: v))),
         ],
       );
     });
@@ -8264,7 +8332,139 @@ class ArtPainter extends CustomPainter {
     if (background) {
       canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     }
-    shapes.forEach((s) => drawWithShadow(canvas, s));
+    for (var i = 0; i < shapes.length; i++) {
+      final s = shapes[i];
+      if (s.frosted && !s.hidden) {
+        paintFrosted(canvas, size, shapes.sublist(0, i), s);
+      } else {
+        drawWithShadow(canvas, s);
+      }
+    }
+  }
+
+  /// Glass: inside [s] the things [behind] it are seen through it. Frosted
+  /// blurs them; liquid bends them at the edge and catches the light.
+  void paintFrosted(
+      Canvas canvas, Size size, List<Shape> behind, Shape s) {
+    // copies are made on every drawing, so they are not kept
+    final plain = ArtPainter(const [], -1);
+    final liquid = s.blurStyle == 9;
+    final amount = (s.blurAmount / 100).clamp(0.0, 1.0).toDouble();
+    final short = s.box.shortestSide.clamp(20.0, 2000.0).toDouble();
+    final window = s.copy(opacity: 1);
+    final sigma = liquid ? frostSigma(s) * 0.2 : frostSigma(s);
+
+    void page() {
+      if (background) {
+        canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+      }
+      for (final b in behind) {
+        // another glass behind is only its coat, so the work stays small
+        if (b.frosted) {
+          if (!b.hidden) {
+            plain.drawSharp(canvas, b.copy(opacity: b.opacity * 0.25));
+          }
+        } else {
+          drawWithShadow(canvas, b);
+        }
+      }
+    }
+
+    void blurred() {
+      canvas.saveLayer(
+          null,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+                sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp));
+      page();
+      canvas.restore();
+    }
+
+    if (s.blend != 0) {
+      canvas.saveLayer(null, Paint()..blendMode = blendModes[s.blend].$3);
+    }
+    if (s.hasShadow) drawShadow(canvas, s);
+    // the shape is the window...
+    canvas.saveLayer(null, Paint());
+    plain.drawSharp(canvas, window);
+    // ...and only inside it the page behind shows
+    canvas.saveLayer(null, Paint()..blendMode = BlendMode.srcIn);
+    if (!liquid) {
+      blurred();
+    } else {
+      // clear glass with a little more colour
+      canvas.saveLayer(
+          null,
+          Paint()
+            ..colorFilter = const ColorFilter.matrix([
+              1.2756, -0.2503, -0.0253, 0, 0, //
+              -0.0744, 1.0997, -0.0253, 0, 0, //
+              -0.0744, -0.2503, 1.3247, 0, 0, //
+              0, 0, 0, 1, 0,
+            ]));
+      blurred();
+      canvas.restore();
+
+      // the lens: near the edge the page is seen larger
+      final c = s.box.center;
+      final k = 1.08 + amount * 0.22;
+      final edge = short * (0.03 + amount * 0.07);
+      canvas.saveLayer(null, Paint());
+      canvas.save();
+      canvas.translate(c.dx, c.dy);
+      canvas.scale(k);
+      canvas.translate(-c.dx, -c.dy);
+      blurred();
+      canvas.restore();
+      // keep it only along the edge: a soft copy of what is outside
+      canvas.saveLayer(
+          null,
+          Paint()
+            ..blendMode = BlendMode.dstIn
+            ..colorFilter = const ColorFilter.matrix([
+              1, 0, 0, 0, 0, //
+              0, 1, 0, 0, 0, //
+              0, 0, 1, 0, 0, //
+              0, 0, 0, 2, 0,
+            ]));
+      canvas.saveLayer(
+          null,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+                sigmaX: edge, sigmaY: edge, tileMode: TileMode.clamp));
+      canvas.drawPaint(Paint()..color = const Color(0xFF000000));
+      canvas.saveLayer(null, Paint()..blendMode = BlendMode.dstOut);
+      plain.drawSharp(canvas, window);
+      canvas.restore();
+      canvas.restore();
+      canvas.restore();
+      canvas.restore();
+    }
+    canvas.restore();
+    canvas.restore();
+
+    // a thin coat of its own colour
+    plain.drawSharp(
+        canvas, s.copy(opacity: s.opacity * (liquid ? 0.12 : 0.25)));
+
+    if (liquid) {
+      final d = (short * 0.015).clamp(1.5, 10.0).toDouble();
+      // light on the edge: the shape minus itself moved a little
+      void rim(Offset move, Color light) {
+        canvas.saveLayer(null,
+            Paint()..colorFilter = ColorFilter.mode(light, BlendMode.srcIn));
+        plain.drawSharp(canvas, window);
+        canvas.saveLayer(null, Paint()..blendMode = BlendMode.dstOut);
+        canvas.translate(move.dx, move.dy);
+        plain.drawSharp(canvas, window);
+        canvas.restore();
+        canvas.restore();
+      }
+
+      rim(Offset(d, d), Color.fromRGBO(255, 255, 255, 0.85 * s.opacity));
+      rim(Offset(-d, -d), Color.fromRGBO(255, 255, 255, 0.45 * s.opacity));
+    }
+    if (s.blend != 0) canvas.restore();
   }
 
   void drawWithShadow(Canvas canvas, Shape s) {
@@ -8272,25 +8472,32 @@ class ArtPainter extends CustomPainter {
     if (s.blend != 0) {
       canvas.saveLayer(null, Paint()..blendMode = blendModes[s.blend].$3);
     }
-      if (s.hasShadow) {
-        final sigma = s.blur / 2;
-        canvas.saveLayer(
-            null,
-            Paint()
-              ..colorFilter = const ColorFilter.mode(
-                  Color(0x73000000), BlendMode.srcIn)
-              ..imageFilter = ui.ImageFilter.blur(
-                  sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
-        canvas.translate(s.shadow, s.shadow);
-        drawShape(canvas, s);
-        canvas.restore();
-      }
+    if (s.hasShadow) drawShadow(canvas, s);
     drawShape(canvas, s);
     if (s.blend != 0) canvas.restore();
   }
 
+  void drawShadow(Canvas canvas, Shape s) {
+    final sigma = s.blur / 2;
+    canvas.save();
+    canvas.saveLayer(
+        null,
+        Paint()
+          ..colorFilter =
+              const ColorFilter.mode(Color(0x73000000), BlendMode.srcIn)
+          ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
+    canvas.translate(s.shadow, s.shadow);
+    drawShape(canvas, s);
+    canvas.restore();
+    canvas.restore();
+  }
+
   void drawShape(Canvas canvas, Shape s) {
-    if (s.blurStyle == 0 || s.blurAmount <= 0) return drawSharp(canvas, s);
+    // frosted glass keeps a sharp edge; its blur is made in paintFrosted
+    if (s.blurStyle == 0 || s.blurStyle >= 8 || s.blurAmount <= 0) {
+      return drawSharp(canvas, s);
+    }
     paintBlurred(canvas, s, (c) => drawSharp(c, s));
   }
 
@@ -8310,6 +8517,9 @@ class ArtPainter extends CustomPainter {
           (s.type != 'clip' && (s.profile > 0 || s.dash > 0));
       final store = kept;
       if (s.fade != 0) canvas.saveLayer(null, Paint());
+      final shaded =
+          s.vignette > 0 && (s.type == 'image' || s.picture != null);
+      if (shaded) canvas.saveLayer(null, Paint());
       if (store == null || !heavy) {
         drawBody(canvas, s);
       } else {
@@ -8331,12 +8541,42 @@ class ArtPainter extends CustomPainter {
         canvas.drawPicture(have.$2);
         canvas.restore();
       }
+      if (shaded) {
+        paintVignette(canvas, s);
+        canvas.restore();
+      }
       if (s.fade != 0) {
         paintFade(canvas, s);
         canvas.restore();
       }
       if (s.opacity < 1) canvas.restore();
       canvas.restore();
+  }
+
+  /// Darkens the corners of a photo.
+  void paintVignette(Canvas canvas, Shape s) {
+    final r = s.box;
+    final c = r.center;
+    final shade = ui.Gradient.radial(
+        Offset.zero,
+        1,
+        [
+          const Color(0x00000000),
+          Color.fromRGBO(0, 0, 0, s.vignette.clamp(0.0, 1.0).toDouble())
+        ],
+        [0.45, 1],
+        TileMode.clamp,
+        Float64List.fromList([
+          math.max(r.width, 1.0) / 2 * math.sqrt2, 0, 0, 0, //
+          0, math.max(r.height, 1.0) / 2 * math.sqrt2, 0, 0, //
+          0, 0, 1, 0, c.dx, c.dy, 0, 1
+        ]));
+    // only where the photo already is
+    canvas.drawRect(
+        r.inflate(s.outline + s.width + 2),
+        Paint()
+          ..shader = shade
+          ..blendMode = BlendMode.srcATop);
   }
 
   /// Keeps of the shape only as much as the fade allows.

@@ -137,8 +137,29 @@ List<double> _saturate(double v) {
   ];
 }
 
+/// Turns every colour round the wheel; greys stay grey.
+List<double> _hue(double a) {
+  final c = math.cos(a), s = math.sin(a);
+  const r = 0.213, g = 0.715, b = 0.072;
+  return [
+    r + c * (1 - r) - s * r, g - c * g - s * g, b - c * b + s * (1 - b), 0, 0, //
+    r - c * r + s * 0.143, g + c * (1 - g) + s * 0.140,
+    b - c * b - s * 0.283, 0, 0, //
+    r - c * r - s * (1 - r), g - c * g + s * g, b + c * (1 - b) + s * b, 0, 0,
+    0, 0, 0, 1, 0,
+  ];
+}
+
 ColorFilter? photoFilter(Shape s) {
-  if (s.filter == 0 && s.bright == 0 && s.contrast == 0 && s.satur == 0) {
+  if (s.filter == 0 &&
+      s.bright == 0 &&
+      s.contrast == 0 &&
+      s.satur == 0 &&
+      s.exposure == 0 &&
+      s.warmth == 0 &&
+      s.tint == 0 &&
+      s.hue == 0 &&
+      s.washed == 0) {
     return null;
   }
   var m = _tone(1, 0);
@@ -155,7 +176,15 @@ ColorFilter? photoFilter(Shape s) {
   if (s.filter == 6) m = _tone(-1, 255);
   final k = 1 + s.contrast;
   m = _mix(_saturate(1 + s.satur), m);
+  if (s.hue != 0) m = _mix(_hue(s.hue * math.pi / 180), m);
+  if (s.exposure != 0) {
+    m = _mix(_tone(math.pow(2, s.exposure).toDouble(), 0), m);
+  }
+  final w = s.warmth, t = s.tint;
+  m = _mix(_tone(1, 30 * w + 12 * t, 6 * w - 25 * t, -30 * w + 12 * t), m);
   m = _mix(_tone(k, 128 * (1 - k) + s.bright * 100), m);
+  // faded: the dark parts are lifted
+  if (s.washed != 0) m = _mix(_tone(1 - 0.25 * s.washed, 55 * s.washed), m);
   return ColorFilter.matrix(m);
 }
 
