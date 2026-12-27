@@ -27,6 +27,7 @@ import 'blur.dart';
 import 'outline.dart';
 import 'pathtools.dart';
 import 'pen.dart';
+import 'table.dart';
 import 'qrmake.dart';
 
 Color get _orange => look.accent;
@@ -4963,7 +4964,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(next);
   }
 
+  Future<void> tableTool() async {
+    final made = await tableFlow(
+        context, shapes, picked, widget.width, widget.height, newGroup());
+    if (made == null || !mounted) return;
+    if (made.next != null) change(made.next!);
+    setState(() {
+      picked = made.picked;
+      nodeMode = false;
+    });
+  }
+
   void addMenu() => menu('Add', [
+        (Icons.table_chart_outlined, 'Table', tableTool, false),
         (Icons.hub_outlined, 'Make symbol', makeSymbol, false),
         (Icons.sync, 'Update symbol', updateSymbol, false),
         (Icons.qr_code_2, 'QR code', addQr, false),
