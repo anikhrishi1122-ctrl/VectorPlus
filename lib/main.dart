@@ -1,4 +1,4 @@
-// VERSION 46
+// VERSION 47
 import 'dart:convert';
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -607,6 +607,14 @@ class _HomeScreenState extends State<HomeScreen> {
             onChanged: (v) => setState(() => search = v),
           ),
         ),
+        if (damagedDocs > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(
+                both('$damagedDocs saved design(s) could not be opened',
+                    '${damagedDocs}টি সেভ করা ডিজাইন খোলা যাচ্ছে না'),
+                style: const TextStyle(color: Colors.orangeAccent)),
+          ),
         Expanded(
           child: shown.isEmpty
               ? Center(

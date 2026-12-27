@@ -980,13 +980,27 @@ class Doc {
   final List<Shape> shapes;
 }
 
+/// Saved designs that could not be read the last time.
+int damagedDocs = 0;
+
 Future<List<Doc>> loadDocs() async {
-  await loadMyFonts();
+  try {
+    await loadMyFonts();
+  } catch (_) {
+    // a broken font must not hide the designs
+  }
   final prefs = await Store.getInstance();
   final docs = <Doc>[];
+  var bad = 0;
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
-    docs.add(await readDoc(key.substring(4), prefs.getString(key)!));
+    try {
+      docs.add(await readDoc(key.substring(4), prefs.getString(key)!));
+    } catch (_) {
+      // one damaged design must not hide the others; it stays stored
+      bad++;
+    }
   }
+  damagedDocs = bad;
   docs.sort((a, b) => b.time.compareTo(a.time));
   return docs;
 }
