@@ -1,4 +1,4 @@
-// COMPOSER FILE V1: a full screen for typing, with lists, symbols and case.
+// COMPOSER FILE V2: a sheet from the bottom for typing, with lists and case.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'lang.dart';
@@ -43,10 +43,18 @@ class _ListEnter extends TextInputFormatter {
   }
 }
 
-/// The typed text, or null when cancelled.
+/// The typed text, or null when cancelled. The page stays in sight behind.
 Future<String?> composeText(BuildContext context, String old) =>
-    Navigator.push<String>(context,
-        MaterialPageRoute(builder: (_) => _Composer(old), fullscreenDialog: true));
+    showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        // a stray tap or pull must not lose what was typed
+        isDismissible: false,
+        enableDrag: false,
+        useSafeArea: true,
+        backgroundColor: Colors.transparent,
+        barrierColor: Colors.black38,
+        builder: (_) => _Composer(old));
 
 class _Composer extends StatefulWidget {
   const _Composer(this.old);
@@ -112,77 +120,161 @@ class _ComposerState extends State<_Composer> {
         selection: TextSelection.collapsed(offset: a + made.length));
   }
 
-  void insert(String sign) {
-    final s = box.selection;
-    final a = s.isValid ? s.start : box.text.length;
-    final b = s.isValid ? s.end : box.text.length;
-    box.value = TextEditingValue(
-        text: box.text.replaceRange(a, b, sign),
-        selection: TextSelection.collapsed(offset: a + sign.length));
-  }
+  bool full = false; // pulled up to 80% of the screen
+
+  String titled(String t) => t.toLowerCase().replaceAllMapped(
+      RegExp(r'(^|\s)([a-z])'), (m) => '${m[1]}${m[2]!.toUpperCase()}');
+
+  Widget menu(String face, Map<String, VoidCallback> items) =>
+      PopupMenuButton<VoidCallback>(
+        onSelected: (run) => run(),
+        itemBuilder: (_) => [
+          for (final e in items.entries)
+            PopupMenuItem(value: e.value, child: Text(e.key))
+        ],
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+              color: Colors.white10, borderRadius: BorderRadius.circular(14)),
+          child: Text('$face ▾',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
-    Widget key(String face, String tip, VoidCallback tap) => Tooltip(
-        message: tip,
-        child: TextButton(
-            style: TextButton.styleFrom(minimumSize: const Size(48, 44)),
-            onPressed: tap,
-            child: Text(face, style: const TextStyle(fontSize: 18))));
-    Widget strip(List<Widget> keys) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal, child: Row(children: keys));
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-            icon: const Icon(Icons.close),
-            onPressed: () => Navigator.pop(context)),
-        title: Text(both('Write text', 'লেখা লিখুন')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, box.text),
-              child: Text(tr('OK'))),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(children: [
-          Expanded(
-            child: TextField(
-                controller: box,
-                autofocus: true,
-                expands: true,
-                maxLines: null,
-                textAlignVertical: TextAlignVertical.top,
-                keyboardType: TextInputType.multiline,
-                inputFormatters: [_ListEnter()],
-                style: const TextStyle(fontSize: 18),
-                decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.all(16))),
+    final media = MediaQuery.of(context);
+    final room = media.size.height - media.viewInsets.bottom - media.padding.top;
+    final most = full
+        ? (media.size.height * 0.8).clamp(0.0, room)
+        : room * 0.9;
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14));
+    return Padding(
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: Container(
+        height: full ? most : null,
+        constraints: BoxConstraints(maxHeight: most),
+        decoration: BoxDecoration(
+            color: look.accent, // shows as the line along the top
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(26))),
+        padding: const EdgeInsets.only(top: 3),
+        child: Material(
+          color: look.panel,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragEnd: (d) =>
+                    setState(() => full = (d.primaryVelocity ?? 0) < 0),
+                child: SizedBox(
+                    height: 24,
+                    width: double.infinity,
+                    child: Center(
+                        child: Container(
+                            width: 36, height: 4, color: Colors.white24))),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Row(children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: look.accent,
+                        borderRadius: BorderRadius.circular(11)),
+                    child: const Text('V',
+                        style: TextStyle(
+                            color: Colors.black,
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(both('Write text', 'লেখা লিখুন'),
+                          style: const TextStyle(
+                              fontSize: 17, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  menu('☰ ${both('List', 'লিস্ট')}', {
+                    '•  ${both('Bullets', 'বুলেট')}': () => list('• '),
+                    '➤  ${both('Arrows', 'তীর')}': () => list('➤ '),
+                    '✓  ${both('Ticks', 'টিক')}': () => list('✓ '),
+                    '${look.bangla ? '১.' : '1.'}  ${both('Numbers', 'নাম্বার')}':
+                        numbers,
+                    '☐  ${both('Checkbox', 'চেকবক্স')}': () => list('☐ '),
+                    '☑  ${both('Check / uncheck', 'টিক দিন / তুলুন')}': tick,
+                  }),
+                  const SizedBox(width: 8),
+                  menu('Aa', {
+                    'UPPERCASE': () => recase((t) => t.toUpperCase()),
+                    'lowercase': () => recase((t) => t.toLowerCase()),
+                    'Title Case': () => recase(titled),
+                  }),
+                ]),
+              ),
+              Flexible(
+                fit: full ? FlexFit.tight : FlexFit.loose,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                      color: look.page,
+                      borderRadius: BorderRadius.circular(16)),
+                  child: TextField(
+                      controller: box,
+                      autofocus: true,
+                      expands: full,
+                      minLines: full ? null : 3,
+                      maxLines: full ? null : 7,
+                      textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      inputFormatters: [_ListEnter()],
+                      cursorColor: look.accent,
+                      style: const TextStyle(fontSize: 18, height: 1.6),
+                      decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: both('Type here…', 'এখানে লিখুন…'),
+                          contentPadding: const EdgeInsets.all(14))),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(children: [
+                  Expanded(
+                    child: FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white10,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 48),
+                            shape: shape),
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(tr('Cancel'))),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: look.accent,
+                            foregroundColor: Colors.black,
+                            minimumSize: const Size(0, 48),
+                            shape: shape),
+                        onPressed: () => Navigator.pop(context, box.text),
+                        child: Text('${tr('OK')} ✓')),
+                  ),
+                ]),
+              ),
+            ]),
           ),
-          strip([
-            key('•', 'Bullet', () => list('• ')),
-            key('➤', 'Arrow list', () => list('➤ ')),
-            key('✓', 'Tick list', () => list('✓ ')),
-            key(look.bangla ? '১.' : '1.', 'Numbers', numbers),
-            key('☐', 'Checkbox', () => list('☐ ')),
-            key('☑', 'Check / uncheck', tick),
-            key('AB', 'UPPERCASE', () => recase((t) => t.toUpperCase())),
-            key('ab', 'lowercase', () => recase((t) => t.toLowerCase())),
-            key(
-                'Ab',
-                'Title Case',
-                () => recase((t) => t.toLowerCase().replaceAllMapped(
-                    RegExp(r'(^|\s)([a-z])'),
-                    (m) => '${m[1]}${m[2]!.toUpperCase()}'))),
-          ]),
-          strip([
-            for (final s in const [
-              '৳', '৷', '©', '®', '™', '★', '☆', '●', '■', '◆', '→', '←', //
-              '☎', '✉', '✔', '✘', '❤', '°', '×', '÷', '–', '“', '”'
-            ])
-              key(s, s, () => insert(s)),
-          ]),
-        ]),
+        ),
       ),
     );
   }
