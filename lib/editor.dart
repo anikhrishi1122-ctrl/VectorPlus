@@ -21,6 +21,7 @@ import 'versions.dart';
 import 'deco.dart';
 import 'brand.dart';
 import 'lang.dart';
+import 'suggest.dart';
 import 'look.dart';
 import 'templates.dart';
 import 'blur.dart';
@@ -2746,6 +2747,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         picked.length == 1 &&
         shapes[picked.first].type == 'rect' &&
         shapes[picked.first].name == photoSlot;
+    final tappedEnd =
+        e is PointerUpEvent && !moved && drag == 'gradient' ? node : -1;
     setState(() {
       guideX = guideY = null;
       if (drag == 'box') {
@@ -2828,6 +2831,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
     });
     if (askPhoto) putPhoto(picked.first);
+    if (tappedEnd != -1) stopSheet(tappedEnd);
   }
 
   // ---------------- actions ----------------
@@ -5541,6 +5545,138 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// open: 0 = fill, 1 = border
+  /// The colours that the picked shape has to stand apart from.
+  Future<Around> aroundPicked() async {
+    try {
+      return await coloursAround(shapes, picked.isEmpty ? -1 : picked.first,
+          Size(widget.width, widget.height));
+    } catch (_) {
+      return (found: <int>[], onText: false);
+    }
+  }
+
+  /// The ready colours, and the eyedropper when [dropper] is given.
+  Widget swatches(ValueChanged<Color> paint, {VoidCallback? dropper}) =>
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final v in const [
+          0x00000000, 0xFF000000, 0xFF4A4A52, 0xFF8E8E96, 0xFFFFFFFF, //
+          0xFFE53935, 0xFFE8551B, 0xFFF5A623, 0xFFF4D026, 0xFF46A75A,
+          0xFF13A594, 0xFF2B7FFF, 0xFF4A4FCF, 0xFF9B51E0, 0xFFE0449A,
+          0xFF8B5E3C, 0xFFF2C8B0,
+        ])
+          GestureDetector(
+            onTap: () => paint(Color(v)),
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                  color: Color(v),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.white24)),
+              child: v == 0
+                  ? const Icon(Icons.block, size: 18, color: Colors.red)
+                  : null,
+            ),
+          ),
+        if (dropper != null)
+          IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.colorize),
+              onPressed: dropper),
+      ]);
+
+  /// Colours that read well here, with what they were matched to.
+  Widget suggested(Around around, ValueChanged<Color> paint) {
+    final list = suggestColours(around.found);
+    if (list.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(both('Suggested colours', 'সাজেস্টেড কালার'),
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+                around.onText
+                    ? both('to match the text', 'লেখার রং দেখে')
+                    : both('to match the background', 'পটভূমি দেখে'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54)),
+          ),
+          // the colours that were found
+          for (final v in around.found)
+            Container(
+              width: 12,
+              height: 12,
+              margin: const EdgeInsets.only(left: 4),
+              decoration: BoxDecoration(
+                  color: Color(v),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white38)),
+            ),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [for (final v in list) dot(v, paint)]),
+      ]),
+    );
+  }
+
+  /// Opened by tapping a dot of the gradient: changes that end's colour.
+  Future<void> stopSheet(int end) async {
+    final old = shapes;
+    final around = await aroundPicked();
+    if (!mounted || !gradOn) return;
+    await sheet((c, setSheet) {
+      final x = shapes[picked.first];
+      final list = x.stopList;
+      // a round gradient has one dot, for the outer colour
+      final at = x.radial || end == 1 ? list.length - 1 : 0;
+      void paint(Color v) {
+        setState(() {
+          final next = [...list]..[at] = (list[at].$1, v);
+          map((s) => s.copy(
+                  color: next.first.$2,
+                  color2: next.last.$2,
+                  stops: [
+                    for (final e in next) ...[
+                      e.$1,
+                      e.$2.toARGB32().toDouble()
+                    ]
+                  ]));
+        });
+        setSheet(() {});
+      }
+
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          Row(children: [
+            Expanded(
+                child: Text(both('Gradient colour', 'গ্রেডিয়েন্টের রং'),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold))),
+            FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: _orange, foregroundColor: Colors.black),
+                onPressed: () => Navigator.pop(c),
+                child: Text(tr('Done'))),
+          ]),
+          const SizedBox(height: 10),
+          swatches(paint),
+          suggested(around, paint),
+          const SizedBox(height: 10),
+          ColorPicker(list[at].$2, paint, key: ValueKey('end$end')),
+        ],
+      );
+    });
+    if (mounted) setState(() => commit(old));
+  }
+
   Future<void> colorSheet([int open = 0]) async {
     final old = shapes;
     final part = open;
@@ -5550,6 +5686,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final x = shapes[picked.first];
       if (x.color2 != null) tab = x.radial ? 2 : 1;
     }
+    final around = await aroundPicked();
+    if (!mounted) return;
     await sheet((c, setSheet) {
       final s = picked.isEmpty ? null : shapes[picked.first];
       final lineOnly = s?.isLine ?? false;
@@ -5591,46 +5729,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ? (s?.stroke ?? stroke)
           : (s?.color ?? fill);
 
+      // ready colours first, then the suggested ones, then the colour box
       List<Widget> solid() => [
-            ColorPicker(colour, paint, key: const ValueKey('solid')),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final v in const [
-                0x00000000, 0xFF000000, 0xFF4A4A52, 0xFF8E8E96, 0xFFFFFFFF, //
-                0xFFE53935, 0xFFE8551B, 0xFFF5A623, 0xFFF4D026, 0xFF46A75A,
-                0xFF13A594, 0xFF2B7FFF, 0xFF4A4FCF, 0xFF9B51E0, 0xFFE0449A,
-                0xFF8B5E3C, 0xFFF2C8B0,
-              ])
-                GestureDetector(
-                  onTap: () => paint(Color(v)),
-                  child: Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(
-                        color: Color(v),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.white24)),
-                    child: v == 0
-                        ? const Icon(Icons.block, size: 18, color: Colors.red)
-                        : null,
-                  ),
-                ),
-              IconButton(
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.colorize),
-                  onPressed: () {
-                    setState(() => picking = part);
-                    Navigator.pop(c);
-                  }),
-            ]),
+            swatches(paint, dropper: () {
+              setState(() => picking = part);
+              Navigator.pop(c);
+            }),
             const SizedBox(height: 10),
             Palette(colour, paint),
             ExpansionTile(
                 title: Text(tr('Ready palettes'),
-                    style: TextStyle(fontSize: 13)),
+                    style: const TextStyle(fontSize: 13)),
                 tilePadding: EdgeInsets.zero,
                 shape: const Border(),
                 children: [paletteRows(onColour: paint)]),
+            suggested(around, paint),
+            const SizedBox(height: 10),
+            ColorPicker(colour, paint, key: const ValueKey('solid')),
             FutureBuilder<List<int>>(
               future: recentColours(),
               builder: (_, got) => Padding(
