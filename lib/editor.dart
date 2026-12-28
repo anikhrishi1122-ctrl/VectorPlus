@@ -3557,11 +3557,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
     );
   }
 
+  /// Two kinds of outline: a new path, or a thick border kept behind (it
+  /// also works on text).
   void offsetPathSheet() {
     var far = 20.0;
     Color colour = Colors.black;
+    var behind = picked.any((i) => shapes[i].type == 'text');
     previewSheet(
       make: (old, ids) async {
+        if (behind) {
+          return [
+            for (var i = 0; i < old.length; i++) ...[
+              if (ids.contains(i) && canEdit(old[i]))
+                old[i].copy(
+                    color: colour,
+                    stroke: colour,
+                    noGradient: true,
+                    dash: 0,
+                    group: 0,
+                    width: old[i].width + math.max(5.0, far) * 2),
+              old[i]
+            ]
+          ];
+        }
         final made = <Shape, Shape>{};
         for (final i in ids) {
           if (!canEdit(old[i])) continue;
@@ -3581,7 +3599,22 @@ class _CanvasScreenState extends State<CanvasScreen> {
       failed: both('Could not make an offset here. Turn text into outlines first',
           'Offset করা গেল না। লেখা হলে আগে To Outline করুন'),
       controls: (redo, refresh) => [
-        _slider('Distance ${far.round()}', far, -40, 80, (v) {
+        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+          for (final (value, label) in [
+            (false, both('New path', 'নতুন পাথ')),
+            (true, both('Back border', 'পেছনে বর্ডার')),
+          ])
+            ChoiceChip(
+                label: Text(label),
+                showCheckmark: false,
+                selected: behind == value,
+                onSelected: (_) {
+                  behind = value;
+                  if (behind && far < 5) far = 20;
+                  redo();
+                }),
+        ]),
+        _slider('Distance ${far.round()}', far, behind ? 5 : -40, 80, (v) {
           far = v;
           redo();
         }),
@@ -3639,7 +3672,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu('Again', [
       (Icons.replay, 'Again', () => again(false), false),
       (Icons.control_point_duplicate, 'Copy again', () => again(true), false),
-    ]);
+    ], back: picked.isEmpty ? null : editMenu);
   }
 
   void again(bool copy) {
@@ -3947,36 +3980,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// A wider copy behind the shape, like the white edge of a sticker.
-  void offsetSheet() {
-    var far = 20.0;
-    Color colour = Colors.black;
-    previewSheet(
-      make: (old, ids) => [
-        for (var i = 0; i < old.length; i++) ...[
-          if (ids.contains(i) && canEdit(old[i]))
-            old[i].copy(
-                color: colour,
-                stroke: colour,
-                noGradient: true,
-                dash: 0,
-                group: 0,
-                width: old[i].width + far * 2),
-          old[i]
-        ]
-      ],
-      controls: (redo, refresh) => [
-        _slider('Distance ${far.round()}', far, 5, 80, (v) {
-          far = v;
-          redo();
-        }),
-        colourRow(colour, (v) {
-          colour = v;
-          redo();
-        }),
-      ],
-    );
-  }
-
   void blendSheet() {
     var steps = 5;
     final two = picked.toList()..sort();
@@ -4604,7 +4607,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return 2;
     }
     if (const [
-      'Gradient', 'Border', 'Back Border', 'Copy style', 'Paste style' //
+      'Gradient', 'Border', 'Copy style', 'Paste style' //
     ].contains(label)) {
       return 3;
     }
@@ -4622,7 +4625,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void menu(String title, List<(IconData, String, VoidCallback, bool)> items,
-      {bool grouped = false}) {
+      {bool grouped = false, VoidCallback? back}) {
     final scroll = ScrollController();
     final groups = [
       for (var g = 0; g < 5; g++)
@@ -4650,9 +4653,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
               child: !grouped
-                  ? Text(tr(title),
-                      style: const TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.bold))
+                  ? Row(children: [
+                      // a menu opened from another menu can go back
+                      if (back != null)
+                        InkResponse(
+                          radius: 22,
+                          onTap: () {
+                            Navigator.pop(c);
+                            back();
+                          },
+                          child: const Padding(
+                              padding: EdgeInsets.only(right: 12),
+                              child: Icon(Icons.arrow_back, size: 20)),
+                        ),
+                      Expanded(
+                        child: Text(tr(title),
+                            style: const TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.bold)),
+                      ),
+                    ])
                   : Row(children: [
                       for (final g in groups)
                         Expanded(
@@ -4900,18 +4919,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(next);
   }
 
-  void drawMenu() => menu('Draw', [
+  void drawMenu() => menu('Draw', drawItems());
+
+  List<(IconData, String, VoidCallback, bool)> drawItems() => [
         (Icons.edit, 'Pencil', () => choose('pencil'), tool == 'pencil'),
         (Icons.gesture, 'Pen', () => choose('pen'), tool == 'pen'),
         (Icons.brush, 'Brush', () => choose('brush'), tool == 'brush'),
         (Icons.carpenter, 'Knife', () => startCutTool('knife'), tool == 'knife'),
         (Icons.content_cut, 'Scissors', () => startCutTool('scissors'),
             tool == 'scissors'),
-        (Icons.cyclone, 'Spiral', () => lineToolSheet('spiral'),
-            tool == 'spiral'),
-        (Icons.grid_on, 'Grid Lines', () => lineToolSheet('gridlines'),
-            tool == 'gridlines'),
-      ]);
+      ];
 
   void changePoint(String op) {
     final x = withPoints(shapes[picked.first]);
@@ -5463,14 +5480,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
-  void moreMenu() => menu('More', [
+  void moreMenu() => menu('More', moreItems(), back: addMenu);
+
+  List<(IconData, String, VoidCallback, bool)> moreItems() => [
         (Icons.qr_code_2, 'QR code', addQr, false),
         (Icons.hub_outlined, 'Make symbol', makeSymbol, false),
         (Icons.sync, 'Update symbol', updateSymbol, false),
         (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
-      ]);
+      ];
 
-  void addMenu() => menu('Add', [
+  void addMenu() => menu('Add', addItems());
+
+  List<(IconData, String, VoidCallback, bool)> addItems() => [
         (Icons.table_chart_outlined, 'Table', tableTool, false),
         (Icons.image_outlined, 'Photo', addImage, false),
         (Icons.content_paste, both('Paste image', 'ছবি পেস্ট'), pasteImage,
@@ -5482,7 +5503,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.auto_fix_high, both('Design trace', 'ডিজাইন ট্রেস'), traceDesign,
             false),
         (Icons.more_horiz, 'More', moreMenu, false),
-      ]);
+      ];
 
   void traceDesign() => designTrace(context, (note) {
         if (mounted) message(note);
@@ -5498,7 +5519,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.join_inner, 'Overlap', () => combine(2), false),
         (Icons.flip_to_front, 'Exclude', () => combine(3), false),
         if (n <= 4) (Icons.grid_view, 'Divide', divide, false),
-        if (n <= 4) (Icons.gesture, 'Builder', startBuilder, false),
+        if (n <= 4) (Icons.construction, 'Builder', startBuilder, false),
         if (n == 2) (Icons.gradient, 'Blend', blendSheet, false),
         (Icons.filter_b_and_w, 'Mask', makeMask, false),
       ],
@@ -5678,14 +5699,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
-  void editMenu() {
+  void editMenu() => menu('Edit', editItems(), grouped: true);
+
+  List<(IconData, String, VoidCallback, bool)> editItems() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
     // closed shapes can hold a photo (text and photos have their own buttons)
     final holds = one != null &&
         !const ['text', 'image', 'clip'].contains(one.type) &&
         !one.isLine;
-    menu('Edit', [
+    return [
       if (holds) ...[
         (Icons.add_photo_alternate_outlined, 'Photo fill', photoFill, false),
         if (one.picture != null) ...[
@@ -5723,10 +5746,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.photo_library_outlined, 'Change photo',
             () => putPhoto(picked.first), false),
         (Icons.crop, 'Crop', cropPhoto, false),
-        (Icons.content_cut, 'Remove BG', removeBackground, false),
+        (Icons.portrait, 'Remove BG', removeBackground, false),
         (Icons.cleaning_services, 'Eraser', erasePhoto, false),
         if (one?.picture != null)
-          (Icons.auto_fix_high, 'Trace', traceSheet, false),
+          (Icons.image_search, 'Photo trace', traceSheet, false),
       ],
       if (one?.type == 'text')
         (Icons.polyline, 'To Outline', textToOutline, false),
@@ -5739,8 +5762,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.format_paint_outlined, 'Copy style', copyStyle, false),
       if (styleClip != null)
         (Icons.format_paint, 'Paste style', pasteStyle, false),
-      (Icons.content_cut, 'Split', cutSheet, false),
-      (Icons.filter_none, 'Back Border', offsetSheet, false),
+      (Icons.vertical_split, 'Split', cutSheet, false),
       (Icons.motion_photos_on_outlined, 'Offset Path', offsetPathSheet, false),
       if (picked.any((i) => shapes[i].isLine))
         (Icons.link, 'Join', joinPicked, false),
@@ -5770,7 +5792,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               }),
           nodeMode
         ),
-    ], grouped: true);
+    ];
   }
 
   /// Gradual see-through from one side or around the middle.
@@ -5874,33 +5896,35 @@ class _CanvasScreenState extends State<CanvasScreen> {
     );
   }
 
-  void effectMenu() {
+  void effectMenu() => menu('Effect', effectItems());
+
+  List<(IconData, String, VoidCallback, bool)> effectItems() {
     final first = shapes[picked.first];
     final one = picked.length == 1 ? first : null;
-    menu('Effect', [
+    return [
       (Icons.filter_drama_outlined, 'Shadow', shadowSheet, first.hasShadow),
-      (Icons.auto_awesome, 'Glow & FX', effectSheet, false),
+      (Icons.contrast, 'Blend mode', effectSheet, false),
       (Icons.blur_on, 'Blur', blurSheet, first.blurStyle != 0),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
       (Icons.dashboard_customize, both('Magic layout', 'ম্যাজিক লেআউট'),
           layoutMenu, false),
-      (Icons.colorize, both('Colour match', 'রং মেলানো'), colorMatch, false),
+      (Icons.invert_colors, both('Colour match', 'রং মেলানো'), colorMatch, false),
       (Icons.auto_awesome_motion, both('More FX', 'আরও ইফেক্ট'), moreFx, false),
       if (one?.type == 'image')
         (Icons.wb_sunny, both('Enhance', 'উজ্জ্বল'), () => bake('enhance'), false),
       if (one?.type == 'image')
-        (Icons.blur_on, both('Blur behind', 'পেছন ঝাপসা'), blurBehind, false),
+        (Icons.blur_circular, both('Blur behind', 'পেছন ঝাপসা'), blurBehind, false),
       if (one?.type == 'text')
         (Icons.visibility, both('Readable', 'পড়া-যায়'), autoReadable, false),
       if (one?.type == 'image')
         (Icons.person, both('Pop-out', 'পপ-আউট'), popOut, false),
       (Icons.gradient, 'Fade', fadeSheet, first.fade != 0),
       if (one?.type == 'image' || one?.picture != null)
-        (Icons.auto_fix_high, 'Filter', filterSheet, false),
+        (Icons.photo_filter, 'Filter', filterSheet, false),
       if (one?.type == 'image')
         (Icons.sticky_note_2_outlined, 'Sticker', stickerSheet, one!.outline > 0),
-    ]);
+    ];
   }
 
   void pickShape() {
@@ -5954,6 +5978,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         Navigator.pop(c);
                       }
                     }),
+                for (final (icon, label, name) in const [
+                  (Icons.cyclone, 'Spiral', 'spiral'),
+                  (Icons.grid_on, 'Grid Lines', 'gridlines'),
+                ])
+                  menuTile(icon, label, groupColour(1), tool == name, wide, () {
+                    Navigator.pop(c);
+                    lineToolSheet(name);
+                  }),
               ])),
               if (sided) ...[
                 const SizedBox(height: 12),
@@ -7272,17 +7304,60 @@ class _CanvasScreenState extends State<CanvasScreen> {
   // ---------------- screen ----------------
 
   /// One line of the top menu: icon, name and a tick when it is on.
-  PopupMenuItem<String> menuRow(String value, IconData icon, String label,
-          [bool on = false]) =>
-      PopupMenuItem(
-        value: value,
-        child: Row(children: [
-          Icon(icon, size: 22, color: _orange),
-          const SizedBox(width: 12),
-          Expanded(child: Text(tr(label))),
-          if (on) Icon(Icons.check, size: 20, color: _orange),
-        ]),
-      );
+  Doc get docNow =>
+      Doc(id, widget.width, widget.height, 0, [...shapes], clear: clear);
+
+  /// The three-dots menu of the top bar.
+  void topMenu() => menu(both('Menu', 'মেনু'), topItems());
+
+  List<(IconData, String, VoidCallback, bool)> topItems() => [
+        (Icons.straighten, both('Ruler', 'রুলার'),
+            () => setState(() => ruler = !ruler), ruler),
+        (Icons.grid_4x4, both('Grid + Snap', 'গ্রিড + স্ন্যাপ'),
+            () => setState(() => grid = !grid), grid),
+        (Icons.flip, both('Mirror', 'আয়না'),
+            () => setState(() => mirror = !mirror), mirror),
+        (Icons.filter_vintage_outlined, both('Radial', 'রেডিয়াল'), radialMenu,
+            spokes != 0),
+        (Icons.smart_display_outlined, both('Safe area', 'সেফ এরিয়া'),
+            () => setState(() => safeArea = !safeArea), safeArea),
+        (Icons.photo_size_select_small, both('Preview', 'ছোট প্রিভিউ'),
+            () => smallPreview(context, docNow), false),
+        (Icons.checkroom, both('Mockup', 'লোগো মকআপ'),
+            () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => MockupScreen(docNow))),
+            false),
+        (Icons.dashboard_outlined, both('Artboard', 'আর্টবোর্ড'), pagesSheet,
+            false),
+        (Icons.aspect_ratio, both('Resize', 'মাপ বদল'), resizeSheet, false),
+        (Icons.crop, both('Bleed marks', 'কাটার দাগ'), toggleMarks, look.marks),
+        (Icons.bookmark_add_outlined, both('Template', 'টেমপ্লেট সেভ'),
+            saveAsTemplate, false),
+        (Icons.history, both('Versions', 'আগের ভার্সন'), versionSheet, false),
+        (Icons.search, both('Find a tool', 'টুল খুঁজুন'), toolSearch, false),
+        (Icons.fit_screen, '${both('Fit', 'ফিট')} ${(zoom * 100).round()}%',
+            () => setState(() => fit(viewSize!)), false),
+      ];
+
+  void radialMenu() => menu(both('Radial', 'রেডিয়াল'), [
+        for (final (count, label) in [
+          (0, both('Off', 'বন্ধ')),
+          (6, '×6'),
+          (8, '×8'),
+        ])
+          (Icons.filter_vintage, label,
+              () => setState(() => spokes = count), spokes == count),
+      ], back: topMenu);
+
+  void toggleMarks() {
+    changeLook(() => look.marks = !look.marks);
+    setState(() {});
+    message(look.marks
+        ? both('PDF will have bleed and crop marks',
+            'PDF-এ bleed ও কাটার দাগ থাকবে')
+        : both('PDF without bleed and crop marks',
+            'PDF-এ bleed ও কাটার দাগ থাকবে না'));
+  }
 
   void choose(String name) {
     final drawn = shapes;
@@ -7407,7 +7482,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu(both('Magic layout', 'ম্যাজিক লেআউট'), [
       for (var i = 0; i < names.length; i++)
         (Icons.dashboard, names[i], () => magicLayout(i), false),
-    ]);
+    ], back: picked.isEmpty ? null : effectMenu);
   }
 
   /// Arranges the biggest photo, title and second text. One undo step.
@@ -7534,7 +7609,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu(both('More FX', 'আরও ইফেক্ট'), [
       for (final (kind, name) in list)
         (Icons.auto_awesome, name, () => bake(kind), false),
-    ]);
+    ], back: picked.isEmpty ? null : effectMenu);
   }
 
   /// Draws an effect of the selected item as a new picture on the page.
@@ -7796,13 +7871,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return next;
   }
 
-  void logoTools() {
-    menu(both('Logo tools', 'লোগো টুল'), [
-      (Icons.lightbulb, both('Logo ideas', 'লোগো আইডিয়া'), logoIdeas, false),
-      (Icons.folder_zip, both('Logo package', 'লোগো প্যাকেজ'), logoPackage,
-          false),
-    ]);
-  }
+  void logoTools() =>
+      menu(both('Logo tools', 'লোগো টুল'), logoItems(), back: addMenu);
+
+  List<(IconData, String, VoidCallback, bool)> logoItems() => [
+        (Icons.lightbulb, both('Logo ideas', 'লোগো আইডিয়া'), logoIdeas, false),
+        (Icons.folder_zip, both('Logo package', 'লোগো প্যাকেজ'), logoPackage,
+            false),
+      ];
 
   Future<void> logoIdeas() async {
     var name = '';
@@ -7814,7 +7890,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c, true),
-                    child: Text(both('Next', 'পরে'))),
+                    child: Text(both('Next', 'পরবর্তী'))),
               ],
             ));
     name = name.trim();
@@ -7829,7 +7905,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     menu(both('Logo ideas', 'লোগো আইডিয়া'), [
       for (var i = 0; i < names.length; i++)
         (Icons.auto_awesome, names[i], () => addLogo(name, i), false),
-    ]);
+    ], back: logoTools);
   }
 
   /// Adds a simple mark and the name, in the middle of the page.
@@ -7941,23 +8017,93 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
   }
 
+  /// Tools that work only on a suitable selection. They can be found even
+  /// when nothing is selected.
+  static const selectionTools = [
+    ('Edit text', 'লেখা বদল'), ('Font', 'ফন্ট'), ('Style', 'লেখার স্টাইল'),
+    ('Kerning', 'অক্ষরের ফাঁক'), ('Text FX', 'লেখার ইফেক্ট'),
+    ('Curve', 'বাঁকানো'), ('Highlight', 'হাইলাইট'), ('On path', 'পাথে লেখা'),
+    ('To Outline', 'আউটলাইন করুন'), ('Readable', 'পড়া-যায়'),
+    ('Photo fill', 'ছবি ভরুন'), ('Adjust photo', 'ছবি ঠিক করুন'),
+    ('No photo', 'ছবি সরান'), ('Change photo', 'ছবি বদল'), ('Crop', 'ক্রপ'),
+    ('Remove BG', 'ব্যাকগ্রাউন্ড মোছা'), ('Eraser', 'ইরেজার'),
+    ('Photo trace', 'ছবি ট্রেস'), ('Enhance', 'উজ্জ্বল'),
+    ('Blur behind', 'পেছন ঝাপসা'), ('Pop-out', 'পপ-আউট'),
+    ('Filter', 'ফিল্টার'), ('Sticker', 'স্টিকার'), ('Size', 'মাপ'),
+    ('Gradient', 'গ্রেডিয়েন্ট'), ('Border', 'বর্ডার'),
+    ('Copy style', 'স্টাইল কপি'), ('Paste style', 'স্টাইল বসান'),
+    ('Split', 'ভাগ করুন'), ('Offset Path', 'অফসেট পাথ (পেছনে বর্ডার)'),
+    ('Join', 'জোড়া'), ('Smooth', 'মসৃণ'), ('Shear', 'হেলানো'),
+    ('Again', 'আবার'), ('Border to Shape', 'বর্ডার থেকে শেপ'),
+    ('Distort', 'বিকৃত'), ('Isolate', 'আলাদা করে কাজ'),
+    ('Repeat', 'পুনরাবৃত্তি'), ('Corner', 'কোনা'), ('Points', 'পয়েন্ট'),
+    ('Shadow', 'ছায়া'), ('Blend mode', 'রং মিশ্রণ'), ('Blur', 'ঝাপসা'),
+    ('Warp/Pattern', 'ওয়ার্প প্যাটার্ন'), ('Recolor', 'রং বদল'),
+    ('More FX', 'আরও ইফেক্ট'), ('Fade', 'ফেড'),
+  ];
+
+  List<(IconData, String, VoidCallback, bool)> allItems() => [
+        if (picked.isNotEmpty) ...[
+          ...editItems(),
+          ...effectItems(),
+          (Icons.copy, 'Copy', duplicate, false),
+          (Icons.delete_outline, 'Delete', deletePicked, false),
+          (Icons.open_with, 'Move', moveSheet, false),
+        ],
+        (Icons.join_full, both('Combine', 'জোড়া লাগান'),
+            () => picked.isEmpty
+                ? message(both('Select something first', 'আগে কিছু সিলেক্ট করুন'))
+                : combineMenu(),
+            false),
+        (Icons.near_me, both('Select', 'সিলেক্ট'), selectMenu, false),
+        (Icons.category_outlined, both('Shapes', 'আকৃতি'), pickShape, false),
+        (Icons.cyclone, both('Spiral', 'প্যাঁচ'),
+            () => lineToolSheet('spiral'), false),
+        (Icons.grid_on, both('Grid Lines', 'গ্রিড লাইন'),
+            () => lineToolSheet('gridlines'), false),
+        (Icons.title, both('Text', 'লেখা'), () => choose('text'), false),
+        ...drawItems(),
+        ...addItems(),
+        ...moreItems(),
+        ...logoItems(),
+        (Icons.dashboard_customize, both('Magic layout', 'ম্যাজিক লেআউট'),
+            layoutMenu, false),
+        (Icons.colorize, both('Colour match', 'রং মেলানো'), colorMatch, false),
+        (Icons.ios_share, both('Export', 'বের করুন'), exportSheet, false),
+        // the search itself is not listed
+        ...topItems().where((e) => e.$3 != toolSearch),
+      ];
+
   void toolSearch() {
-    // (name, what it does, needs a selection)
-    final tools = <(String, VoidCallback, bool)>[
-      (both('Shadow', 'ছায়া'), shadowSheet, true),
-      (both('Glow & FX', 'আভা ও ইফেক্ট'), effectSheet, true),
-      (both('Blur', 'ঝাপসা'), blurSheet, true),
-      (both('Warp/Pattern', 'ওয়ার্প প্যাটার্ন'), decoSheet, true),
-      (both('Recolor', 'রং বদল'), recolorSheet, true),
-      (both('Fade', 'ফেড'), fadeSheet, true),
-      (both('Magic layout', 'ম্যাজিক লেআউট'), layoutMenu, false),
-      (both('Colour match', 'রং মেলানো'), colorMatch, false),
-      (both('More FX', 'আরও ইফেক্ট'), moreFx, true),
-      (both('Background', 'পটভূমি'), backgroundSheet, false),
-      (both('Resize design', 'মাপ বদল'), resizeSheet, false),
-      (both('Version history', 'আগের ভার্সন'), versionSheet, false),
-      (both('Export', 'বের করুন'), exportSheet, false),
-    ];
+    // the same list in both languages, so either one can be typed
+    final shown = allItems();
+    final bangla = look.bangla;
+    look.bangla = !bangla;
+    final other = allItems();
+    look.bangla = bangla;
+    // (name shown, words searched, what it does)
+    final tools = <(String, String, VoidCallback)>[];
+    final have = <String>{};
+    for (var k = 0; k < shown.length; k++) {
+      final (_, label, run, _) = shown[k];
+      final second = other[k].$2;
+      have.add(bangla ? second : label);
+      final name = tr(label);
+      if (tools.any((t) => t.$1 == name)) continue;
+      look.bangla = !bangla;
+      final otherName = tr(second);
+      look.bangla = bangla;
+      tools.add((name, '$name $label $otherName $second', run));
+    }
+    for (final (english, inBangla) in selectionTools) {
+      if (have.contains(english)) continue;
+      tools.add((
+        both(english, inBangla),
+        '$english $inBangla',
+        () => message(both('Select a suitable object first',
+            'আগে উপযুক্ত কোনো জিনিস সিলেক্ট করুন'))
+      ));
+    }
     var query = '';
     showDialog<void>(
         context: context,
@@ -7968,23 +8114,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       decoration: InputDecoration(
                           hintText: both('Find a tool', 'টুল খুঁজুন')),
                       onChanged: (v) =>
-                          setBox(() => query = v.toLowerCase())),
+                          setBox(() => query = v.trim().toLowerCase())),
                   content: SizedBox(
                     width: 300,
                     height: 300,
                     child: ListView(children: [
-                      for (final (name, run, needs) in tools)
-                        if (name.toLowerCase().contains(query))
+                      for (final (name, words, run) in tools)
+                        if (words.toLowerCase().contains(query))
                           ListTile(
                               title: Text(name),
                               onTap: () {
                                 Navigator.pop(c);
-                                if (needs && picked.isEmpty) {
-                                  message(both('Select something first',
-                                      'আগে কিছু সিলেক্ট করুন'));
-                                } else {
-                                  run();
-                                }
+                                run();
                               }),
                     ]),
                   ),
@@ -8238,16 +8379,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   selected: s.blend == i,
                   onSelected: (_) => apply((x) => x.copy(blend: i))),
           ]),
-          if (s.color2 != null) ...[
-            SwitchListTile(
-                title: Text(tr('Round gradient')),
-                value: s.radial,
-                onChanged: (v) => apply((x) => x.copy(radial: v))),
-            if (!s.radial)
-              _slider('Angle', s.turnColor, 0, 360,
-                  (v) => apply((x) => x.copy(turnColor: v))),
-          ] else
-            Text(both('Add a second colour first to change the gradient', 'Gradient বদলাতে আগে দ্বিতীয় রং দিন')),
         ],
       );
     });
@@ -8275,8 +8406,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   Widget toolBar() {
     final shape = _shapeTools[shapeTool]!;
-    final drawing = const ['pencil', 'pen', 'brush', 'spiral', 'gridlines']
-        .contains(tool);
+    final drawing = const ['pencil', 'pen', 'brush'].contains(tool);
+    final lineShape = const ['spiral', 'gridlines'].contains(tool);
     return Row(
       children: [
         for (final (icon, label, run, on)
@@ -8291,7 +8422,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             shape.$1,
             'Shape',
             pickShape,
-            _shapeTools.containsKey(tool) && !drawing
+            (_shapeTools.containsKey(tool) && !drawing) || lineShape
           ),
           (Icons.edit, 'Draw', drawMenu, drawing),
           (Icons.title, 'Text', () => choose('text'), tool == 'text'),
@@ -8670,86 +8801,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
           IconButton(
               icon: const Icon(Icons.ios_share), onPressed: exportSheet),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            color: _panel,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14)),
-            onSelected: (v) {
-              if (v == 'resize') {
-                resizeSheet();
-                return;
-              }
-              if (v == 'marks') {
-                changeLook(() => look.marks = !look.marks);
-                setState(() {});
-                message(look.marks
-                    ? both('PDF will have bleed and crop marks',
-                        'PDF-এ bleed ও কাটার দাগ থাকবে')
-                    : both('PDF without bleed and crop marks',
-                        'PDF-এ bleed ও কাটার দাগ থাকবে না'));
-                return;
-              }
-              if (v == 'template') {
-                saveAsTemplate();
-                return;
-              }
-              if (v == 'search') {
-                toolSearch();
-                return;
-              }
-              if (v == 'versions') {
-                versionSheet();
-                return;
-              }
-              if (v == 'pages') {
-                pagesSheet();
-                return;
-              }
-              if (v == 'small' || v == 'mockup') {
-                final doc = Doc(id, widget.width, widget.height, 0, [...shapes],
-                    clear: clear);
-                v == 'small'
-                    ? smallPreview(context, doc)
-                    : Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => MockupScreen(doc)));
-                return;
-              }
-              setState(() {
-                if (v == 'ruler') ruler = !ruler;
-                if (v == 'grid') grid = !grid;
-                if (v == 'mirror') mirror = !mirror;
-                if (v == 'ring6') spokes = spokes == 6 ? 0 : 6;
-                if (v == 'ring8') spokes = spokes == 8 ? 0 : 8;
-                if (v == 'fit') fit(viewSize!);
-                if (v == 'safe') safeArea = !safeArea;
-              });
-            },
-            itemBuilder: (_) => [
-              menuRow('ruler', Icons.straighten, 'Ruler', ruler),
-              menuRow('grid', Icons.grid_4x4, 'Grid + Snap', grid),
-              menuRow('mirror', Icons.flip, 'Mirror', mirror),
-              menuRow('ring6', Icons.filter_vintage_outlined, 'Radial ×6',
-                  spokes == 6),
-              menuRow('ring8', Icons.filter_vintage, 'Radial ×8', spokes == 8),
-              const PopupMenuDivider(),
-              menuRow('safe', Icons.smart_display_outlined,
-                  'YouTube safe area', safeArea),
-              menuRow('small', Icons.photo_size_select_small, 'Small preview'),
-              menuRow('mockup', Icons.checkroom, 'Logo mockup'),
-              menuRow('pages', Icons.dashboard_outlined, 'Artboard'),
-              menuRow('resize', Icons.aspect_ratio, 'Resize design'),
-              menuRow('marks', Icons.crop, 'Bleed + crop marks', look.marks),
-              menuRow('template', Icons.bookmark_add_outlined,
-                  'Save as template'),
-              menuRow('versions', Icons.history, 'Version history'),
-              menuRow('search', Icons.search, both('Find a tool', 'টুল খুঁজুন')),
-              menuRow('fit', Icons.fit_screen,
-                  'Fit screen (${(zoom * 100).round()}%)'),
-            ],
-          ),
+          IconButton(icon: const Icon(Icons.more_vert), onPressed: topMenu),
         ],
       ),
       body: Column(children: [

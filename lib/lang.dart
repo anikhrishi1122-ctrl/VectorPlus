@@ -90,6 +90,8 @@ const _bangla = {
   'Shadow': 'ছায়া',
   'Effects': 'ইফেক্টস',
   'Glow & FX': 'আভা ও ইফেক্ট',
+  'Blend mode': 'রং মিশ্রণ',
+  'Photo trace': 'ছবি ট্রেস',
   'Split': 'দুই ভাগ',
   'Back Border': 'পেছনে বর্ডার',
   'Border': 'বর্ডার',
