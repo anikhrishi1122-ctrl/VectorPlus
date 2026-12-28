@@ -18,6 +18,7 @@ import 'extras.dart';
 import 'paint.dart';
 import 'studio.dart';
 import 'textfx.dart';
+import 'analyze.dart';
 import 'logo.dart';
 import 'versions.dart';
 import 'deco.dart';
@@ -8451,6 +8452,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 saveAsTemplate();
                 return;
               }
+              if (v == 'analyse') {
+                showAnalyzer(context, Size(widget.width, widget.height),
+                    () => shapes, (next) {
+                  setState(() => picked = {});
+                  change(next);
+                });
+                return;
+              }
               if (v == 'logo') {
                 logoTools();
                 return;
@@ -8506,6 +8515,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('template', Icons.bookmark_add_outlined,
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
+              menuRow('analyse', Icons.fact_check,
+                  both('Analyse design', 'ডিজাইন বিশ্লেষণ')),
               menuRow('logo', Icons.workspaces,
                   both('Logo tools', 'লোগো টুল')),
               menuRow('search', Icons.search, both('Find a tool', 'টুল খুঁজুন')),
