@@ -19,6 +19,7 @@ import 'paint.dart';
 import 'studio.dart';
 import 'textfx.dart';
 import 'analyze.dart';
+import 'designtrace.dart';
 import 'logo.dart';
 import 'versions.dart';
 import 'deco.dart';
@@ -8452,6 +8453,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 saveAsTemplate();
                 return;
               }
+              if (v == 'dtrace') {
+                designTrace(context, (note) {
+                  if (mounted) message(note);
+                });
+                return;
+              }
               if (v == 'analyse') {
                 showAnalyzer(context, Size(widget.width, widget.height),
                     () => shapes, (next) {
@@ -8515,6 +8522,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('template', Icons.bookmark_add_outlined,
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
+              menuRow('dtrace', Icons.auto_fix_high,
+                  both('Design trace (test)', 'ডিজাইন ট্রেস (পরীক্ষা)')),
               menuRow('analyse', Icons.fact_check,
                   both('Analyse design', 'ডিজাইন বিশ্লেষণ')),
               menuRow('logo', Icons.workspaces,
