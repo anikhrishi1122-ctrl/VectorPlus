@@ -18,7 +18,6 @@ import 'extras.dart';
 import 'paint.dart';
 import 'studio.dart';
 import 'textfx.dart';
-import 'analyze.dart';
 import 'designtrace.dart';
 import 'logo.dart';
 import 'versions.dart';
@@ -5265,8 +5264,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
         (Icons.file_open_outlined, 'SVG / AI / PDF / EPS', bringSvg, false),
+        (Icons.workspaces, both('Logo tools', 'লোগো টুল'), logoTools, false),
+        (Icons.auto_fix_high, both('Design trace', 'ডিজাইন ট্রেস'), traceDesign,
+            false),
         (Icons.more_horiz, 'More', moreMenu, false),
       ]);
+
+  void traceDesign() => designTrace(context, (note) {
+        if (mounted) message(note);
+      });
 
   void combineMenu() {
     final n = picked.length;
@@ -8453,24 +8459,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 saveAsTemplate();
                 return;
               }
-              if (v == 'dtrace') {
-                designTrace(context, (note) {
-                  if (mounted) message(note);
-                });
-                return;
-              }
-              if (v == 'analyse') {
-                showAnalyzer(context, Size(widget.width, widget.height),
-                    () => shapes, (next) {
-                  setState(() => picked = {});
-                  change(next);
-                });
-                return;
-              }
-              if (v == 'logo') {
-                logoTools();
-                return;
-              }
               if (v == 'search') {
                 toolSearch();
                 return;
@@ -8522,12 +8510,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('template', Icons.bookmark_add_outlined,
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
-              menuRow('dtrace', Icons.auto_fix_high,
-                  both('Design trace (test)', 'ডিজাইন ট্রেস (পরীক্ষা)')),
-              menuRow('analyse', Icons.fact_check,
-                  both('Analyse design', 'ডিজাইন বিশ্লেষণ')),
-              menuRow('logo', Icons.workspaces,
-                  both('Logo tools', 'লোগো টুল')),
               menuRow('search', Icons.search, both('Find a tool', 'টুল খুঁজুন')),
               menuRow('fit', Icons.fit_screen,
                   'Fit screen (${(zoom * 100).round()}%)'),
