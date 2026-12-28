@@ -452,7 +452,8 @@ class _Stroke {
   final Path path;
 }
 
-void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes) {
+void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes,
+    [ui.Image? source]) {
   final bounds = Rect.fromLTWH(
     0,
     0,
@@ -460,7 +461,7 @@ void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes) {
     image.height.toDouble(),
   );
   final original = ImageShader(
-    image,
+    source ?? image,
     TileMode.decal,
     TileMode.decal,
     Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
@@ -484,8 +485,11 @@ void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes) {
 }
 
 class EraseScreen extends StatefulWidget {
-  const EraseScreen(this.image, {super.key});
+  const EraseScreen(this.image, {this.original, super.key});
   final ui.Image image;
+
+  /// The photo before BG removal: Restore paints from this.
+  final ui.Image? original;
 
   @override
   State<EraseScreen> createState() => _EraseScreenState();
@@ -500,7 +504,7 @@ class _EraseScreenState extends State<EraseScreen> {
 
   Future<void> finish() async {
     final recorder = ui.PictureRecorder();
-    _paintErased(Canvas(recorder), widget.image, strokes);
+    _paintErased(Canvas(recorder), widget.image, strokes, widget.original);
     final image = await recorder.endRecording().toImage(
       widget.image.width,
       widget.image.height,
@@ -571,7 +575,8 @@ class _EraseScreenState extends State<EraseScreen> {
                             color: const Color(0xFF777777),
                             child: CustomPaint(
                               size: Size.infinite,
-                              painter: _ErasePainter(widget.image, strokes),
+                              painter:
+                                  _ErasePainter(widget.image, strokes, widget.original),
                             ),
                           ),
                         );
@@ -603,15 +608,16 @@ class _EraseScreenState extends State<EraseScreen> {
 }
 
 class _ErasePainter extends CustomPainter {
-  _ErasePainter(this.image, this.strokes);
+  _ErasePainter(this.image, this.strokes, this.source);
   final ui.Image image;
+  final ui.Image? source;
   final List<_Stroke> strokes;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
     canvas.scale(size.width / image.width);
-    _paintErased(canvas, image, strokes);
+    _paintErased(canvas, image, strokes, source);
   }
 
   @override

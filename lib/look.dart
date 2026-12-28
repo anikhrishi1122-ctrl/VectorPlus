@@ -70,6 +70,7 @@ class Look {
   bool bangla = false;
   int unit = 0; // index in sizeUnits
   bool immersive = false;
+  bool outside = false; // show items beyond the artboard
   bool marks = false; // bleed and crop marks in PDF
   List<String> quick = ['opacity', 'eye', 'lock']; // top bar buttons
 
@@ -89,6 +90,7 @@ class Look {
         'unit': unit,
         'immersive': immersive,
         'marks': marks,
+        'outside': outside,
         'quick': quick,
       });
 
@@ -110,6 +112,7 @@ class Look {
       unit = u is int && u >= 0 && u < sizeUnits.length ? u : 0;
       immersive = j['immersive'] == true;
       marks = j['marks'] == true;
+      outside = j['outside'] == true;
       final q = j['quick'];
       if (q is List && q.length == 3) quick = [for (final v in q) '$v'];
     } catch (_) {

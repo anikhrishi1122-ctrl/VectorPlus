@@ -8,6 +8,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
+import 'package:pasteboard/pasteboard.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'store.dart';
@@ -4054,9 +4056,32 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
   }
 
-  Future<void> addImage() async {
+  /// The picture copied in another app, at most 1600 px; null if none.
+  Future<Picture?> clipboardPhoto() async {
+    var bytes = await Pasteboard.image;
+    if (bytes == null || bytes.isEmpty) {
+      message(both('No image copied. Use "Copy image" first',
+          'কোনো ছবি কপি করা নেই। আগে "Copy image" করুন'));
+      return null;
+    }
+    final probe = (await (await ui.instantiateImageCodec(bytes)).getNextFrame())
+        .image;
+    if (math.max(probe.width, probe.height) > 1600) {
+      final wide = probe.width >= probe.height;
+      final codec = await ui.instantiateImageCodec(bytes,
+          targetWidth: wide ? 1600 : null, targetHeight: wide ? null : 1600);
+      final small = (await codec.getNextFrame()).image;
+      final png = await small.toByteData(format: ui.ImageByteFormat.png);
+      bytes = png!.buffer.asUint8List();
+    }
+    return Picture.load(base64Encode(bytes));
+  }
+
+  Future<void> pasteImage() => addImage(from: clipboardPhoto);
+
+  Future<void> addImage({Future<Picture?> Function()? from}) async {
     try {
-      final picture = await choosePhoto();
+      final picture = await (from ?? choosePhoto)();
       if (picture == null) return;
       if (!mounted) return;
       final image = picture.image;
@@ -5233,6 +5258,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void addMenu() => menu('Add', [
         (Icons.table_chart_outlined, 'Table', tableTool, false),
         (Icons.image_outlined, 'Photo', addImage, false),
+        (Icons.content_paste, both('Paste image', 'ছবি পেস্ট'), pasteImage,
+            false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
         (Icons.file_open_outlined, 'SVG / AI / PDF / EPS', bringSvg, false),
@@ -7547,6 +7574,151 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return next;
   }
 
+  void logoTools() {
+    menu(both('Logo tools', 'লোগো টুল'), [
+      (Icons.lightbulb, both('Logo ideas', 'লোগো আইডিয়া'), logoIdeas, false),
+      (Icons.folder_zip, both('Logo package', 'লোগো প্যাকেজ'), logoPackage,
+          false),
+    ]);
+  }
+
+  Future<void> logoIdeas() async {
+    var name = '';
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: Text(both('Brand name', 'ব্র্যান্ডের নাম')),
+              content: TextField(autofocus: true, onChanged: (v) => name = v),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c, true),
+                    child: Text(both('Next', 'পরে'))),
+              ],
+            ));
+    name = name.trim();
+    if (ok != true || !mounted || name.isEmpty) return;
+    final names = [
+      both('Round badge', 'গোল ব্যাজ'),
+      both('Square letter', 'চারকোনা অক্ষর'),
+      both('Underline', 'নিচে দাগ'),
+      both('Hexagon', 'ষড়ভুজ'),
+      both('Diamond', 'ডায়মন্ড'),
+    ];
+    menu(both('Logo ideas', 'লোগো আইডিয়া'), [
+      for (var i = 0; i < names.length; i++)
+        (Icons.auto_awesome, names[i], () => addLogo(name, i), false),
+    ]);
+  }
+
+  /// Adds a simple mark and the name, in the middle of the page.
+  void addLogo(String name, int style) {
+    final u = math.min(widget.width, widget.height) / 100;
+    final mid = Offset(widget.width / 2, widget.height / 2);
+    final top = mid - Offset(0, 10 * u);
+    Shape words(String text, Offset centre, double size, Color colour) {
+      final s = Shape('text', [centre], colour,
+          width: 0, text: text, size: size, bold: true);
+      // shrink long names, then centre
+      final fit = math.min(1.0, widget.width * 0.9 / s.box.width);
+      final small = s.copy(size: size * fit);
+      return small.copy(points: [centre + (centre - small.box.center)]);
+    }
+
+    Shape mark(int corners, double turn, Color colour) => Shape(
+        'poly',
+        [
+          for (var i = 0; i < corners; i++)
+            top +
+                Offset(math.cos(turn + i * 2 * math.pi / corners),
+                        math.sin(turn + i * 2 * math.pi / corners)) *
+                    (20 * u)
+        ],
+        colour,
+        width: 0);
+
+    const ink = Color(0xFF14213D);
+    final first = name.characters.first.toUpperCase();
+    final under = mid + Offset(0, 20 * u);
+    final made = switch (style) {
+      0 => [
+          mark(64, 0, ink),
+          words(first, top, 22 * u, Colors.white),
+          words(name, under, 10 * u, ink),
+        ],
+      1 => [
+          mark(4, math.pi / 4, const Color(0xFFE63946)),
+          words(first, top, 18 * u, Colors.white),
+          words(name, under, 10 * u, ink),
+        ],
+      2 => [
+          words(name, mid, 15 * u, ink),
+          Shape(
+              'poly',
+              [
+                mid + Offset(-28 * u, 11 * u),
+                mid + Offset(28 * u, 11 * u),
+                mid + Offset(28 * u, 14 * u),
+                mid + Offset(-28 * u, 14 * u)
+              ],
+              const Color(0xFFFCA311),
+              width: 0),
+        ],
+      3 => [
+          mark(6, 0, const Color(0xFF2A9D8F)),
+          words(first, top, 20 * u, Colors.white),
+          words(name, under, 10 * u, ink),
+        ],
+      _ => [
+          mark(4, 0, const Color(0xFF7209B7)),
+          words(first, top, 16 * u, Colors.white),
+          words(name, under, 10 * u, ink),
+        ],
+    };
+    setState(() => picked = {});
+    change([...shapes, ...made]);
+  }
+
+  /// Saves colour, white and black PNGs without a background.
+  Future<void> logoPackage() async {
+    final list = picked.isEmpty
+        ? shapes.where((s) => !s.hidden).toList()
+        : [for (final i in picked.toList()..sort()) shapes[i]];
+    if (list.isEmpty) return;
+    try {
+      if (!await Gal.hasAccess()) await Gal.requestAccess();
+      final k = 2048 / math.max(widget.width, widget.height);
+      for (final (label, tint) in const [
+        ('color', null),
+        ('white', Colors.white),
+        ('black', Colors.black)
+      ]) {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder)..scale(k);
+        canvas.saveLayer(
+            null,
+            Paint()
+              ..colorFilter = tint == null
+                  ? null
+                  : ColorFilter.mode(tint, BlendMode.srcIn));
+        ArtPainter(list, -1, background: false)
+            .paint(canvas, Size(widget.width, widget.height));
+        canvas.restore();
+        final image = await recorder.endRecording().toImage(
+            (widget.width * k).round(), (widget.height * k).round());
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        await Gal.putImageBytes(png!.buffer.asUint8List(),
+            name: 'VectorPlus_logo_$label');
+      }
+      if (mounted) {
+        message(both('3 files saved to Gallery', 'গ্যালারিতে ৩টি ফাইল সেভ হয়েছে'));
+      }
+    } catch (_) {
+      if (mounted) {
+        message(both('Could not save', 'সেভ করা যায়নি'));
+      }
+    }
+  }
+
   void toolSearch() {
     // (name, what it does, needs a selection)
     final tools = <(String, VoidCallback, bool)>[
@@ -7625,16 +7797,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
         context, MaterialPageRoute(builder: (_) => CutScreen(image)));
     if (data == null) return;
     final picture = await Picture.load(data);
+    final cut = picture.image;
+    if (cut != null &&
+        cut.width == image.width &&
+        cut.height == image.height) {
+      _beforeCut[cut] = _beforeCut[image] ?? image;
+    }
     if (mounted) edit((s) => s.copy(picture: picture));
   }
+
+  /// Cut-out photo -> the photo it came from, while the app stays open.
+  static final _beforeCut = Expando<ui.Image>();
 
   Future<void> erasePhoto() async {
     final image = shapes[picked.first].picture?.image;
     if (image == null) return;
     final data = await Navigator.push<String>(
-        context, MaterialPageRoute(builder: (_) => EraseScreen(image)));
+        context, MaterialPageRoute(
+            builder: (_) =>
+                EraseScreen(image, original: _beforeCut[image])));
     if (data == null) return;
     final picture = await Picture.load(data);
+    final was = _beforeCut[image], done = picture.image;
+    if (was != null && done != null) _beforeCut[done] = was;
     if (mounted) edit((s) => s.copy(picture: picture));
   }
 
@@ -8266,6 +8451,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 saveAsTemplate();
                 return;
               }
+              if (v == 'logo') {
+                logoTools();
+                return;
+              }
               if (v == 'search') {
                 toolSearch();
                 return;
@@ -8317,6 +8506,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               menuRow('template', Icons.bookmark_add_outlined,
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
+              menuRow('logo', Icons.workspaces,
+                  both('Logo tools', 'লোগো টুল')),
               menuRow('search', Icons.search, both('Find a tool', 'টুল খুঁজুন')),
               menuRow('fit', Icons.fit_screen,
                   'Fit screen (${(zoom * 100).round()}%)'),
@@ -8481,7 +8672,9 @@ class _EditorPainter extends CustomPainter {
       }
     }
     if (look.marks) paintBleedPaper(canvas, page);
-    ArtPainter(state.shapes, -1, background: !state.clear, kept: state.kept)
+    ArtPainter(state.shapes, -1, background: !state.clear,
+            kept: state.kept,
+            clip: !look.outside)
         .paint(canvas, page);
     canvas.restore();
     if (look.marks) paintBleedMarks(canvas, page, z);
@@ -8854,7 +9047,11 @@ class _ThumbPainter extends CustomPainter {
 
 /// Draws only the artwork. Used by thumbnails and PNG export too.
 class ArtPainter extends CustomPainter {
-  ArtPainter(this.shapes, this.selected, {this.background = true, this.kept});
+  ArtPainter(this.shapes, this.selected,
+      {this.background = true, this.kept, this.clip = true});
+
+  /// False only in the editor, when items may show beyond the page.
+  final bool clip;
 
   /// Editor only: finished drawings of heavy shapes, so that they are not
   /// built again on every finger movement. A changed shape is a new object.
@@ -8865,7 +9062,7 @@ class ArtPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.clipRect(Offset.zero & size);
+    if (clip) canvas.clipRect(Offset.zero & size);
     if (background) {
       canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     }

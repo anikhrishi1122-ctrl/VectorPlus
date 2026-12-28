@@ -1064,6 +1064,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 (v) => keep(() => look.immersive = v)),
           ]),
           section(both('EDITOR', 'এডিটর'), [
+            toggle(
+                Icons.crop_free,
+                both('Show items outside artboard',
+                    'আর্টবোর্ডের বাইরেও দেখান'),
+                look.outside,
+                (v) => keep(() => look.outside = v)),
             toggle(Icons.grid_4x4, both('Grid on at start', 'শুরুতে Grid চালু'),
                 look.grid, (v) => keep(() => look.grid = v)),
             toggle(
