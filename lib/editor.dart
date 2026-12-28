@@ -785,7 +785,10 @@ class Shape {
     final k = comboScale;
     final middle = (points[0] + points[1]) / 2;
     return [
-      for (var kid in kids)
+      // the box of a merged layer is not one of the person's shapes
+      for (var kid in type == 'clip' && op == 9
+          ? kids.take(kids.length - 1)
+          : kids)
         () {
           final from = kid.box.center - source.center;
           final to = middle + Offset(from.dx * k.dx, from.dy * k.dy);
@@ -3636,43 +3639,63 @@ class _CanvasScreenState extends State<CanvasScreen> {
       message('Text, photos and locked shapes cannot be cut');
       return;
     }
-    var at = 0.5, gap = 24.0, steps = 2, vertical = true;
+    var at = 0.5, gap = 24.0, steps = 2, rows = 2, way = 0;
+    var keep = false; // cut the gap out, so the outline stays as it is
     previewSheet(
       make: (old, ids) => [
         for (var i = 0; i < old.length; i++)
           if (ids.contains(i) && canEdit(old[i]))
-            ...cutOne(old[i], at, vertical, steps, gap)
+            ...cutOne(old[i], at, way, steps, rows, gap, keep)
           else
             old[i]
       ],
       controls: (redo, refresh) => [
         Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-          for (final (way, label) in const [
-            (true, 'Vertical'),
-            (false, 'Horizontal')
+          for (final (value, label) in [
+            (0, tr('Vertical')),
+            (1, tr('Horizontal')),
+            (2, both('Both', 'দুই দিকে'))
           ])
             ChoiceChip(
-                label: Text(tr(label)),
-                selected: vertical == way,
+                label: Text(label),
+                selected: way == value,
                 onSelected: (_) {
-                  vertical = way;
+                  way = value;
+                  // a grid usually should keep the circle a circle
+                  keep = value == 2;
                   redo();
                 }),
+          FilterChip(
+              label: Text(both('Keep outline', 'আকৃতি ঠিক রাখো')),
+              selected: keep,
+              onSelected: (v) {
+                keep = v;
+                redo();
+              }),
         ]),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Column(children: [
-            _slider('${both('Steps', 'ধাপ')} $steps', steps.toDouble(), 2, 10,
-                (v) {
+            _slider(
+                '${way == 2 ? both('Columns', 'কলাম') : both('Steps', 'ধাপ')} $steps',
+                steps.toDouble(),
+                2,
+                10, (v) {
               steps = v.round();
               redo();
             }),
+            if (way == 2)
+              _slider('${both('Rows', 'সারি')} $rows', rows.toDouble(), 2, 10,
+                  (v) {
+                rows = v.round();
+                redo();
+              }),
             _slider('${both('Gap', 'ফাঁকা')} ${gap.round()}', gap, 0, 100, (v) {
               gap = v.roundToDouble();
               redo();
             }),
             // with more pieces they are all the same size
-            if (steps == 2)
+            if (way != 2 && steps == 2)
               _slider('${both('Position', 'জায়গা')} ${(at * 100).round()}%',
                   at, 0.1, 0.9, (v) {
                 at = v;
@@ -3695,20 +3718,27 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return [];
   }
 
-  /// [x] in [steps] pieces, [space] apart. [at] places the cut of two pieces.
-  List<Shape> cutOne(
-      Shape x, double at, bool vertical, int steps, double space) {
+  /// [x] in pieces, [space] apart. [way]: 0 side by side, 1 one above the
+  /// other, 2 both (a grid of [steps] columns and [rows] rows). [at] places the
+  /// cut of two pieces. [keep]: the gap is cut away and nothing moves.
+  List<Shape> cutOne(Shape x, double at, int way, int steps, int rows,
+      double space, bool keep) {
     final r = x.worldPath.getBounds();
-    final lines = [
-      for (var k = 1; k < steps; k++)
-        (vertical ? r.left : r.top) +
-            (vertical ? r.width : r.height) * (steps == 2 ? at : k / steps)
-    ];
-    final gap = vertical ? Offset(space, 0) : Offset(0, space);
+    final columns = way == 1 ? 1 : steps;
+    final lineCount = way == 0 ? 1 : (way == 1 ? steps : rows);
+    List<double> cuts(int n, double start, double length) => [
+          for (var k = 1; k < n; k++)
+            start + length * (way != 2 && n == 2 ? at : k / n)
+        ];
+    final across = cuts(columns, r.left, r.width);
+    final down = cuts(lineCount, r.top, r.height);
+    Offset move(int c, int d) =>
+        keep ? Offset.zero : Offset(space * c, space * d);
+    final half = keep ? space / 2 : 0.0;
     final out = <Shape>[];
     if (x.isLine) {
       var run = <Offset>[];
-      int? band;
+      (int, int)? cell;
       void close() {
         if (run.length > 1) {
           final piece = Shape('pencil', run, x.color,
@@ -3721,29 +3751,34 @@ class _CanvasScreenState extends State<CanvasScreen> {
               fadeFrom: x.fadeFrom,
               fadeTo: x.fadeTo,
               fadeFlip: x.fadeFlip);
-          out.add(piece.shift(gap * band!.toDouble()));
+          out.add(piece.shift(move(cell!.$1, cell!.$2)));
         }
         run = [];
       }
 
       for (final p in outlinePoints(x, 400)) {
-        final here = vertical ? p.dx : p.dy;
-        final now = lines.where((line) => here > line).length;
-        if (now != band) close();
-        band = now;
-        run.add(p);
+        final now = (
+          across.where((line) => p.dx > line).length,
+          down.where((line) => p.dy > line).length
+        );
+        if (now != cell) close();
+        cell = now;
+        final inGap = across.any((line) => (p.dx - line).abs() < half) ||
+            down.any((line) => (p.dy - line).abs() < half);
+        inGap ? close() : run.add(p);
       }
       close();
-    } else {
-      final far = r.inflate(x.width + 10);
-      for (var n = 0; n < steps; n++) {
-        final low = n == 0 ? null : lines[n - 1];
-        final high = n == steps - 1 ? null : lines[n];
+      return out;
+    }
+    final far = r.inflate(x.width + 10);
+    for (var d = 0; d < lineCount; d++) {
+      for (var c = 0; c < columns; c++) {
         final band = Rect.fromLTRB(
-            vertical ? low ?? far.left : far.left,
-            vertical ? far.top : low ?? far.top,
-            vertical ? high ?? far.right : far.right,
-            vertical ? far.bottom : high ?? far.bottom);
+            c == 0 ? far.left : across[c - 1] + half,
+            d == 0 ? far.top : down[d - 1] + half,
+            c == columns - 1 ? far.right : across[c] - half,
+            d == lineCount - 1 ? far.bottom : down[d] - half);
+        if (band.width <= 0 || band.height <= 0) continue;
         final parts = [
           x,
           Shape('rect', [band.topLeft, band.bottomRight], x.color)
@@ -3779,7 +3814,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             kids: parts,
             op: 2,
             source: b);
-        out.add(piece.shift(gap * n.toDouble()));
+        out.add(piece.shift(move(c, d)));
       }
     }
     return out;
@@ -4198,6 +4233,59 @@ class _CanvasScreenState extends State<CanvasScreen> {
     change(rest);
     setState(() {
       picked = {at};
+      many = false;
+    });
+  }
+
+  /// Code of a clip that is only a merge of layers, not a real mask.
+  static const mergedOp = 9;
+
+  bool get isMerged =>
+      picked.length == 1 &&
+      shapes[picked.first].type == 'clip' &&
+      shapes[picked.first].op == mergedOp;
+
+  /// Several shapes become one layer and keep their colours. Inside it is a
+  /// clip whose mask is a box around everything, so export works as before.
+  void mergeLayers() {
+    if (isMerged) return separate();
+    final chosen = picked.toList()..sort();
+    if (chosen.length < 2) {
+      return message(both('Select two or more shapes (press Multi)',
+          'দুই বা বেশি শেপ বাছুন (Multi চেপে)'));
+    }
+    if (chosen.any((i) => shapes[i].locked || shapes[i].hidden)) {
+      return message(both(
+          'Unlock and show them first', 'আগে লক খুলুন ও দেখান'));
+    }
+    final parts = [for (final i in chosen) shapes[i].copy(group: 0)];
+    // room for borders, shadows and glow
+    Rect reach(Shape x) => x.visual.inflate(x.width +
+        x.outline +
+        x.shadow +
+        x.blur * 2 +
+        x.fx.spread +
+        (x.type == 'text' ? x.size * 0.2 : 2) +
+        (x.isLine ? math.max(x.width, 2) * 5 * x.headSize : 0));
+    final r = parts.map(reach).reduce((a, b) => a.expandToInclude(b));
+    final made = Shape('clip', [r.topLeft, r.bottomRight], Colors.white,
+        width: 0,
+        op: mergedOp,
+        name: both('Merged', 'মার্জ'),
+        kids: [
+          ...parts,
+          Shape('rect', [r.topLeft, r.bottomRight], Colors.white, width: 0)
+        ],
+        source: r);
+    final rest = [
+      for (var i = 0; i < shapes.length; i++)
+        if (!picked.contains(i)) shapes[i]
+    ];
+    final to = chosen.last - chosen.length + 1;
+    rest.insert(to, made);
+    change(rest);
+    setState(() {
+      picked = {to};
       many = false;
     });
   }
@@ -8102,6 +8190,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     'delete': ('Delete', 'মুছুন', Icons.delete_outline),
     'front': ('Bring to front', 'সবার সামনে', Icons.flip_to_front),
     'back': ('Send to back', 'সবার পেছনে', Icons.flip_to_back),
+    'group': ('Group / Ungroup', 'গ্রুপ / আনগ্রুপ', Icons.link),
+    'merge': ('Merge / Unmerge', 'মার্জ / আলাদা', Icons.layers),
   };
 
   Widget quickButton(int slot) {
@@ -8120,6 +8210,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     if (id == 'lock' && chosen.any((x) => x.locked)) {
       icon = Icons.lock;
+      on = true;
+    }
+    if (id == 'group' && isGroup) {
+      icon = Icons.link_off;
+      on = true;
+    }
+    if (id == 'merge' && isMerged) {
+      icon = Icons.layers_clear;
       on = true;
     }
     return InkResponse(
@@ -8169,6 +8267,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
       edit((x) => x.copy(locked: lock));
     } else if (picked.any((i) => shapes[i].locked)) {
       message('This shape is locked');
+    } else if (id == 'group') {
+      if (picked.length < 2) {
+        message(both('Select two or more shapes (press Multi)',
+            'দুই বা বেশি শেপ বাছুন (Multi চেপে)'));
+      } else {
+        toggleGroup();
+      }
+    } else if (id == 'merge') {
+      mergeLayers();
     } else if (id == 'size') {
       sizeInput();
     } else if (id == 'center') {
