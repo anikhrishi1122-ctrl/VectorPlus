@@ -1246,6 +1246,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => remindBackup());
     if (widget.doc != null) keepVersion('Opened');
     Store.getInstance().then((prefs) {
       final data = prefs.getString('guides_$id');
@@ -5637,6 +5638,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
           layoutMenu, false),
       (Icons.colorize, both('Colour match', 'রং মেলানো'), colorMatch, false),
       (Icons.auto_awesome_motion, both('More FX', 'আরও ইফেক্ট'), moreFx, false),
+      if (one?.type == 'image')
+        (Icons.wb_sunny, both('Enhance', 'উজ্জ্বল'), () => bake('enhance'), false),
+      if (one?.type == 'image')
+        (Icons.blur_on, both('Blur behind', 'পেছন ঝাপসা'), blurBehind, false),
       if (one?.type == 'text')
         (Icons.visibility, both('Readable', 'পড়া-যায়'), autoReadable, false),
       if (one?.type == 'image')
@@ -7247,6 +7252,178 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ]);
   }
 
+  Future<void> blurBehind() async {
+    final old = shapes[picked.first];
+    await removeBackground();
+    if (!mounted || picked.isEmpty) return;
+    if (shapes[picked.first].picture == old.picture) return;
+    await bake('focus', source: old);
+  }
+
+  void createMenu() {
+    menu(both('Quick create', 'ঝটপট তৈরি'), [
+      (Icons.title, both('Text styles', 'লেখার স্টাইল'), textStyles, false),
+      (Icons.north_east, both('Arrows & marks', 'তীর ও দাগ'), marksMenu, false),
+      (Icons.compare, both('Before / After', 'আগে / পরে'), beforeAfter, false),
+      (Icons.aspect_ratio, both('All sizes', 'সব মাপে'), allSizes, false),
+    ]);
+  }
+
+  void textStyles() {
+    if (!picked.any((i) => shapes[i].type == 'text')) {
+      message(both('Select a text first', 'আগে একটা লেখা সিলেক্ট করুন'));
+      return;
+    }
+    const looks = [
+      ('Breaking', 'ব্রেকিং নিউজ', Colors.white, Color(0xFFD50000), .14),
+      ('Offer', 'অফার', Color(0xFFFFEA00), Color(0xFF111111), .12),
+      ('Vlog', 'ভ্লগ', Color(0xFF111111), Colors.white, .12),
+      ('Cool', 'কুল', Color(0xFF00E5FF), Color(0xFF1A237E), .10),
+      ('Gold', 'গোল্ড', Color(0xFFFFD54F), Color(0xFF4E2A00), .08),
+    ];
+    menu(both('Text styles', 'লেখার স্টাইল'), [
+      for (final (en, bn, fill, edge, thick) in looks)
+        (
+          Icons.title,
+          both(en, bn),
+          () => edit((s) => s.type != 'text'
+              ? s
+              : s.copy(
+                  color: fill,
+                  noGradient: true,
+                  bold: true,
+                  stroke: edge,
+                  outline: s.size * thick,
+                  shadow: s.size * 0.05,
+                  blur: s.size * 0.05)),
+          false
+        ),
+    ]);
+  }
+
+  Shape block(List<Offset> points, Color colour) =>
+      Shape('poly', points, colour, width: 0);
+
+  void marksMenu() {
+    final mid = Offset(widget.width / 2, widget.height / 2);
+    final u = math.min(widget.width, widget.height) / 100;
+    List<Offset> ring(double r) => [
+          for (var i = 0; i <= 48; i++)
+            mid +
+                Offset(math.cos(i * math.pi / 24), math.sin(i * math.pi / 24)) *
+                    r
+        ];
+    void put(List<Offset> points, Color colour) =>
+        change([...shapes, block(points, colour)]);
+    menu(both('Arrows & marks', 'তীর ও দাগ'), [
+      (
+        Icons.arrow_forward,
+        both('Arrow', 'তীর'),
+        () => put([
+              for (final (x, y) in const [
+                (-18, -4), (4, -4), (4, -11), (20, 0), //
+                (4, 11), (4, 4), (-18, 4)
+              ])
+                mid + Offset(x * u, y * u)
+            ], const Color(0xFFFF1744)),
+        false
+      ),
+      (
+        Icons.circle_outlined,
+        both('Circle', 'গোল দাগ'),
+        () => put([...ring(18 * u), ...ring(16 * u).reversed],
+            const Color(0xFFFFEA00)),
+        false
+      ),
+    ]);
+  }
+
+  /// Puts the first two photos side by side with a divider and labels.
+  void beforeAfter() {
+    final photos = [
+      for (var i = 0; i < shapes.length; i++)
+        if (shapes[i].type == 'image' && !shapes[i].locked) i
+    ];
+    if (photos.length < 2) {
+      message(both('Add two photos first', 'আগে দুটি ছবি দিন'));
+      return;
+    }
+    final w = widget.width.toDouble(), h = widget.height.toDouble();
+    final next = [...shapes];
+    for (var n = 0; n < 2; n++) {
+      final s = next[photos[n]];
+      final centre = Offset(w * (0.25 + 0.5 * n), h / 2);
+      final f = math.min(w / 2 / s.box.width, h / s.box.height);
+      next[photos[n]] = s.copy(points: [
+        for (final q in s.points) centre + (q - s.box.center) * f
+      ]);
+    }
+    next.add(block([
+      Offset(w * .496, 0),
+      Offset(w * .504, 0),
+      Offset(w * .504, h),
+      Offset(w * .496, h)
+    ], Colors.white));
+    for (final (n, word) in [(0, 'আগে'), (1, 'পরে')]) {
+      next.add(Shape('text', [Offset(w * (0.04 + 0.5 * n), h * .04)],
+          Colors.white,
+          width: 0, text: word, size: h * .09));
+    }
+    change(next);
+  }
+
+  /// Saves copies of this design as new pages in the common sizes.
+  Future<void> allSizes() async {
+    final prefs = await Store.getInstance();
+    final root = id.split('_p').first;
+    var last = 1;
+    for (final key in prefs.getKeys()) {
+      if (key.startsWith('doc_${root}_p')) {
+        last = math.max(last, int.tryParse(key.split('_p').last) ?? 1);
+      }
+    }
+    final from = Offset(widget.width / 2, widget.height / 2);
+    for (final (w, h) in const [(1280, 720), (1080, 1080), (1080, 1920)]) {
+      final f = math.min(w / widget.width, h / widget.height);
+      final to = Offset(w / 2, h / 2);
+      await prefs.setString(
+          'doc_${root}_p${++last}',
+          jsonEncode({
+            if (clear) 't': true,
+            'w': w.toDouble(),
+            'h': h.toDouble(),
+            'time': DateTime.now().millisecondsSinceEpoch,
+            's': [
+              for (final x in shapes)
+                x.copy(
+                  points: [for (final q in x.points) to + (q - from) * f],
+                  size: x.size * f,
+                  width: x.width * f,
+                  outline: x.outline * f,
+                  shadow: x.shadow * f,
+                  blur: x.blur * f,
+                ).toJson()
+            ],
+          }));
+    }
+    if (mounted) {
+      message(both('3 sizes added to Pages', 'পাতার তালিকায় ৩টি মাপ যোগ হয়েছে'));
+    }
+  }
+
+  /// Once a week, asks the person to back up their designs.
+  Future<void> remindBackup() async {
+    final prefs = await Store.getInstance();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final last = int.tryParse(prefs.getString('backup_reminded') ?? '') ?? 0;
+    if (!mounted || now - last < 7 * 86400000) return;
+    await prefs.setString('backup_reminded', '$now');
+    if (mounted) {
+      message(both('Remember to back up: Settings → Back up all',
+          'ব্যাকআপ নিন: Settings → সব ব্যাকআপ নিন'));
+    }
+  }
+
   void moreFx() {
     final list = [
       ('long', both('Long shadow', 'লম্বা ছায়া')),
@@ -7263,12 +7440,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// Draws an effect of the selected item as a new picture on the page.
-  Future<void> bake(String kind) async {
+  Future<void> bake(String kind, {Shape? source}) async {
     if (picked.isEmpty) return;
+    var v = 0.5;
+    final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+            builder: (c, setBox) => AlertDialog(
+                  title: Text(both('Strength', 'কতটা')),
+                  content: Slider(
+                      value: v,
+                      min: 0.1,
+                      onChanged: (x) => setBox(() => v = x)),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: Text(both('Apply', 'দিন'))),
+                  ],
+                )));
+    if (ok != true || !mounted || picked.isEmpty) return;
     final at = picked.first;
     final s = shapes[at];
     final back = kind == 'burst' || kind == 'speed';
-    final long = s.visual.longestSide * 0.25;
+    final long = s.visual.longestSide * 0.5 * v;
     final area = back
         ? Rect.fromLTWH(0, 0, widget.width, widget.height)
         : s.visual.inflate(s.visual.longestSide * 0.08);
@@ -7287,7 +7481,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
 
     final w = (out.width * k).ceil(), h = (out.height * k).ceil();
-    final art = record((c) => ArtPainter([s], -1, background: false)
+    final art = record((c) => ArtPainter([source ?? s], -1, background: false)
         .paint(c, Size(widget.width, widget.height)));
     final flat = await art.toImage(w, h);
     void stamp(Canvas c, Offset d, [Paint? paint]) => c.drawImageRect(
@@ -7321,10 +7515,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
             Paint()
               ..blendMode = BlendMode.dstIn
               ..shader = ui.Gradient.linear(below.topCenter,
-                  below.bottomCenter, const [Color(0x88000000), Color(0)]));
+                  below.bottomCenter, [Color.fromRGBO(0, 0, 0, v), const Color(0)]));
         c.restore();
       } else if (pixels != null) {
-        final step = math.max(4, math.max(w, h) ~/ 90);
+        final step = math.max(4, math.max(w, h) ~/ (160 - 130 * v).round());
         for (var y = step ~/ 2; y < h; y += step) {
           for (var x = step ~/ 2; x < w; x += step) {
             final i = (y * w + x) * 4;
@@ -7336,11 +7530,46 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 Paint()..color = colour);
           }
         }
+      } else if (kind == 'focus') {
+        stamp(
+            c,
+            Offset.zero,
+            Paint()
+              ..imageFilter = ui.ImageFilter.blur(
+                  sigmaX: 30 * v * k,
+                  sigmaY: 30 * v * k,
+                  tileMode: TileMode.decal));
+      } else if (kind == 'enhance') {
+        final a = 1 + 0.3 * v; // contrast
+        final b = -110 * (a - 1) + 14 * v; // and a little light
+        final sat = 1 + 0.4 * v;
+        final r = 0.213 * (1 - sat), g = 0.715 * (1 - sat);
+        final bl = 0.072 * (1 - sat);
+        c.saveLayer(
+            null,
+            Paint()
+              ..colorFilter = ColorFilter.matrix(<double>[
+                r + sat, g, bl, 0, 0, //
+                r, g + sat, bl, 0, 0, //
+                r, g, bl + sat, 0, 0, //
+                0, 0, 0, 1, 0,
+              ]));
+        stamp(
+            c,
+            Offset.zero,
+            Paint()
+              ..colorFilter = ColorFilter.matrix(<double>[
+                a, 0, 0, 0, b, //
+                0, a, 0, 0, b, //
+                0, 0, a, 0, b, //
+                0, 0, 0, 1, 0,
+              ]));
+        c.restore();
       } else if (kind == 'glitch') {
         Paint only(Color colour) => Paint()
           ..blendMode = BlendMode.plus
           ..colorFilter = ColorFilter.mode(colour, BlendMode.modulate);
-        final d = out.width * 0.02;
+        final d = out.width * 0.04 * v;
         c.saveLayer(null, Paint());
         stamp(c, Offset(-d, 0), only(const Color(0xFFFF0000)));
         stamp(c, Offset.zero, only(const Color(0xFF00FF00)));
@@ -7353,9 +7582,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
             mid + Offset(math.cos(a), math.sin(a)) * r;
         final paint = Paint()
           ..color = kind == 'burst'
-              ? const Color(0x66FFD166)
+              ? Color.fromRGBO(255, 209, 102, v * 0.8)
               : const Color(0xCC15151A);
-        final count = kind == 'burst' ? 18 : 90;
+        final count = kind == 'burst' ? 18 : (30 + 120 * v).round();
         for (var i = 0; i < count; i++) {
           final a = i * math.pi * 2 / count;
           final from = kind == 'burst'
@@ -7383,7 +7612,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         'image', [place.topLeft, place.bottomRight], Colors.white,
         width: 0, picture: picture);
     final next = [...shapes];
-    if (kind == 'dots' || kind == 'glitch') {
+    if (const ['dots', 'glitch', 'enhance'].contains(kind)) {
       next[at] = layer; // Undo brings the original back
     } else {
       next.insert(at, layer);
@@ -8174,6 +8403,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 saveAsTemplate();
                 return;
               }
+              if (v == 'create') {
+                createMenu();
+                return;
+              }
               if (v == 'series') {
                 seriesDialog();
                 return;
@@ -8230,6 +8463,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
               menuRow('search', Icons.search, both('Find a tool', 'টুল খুঁজুন')),
+              menuRow('create', Icons.add_box,
+                  both('Quick create', 'ঝটপট তৈরি')),
               menuRow('series', Icons.filter_none,
                   both('Thumbnail series', 'থাম্বনেইল সিরিজ')),
               menuRow('fit', Icons.fit_screen,
