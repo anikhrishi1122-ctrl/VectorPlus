@@ -98,11 +98,11 @@ Future<void> designTrace(
         : img.copyResize(source,
             height: 1600, interpolation: img.Interpolation.average);
   }
-  // small pictures are enlarged smoothly first, for rounder edges
+  // traced at a bigger size, so thin letters do not break up
   var big = source;
   final long = math.max(source.width, source.height);
-  if (long < 1200) {
-    final f = 1200 / long;
+  if (long < 3000) {
+    final f = 3000 / long;
     big = img.copyResize(source,
         width: (source.width * f).round(),
         height: (source.height * f).round(),
@@ -309,7 +309,7 @@ Traced traceColours(Uint8List rgb, int w, int h, int count, double scale) {
       0xFF000000 | colours[c][0] << 16 | colours[c][1] << 8 | colours[c][2];
 
   final shapes = <TracedShape>[];
-  final field = Float32List(n), soft = Float32List(n);
+  final field = Float32List(n);
   for (var c = 0; c < colours.length; c++) {
     if (c == back || size[c] == 0) continue;
     for (var i = 0; i < n; i++) {
@@ -317,30 +317,71 @@ Traced traceColours(Uint8List rgb, int w, int h, int count, double scale) {
           ? cover[i]
           : (second[i] == c && cover[i] < 1 ? 1 - cover[i] : 0);
     }
-    // a light blur rounds the pixel stairs away
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        final i = y * w + x;
-        soft[i] = (field[x > 0 ? i - 1 : i] +
-                2 * field[i] +
-                field[x < w - 1 ? i + 1 : i]) /
-            4;
-      }
-    }
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        final i = y * w + x;
-        field[i] =
-            (soft[y > 0 ? i - w : i] + 2 * soft[i] + soft[y < h - 1 ? i + w : i]) /
-                4;
-      }
-    }
     _pieces(_contours(field, w, h), argb(c), scale, shapes);
   }
+  final joined = _joinSmall(shapes, math.max(w, h) * scale);
   // big pieces first, so smaller ones lie on top
-  shapes.sort((a, b) => b.area.compareTo(a.area));
-  return Traced(argb(back),
-      shapes.length > 500 ? shapes.sublist(0, 500) : shapes, scale * 0.8);
+  joined.sort((a, b) => b.area.compareTo(a.area));
+  return Traced(
+      argb(back),
+      joined.length > 500 ? joined.sublist(0, 500) : joined,
+      math.max(0.6, scale * 0.8));
+}
+
+/// Small neighbouring pieces of one colour (the letters of a line) become one
+/// shape. [long] is the longer side of the page.
+List<TracedShape> _joinSmall(List<TracedShape> all, double long) {
+  final limit = long * 0.04;
+  final out = <TracedShape>[];
+  final small = <(TracedShape, math.Rectangle<double>)>[];
+  for (final s in all) {
+    var l = double.infinity, t = double.infinity;
+    var r = -double.infinity, b = -double.infinity;
+    for (var i = 0; i < s.points.length; i += 2) {
+      l = math.min(l, s.points[i]);
+      r = math.max(r, s.points[i]);
+      t = math.min(t, s.points[i + 1]);
+      b = math.max(b, s.points[i + 1]);
+    }
+    if (b - t > limit || r - l > limit * 2) {
+      out.add(s);
+    } else {
+      small.add((s, math.Rectangle(l, t, r - l, b - t)));
+    }
+  }
+  small.sort((a, b) => a.$2.left.compareTo(b.$2.left));
+  final lines = <(List<TracedShape>, math.Rectangle<double>)>[];
+  for (final (s, box) in small) {
+    var found = false;
+    for (var i = 0; i < lines.length; i++) {
+      final (list, line) = lines[i];
+      final middle = box.top + box.height / 2;
+      if (list.first.colour == s.colour &&
+          box.left - line.right < limit * 0.6 &&
+          middle > line.top - limit * 0.2 &&
+          middle < line.bottom + limit * 0.2) {
+        list.add(s);
+        lines[i] = (list, line.boundingBox(box));
+        found = true;
+        break;
+      }
+    }
+    if (!found) lines.add(([s], box));
+  }
+  for (final (list, _) in lines) {
+    final points = <double>[];
+    final breaks = <int>[];
+    var area = 0.0;
+    for (final s in list) {
+      final start = points.length ~/ 6;
+      if (start > 0) breaks.add(start);
+      breaks.addAll([for (final k in s.breaks) start + k]);
+      points.addAll(s.points);
+      area = math.max(area, s.area);
+    }
+    out.add(TracedShape(list.first.colour, points, breaks, area));
+  }
+  return out;
 }
 
 /// Closed outlines where the field crosses one half (marching squares).
@@ -421,7 +462,7 @@ bool _inside(P q, List<P> p) {
 void _pieces(
     List<List<P>> loops, int colour, double scale, List<TracedShape> out) {
   final all = [for (final l in loops) (l, _area(l))]
-    ..removeWhere((e) => e.$2.abs() < 14) // skip dust
+    ..removeWhere((e) => e.$2.abs() < 8) // skip dust
     ..sort((a, b) => b.$2.abs().compareTo(a.$2.abs()));
   if (all.isEmpty) return;
   // the biggest loop of a colour is always an outer one
