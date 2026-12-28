@@ -297,8 +297,8 @@ Shape joinLines(Shape a, Shape b) {
 
 // ---------- smooth ----------
 
-/// [level] 1..10. Only the shaky parts of an outline are smoothed; straight
-/// sides, clean curves and real corners stay where they are.
+/// [level] 1..10. Shaky parts are smoothed and sharp corners are rounded (a
+/// higher level rounds more). Straight sides and clean curves stay.
 Shape smoothShape(Shape x, double level) {
   final parts = <List<Offset>>[];
   var closed = !x.isLine;
@@ -306,8 +306,9 @@ Shape smoothShape(Shape x, double level) {
   for (final (line, isClosed) in contoursOf(x.worldPath)) {
     closed = isClosed;
     final smooth = smoothRough(line, isClosed, level);
-    if (smooth != null) changed = true;
-    parts.add(fit(smooth ?? line, isClosed, tol: 0.9, sharp: 45));
+    final round = roundCorners(smooth ?? line, isClosed, level);
+    if (smooth != null || round != null) changed = true;
+    parts.add(fit(round ?? smooth ?? line, isClosed, tol: 0.9, sharp: 45));
   }
   return changed ? penFrom(x, parts, closed) : x;
 }
@@ -435,6 +436,73 @@ List<Offset>? smoothRough(List<Offset> line, bool closed, double level) {
     ];
   }
   return p;
+}
+
+/// Turns every sharp corner into a round one. [line] has its points evenly
+/// spaced. Returns null when there is no sharp corner.
+List<Offset>? roundCorners(List<Offset> line, bool closed, double level) {
+  final n = line.length;
+  if (n < 12) return null;
+  int at(int i) => closed ? (i % n + n) % n : math.max(0, math.min(n - 1, i));
+  final bend = List<double>.filled(n, 0);
+  for (var i = 0; i < n; i++) {
+    final a = line[i] - line[at(i - 1)], b = line[at(i + 1)] - line[i];
+    if (a.distance == 0 || b.distance == 0) continue;
+    bend[i] = math.atan2(a.dx * b.dy - a.dy * b.dx, a.dx * b.dx + a.dy * b.dy);
+  }
+  double turned(int i, int reach) {
+    var t = 0.0;
+    for (var d = -reach; d <= reach; d++) {
+      t += bend[at(i + d)];
+    }
+    return t.abs();
+  }
+
+  // a corner turns a lot in one small place; a round curve does not
+  final sharp = <int>[];
+  for (var i = 0; i < n; i++) {
+    final near = turned(i, 2);
+    if (near > 0.55 && near > 0.6 * turned(i, 6)) sharp.add(i);
+  }
+  // one point for each corner: where it turns the most
+  sharp.sort((a, b) => (turned(b, 1) + bend[b].abs())
+      .compareTo(turned(a, 1) + bend[a].abs()));
+  int apart(int a, int b) {
+    final d = (a - b).abs();
+    return closed ? math.min(d, n - d) : d;
+  }
+
+  final corners = <int>[];
+  for (final i in sharp) {
+    if (!closed && (i < 4 || i > n - 5)) continue;
+    if (corners.every((c) => apart(c, i) > 5)) corners.add(i);
+  }
+  if (corners.isEmpty) return null;
+
+  final want = math.max(6, (n * 0.006 * level).round());
+  final out = [...line];
+  var changed = false;
+  for (final c in corners) {
+    // never more than the half way to the next corner or to an open end
+    var reach = want;
+    for (final other in corners) {
+      if (other != c) reach = math.min(reach, apart(c, other) ~/ 2);
+    }
+    if (!closed) reach = math.min(reach, math.min(c, n - 1 - c));
+    if (closed) reach = math.min(reach, n ~/ 4);
+    if (reach < 2) continue;
+    final a = line[at(c - reach)], b = line[at(c + reach)], tip = line[c];
+    final a1 = a + (tip - a) * 0.55, b1 = b + (tip - b) * 0.55;
+    for (var d = -reach; d <= reach; d++) {
+      final t = (d + reach) / (2 * reach), u = 1 - t;
+      out[at(c + d)] = a * (u * u * u) +
+          a1 * (3 * u * u * t) +
+          b1 * (3 * u * t * t) +
+          b * (t * t * t);
+    }
+    changed = true;
+  }
+  return changed ? out : null;
 }
 
 // ---------- offset path ----------
