@@ -297,25 +297,144 @@ Shape joinLines(Shape a, Shape b) {
 
 // ---------- smooth ----------
 
-/// [level] 1..10.
+/// [level] 1..10. Only the shaky parts of an outline are smoothed; straight
+/// sides, clean curves and real corners stay where they are.
 Shape smoothShape(Shape x, double level) {
   final parts = <List<Offset>>[];
   var closed = !x.isLine;
+  var changed = false;
   for (final (line, isClosed) in contoursOf(x.worldPath)) {
     closed = isClosed;
-    var p = line;
-    final n = p.length;
-    for (var pass = 0; pass < (level * level).round(); pass++) {
-      p = [
-        for (var i = 0; i < n; i++)
-          !isClosed && (i == 0 || i == n - 1)
-              ? p[i]
-              : (p[(i - 1) % n] + p[i] * 2 + p[(i + 1) % n]) / 4
-      ];
-    }
-    parts.add(fit(p, isClosed, tol: 0.6 + level * 0.35, sharp: 65));
+    final smooth = smoothRough(line, isClosed, level);
+    if (smooth != null) changed = true;
+    parts.add(fit(smooth ?? line, isClosed, tol: 0.9, sharp: 45));
   }
-  return penFrom(x, parts, closed);
+  return changed ? penFrom(x, parts, closed) : x;
+}
+
+// ---- rough parts (plain geometry) ----
+
+/// Where a bent curve fitted to the neighbours of point [i] passes [i].
+Offset _local(
+    List<Offset> p, int i, int span, bool closed, List<bool> corner) {
+  final n = p.length;
+  var s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0;
+  var x0 = 0.0, x1 = 0.0, x2 = 0.0, y0 = 0.0, y1 = 0.0, y2 = 0.0;
+  for (final way in const [-1, 1]) {
+    for (var d = way < 0 ? 0 : 1; d <= span; d++) {
+      var j = i + way * d;
+      if (!closed && (j < 0 || j >= n)) break;
+      j = (j % n + n) % n;
+      final t = way * d / span;
+      final w = 1 - (d / (span + 1)) * (d / (span + 1));
+      final t2 = t * t;
+      s0 += w;
+      s1 += w * t;
+      s2 += w * t2;
+      s3 += w * t2 * t;
+      s4 += w * t2 * t2;
+      final v = p[j] - p[i];
+      x0 += w * v.dx;
+      x1 += w * v.dx * t;
+      x2 += w * v.dx * t2;
+      y0 += w * v.dy;
+      y1 += w * v.dy * t;
+      y2 += w * v.dy * t2;
+      if (d > 0 && corner[j]) break;
+    }
+  }
+  final a = s2 * s4 - s3 * s3, b = s2 * s3 - s1 * s4, c = s1 * s3 - s2 * s2;
+  final det = s0 * a + s1 * b + s2 * c;
+  if (det.abs() < 1e-9) return p[i];
+  return p[i] +
+      Offset((a * x0 + b * x1 + c * x2) / det, (a * y0 + b * y1 + c * y2) / det);
+}
+
+/// [line] has its points evenly spaced. Returns null when nothing is shaky.
+List<Offset>? smoothRough(List<Offset> line, bool closed, double level) {
+  final n = line.length;
+  if (n < 12) return null;
+  int at(int i) => closed ? (i % n + n) % n : math.max(0, math.min(n - 1, i));
+  // how much the outline turns at every point
+  final bend = List<double>.filled(n, 0);
+  for (var i = 0; i < n; i++) {
+    final a = line[i] - line[at(i - 1)], b = line[at(i + 1)] - line[i];
+    if (a.distance == 0 || b.distance == 0) continue;
+    bend[i] = math.atan2(a.dx * b.dy - a.dy * b.dx, a.dx * b.dx + a.dy * b.dy);
+  }
+  double turned(int from, int to) {
+    var t = 0.0;
+    for (var i = from; i <= to; i++) {
+      t += bend[at(i)];
+    }
+    return t;
+  }
+
+  double shaking(int from, int to) {
+    var all = 0.0, net = 0.0;
+    for (var i = from; i <= to; i++) {
+      all += bend[at(i)].abs();
+      net += bend[at(i)];
+    }
+    return all - net.abs();
+  }
+
+  // a real corner: a sharp turn with a calm side before and after it, or a
+  // very sharp one with one calm side (next to the shaky side)
+  final side = math.max(6, n ~/ 30);
+  final corner = List<bool>.filled(n, false);
+  for (var i = 0; i < n; i++) {
+    final turn = turned(i - 2, i + 2).abs();
+    if (turn <= 0.7) continue;
+    final before = shaking(i - side, i - 4) < 0.25;
+    final after = shaking(i + 4, i + side) < 0.25;
+    corner[i] = (before && after) || (turn > 1.25 && (before || after));
+  }
+  for (var i = 0; i < n; i++) {
+    if (corner[i]) {
+      for (var d = -2; d <= 2; d++) {
+        bend[at(i + d)] = 0;
+      }
+    }
+  }
+
+  // a clean part turns one way only; a shaky part turns left and right
+  final half = math.max(4, (n * (0.008 + 0.004 * level)).round());
+  final limit = 0.5 - 0.035 * level;
+  final rough = [
+    for (var i = 0; i < n; i++)
+      ((shaking(i - half, i + half) - limit) / limit).clamp(0.0, 1.0)
+  ];
+  if (rough.every((v) => v == 0)) return null;
+  // soft borders between the smoothed and the untouched parts
+  final soft = math.max(1, half ~/ 3);
+  var weight = [
+    for (var i = 0; i < n; i++)
+      [for (var d = -soft; d <= soft; d++) rough[at(i + d)]].reduce(math.max)
+  ];
+  weight = [
+    for (var i = 0; i < n; i++)
+      corner[i] || (!closed && (i == 0 || i == n - 1))
+          ? 0.0
+          : [for (var d = -soft; d <= soft; d++) weight[at(i + d)]]
+                  .reduce((a, b) => a + b) /
+              (2 * soft + 1)
+  ];
+
+  // each shaky point moves to a smooth curve through its neighbours. The curve
+  // is allowed to bend, so arcs stay round; it never reaches past a corner.
+  final span = math.max(5, (n * (0.01 + 0.007 * level)).round());
+  var p = line;
+  for (var pass = 0; pass < 2; pass++) {
+    final old = p;
+    p = [
+      for (var i = 0; i < n; i++)
+        weight[i] == 0
+            ? old[i]
+            : old[i] + (_local(old, i, span, closed, corner) - old[i]) * weight[i]
+    ];
+  }
+  return p;
 }
 
 // ---------- offset path ----------

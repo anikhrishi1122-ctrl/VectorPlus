@@ -794,7 +794,10 @@ class Shape {
           final to = middle + Offset(from.dx * k.dx, from.dy * k.dy);
           if (k.dx < 0) kid = kid.flip(kid.box.center, true);
           if (k.dy < 0) kid = kid.flip(kid.box.center, false);
-          final sized = kid.stretch(kid.box.center, k.dx.abs(), k.dy.abs());
+          final tall = type == 'clip' && op == 9 && kid.type == 'text'
+              ? k.dx.abs()
+              : k.dy.abs();
+          final sized = kid.stretch(kid.box.center, k.dx.abs(), tall);
           return sized
               .shift(to - sized.box.center)
               .spin(middle, angle)
@@ -1522,6 +1525,106 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ];
   }
 
+  /// Handles in the middle of the sides: (0 top, 1 right, 2 bottom, 3 left).
+  /// They stretch one way only. Very small things do not get them.
+  List<(int, Offset)> get sideSpots {
+    if (picked.isEmpty || nodeMode || gradOn) return [];
+    final (r, a) = frame;
+    final wide = r.width * zoom, high = r.height * zoom;
+    final spots = [
+      if (wide >= 70 && high >= 30) ...[
+        (0, r.topCenter),
+        (2, r.bottomCenter)
+      ],
+      if (high >= 70 && wide >= 30) ...[
+        (1, r.centerRight),
+        (3, r.centerLeft)
+      ],
+    ];
+    return [for (final (side, p) in spots) (side, turn(p, r.center, a))];
+  }
+
+  /// Text has only one size. To be stretched it goes into a box of its own
+  /// (the same kind as a merged layer), and Unmerge gives the text back.
+  Shape stretchable(Shape x) {
+    if (x.type != 'text') return x;
+    final flat = x.copy(angle: 0, group: 0);
+    final r = flat.box.inflate(x.width +
+        x.outline +
+        x.shadow +
+        x.blur * 2 +
+        x.fx.spread +
+        x.size * 0.12);
+    return Shape('clip', [r.topLeft, r.bottomRight], Colors.white,
+        width: 0,
+        op: mergedOp,
+        angle: x.angle,
+        group: x.group,
+        name: x.name.isEmpty ? x.text.split('\n').first : x.name,
+        kids: [
+          flat,
+          Shape('rect', [r.topLeft, r.bottomRight], Colors.white, width: 0)
+        ],
+        source: r);
+  }
+
+  void stretchSide(Offset p) {
+    final list = before;
+    final single = picked.length == 1;
+    final (r, a) = single
+        ? (list[picked.first].box, list[picked.first].angle)
+        : (
+            picked
+                .map((i) => list[i].visual)
+                .reduce((x, y) => x.expandToInclude(y)),
+            0.0
+          );
+    final upDown = handle == 0 || handle == 2;
+    final edge = [r.top, r.right, r.bottom, r.left][handle];
+    // the other side stays; with Alt the middle stays
+    final stay = alt
+        ? (upDown ? r.center.dy : r.center.dx)
+        : [r.bottom, r.left, r.top, r.right][handle];
+    var local = turn(p, r.center, -a);
+    guideX = guideY = null;
+    if (a.abs() < 0.001) {
+      final (d, line) = snapTo(
+          [upDown ? local.dy : local.dx], snapLines(!upDown, picked));
+      if (upDown) {
+        guideY = line;
+        local += Offset(0, d);
+      } else {
+        guideX = line;
+        local += Offset(d, 0);
+      }
+    }
+    final was = edge - stay;
+    final f = was.abs() < 1
+        ? 1.0
+        : math.max(0.05, ((upDown ? local.dy : local.dx) - stay) / was);
+    if ((f - 1).abs() < 0.002) {
+      shapes = [...list];
+      return;
+    }
+    final sx = upDown ? 1.0 : f, sy = upDown ? f : 1.0;
+    final anchor =
+        upDown ? Offset(r.center.dx, stay) : Offset(stay, r.center.dy);
+    shapes = [...list];
+    for (final i in picked) {
+      final x = stretchable(list[i]);
+      if (single) {
+        shapes[i] = x.stretch(anchor, sx, sy);
+      } else {
+        // a part lying on its side stretches along its own other direction
+        final lying = math.sin(x.angle).abs() > 0.7;
+        final c = x.box.center;
+        final to = anchor + Offset((c.dx - anchor.dx) * sx, (c.dy - anchor.dy) * sy);
+        shapes[i] =
+            x.stretch(c, lying ? sy : sx, lying ? sx : sy).shift(to - c);
+      }
+    }
+  }
+
   /// Round-corner dots inside a box, photo or polygon.
   List<Offset> get cornerDots {
     if (picked.length != 1 || nodeMode || tool != 'select' || gradOn) return [];
@@ -1776,6 +1879,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if ((h[i] - start).distance < 24 / zoom) {
             handle = i;
             drag = i == 4 ? 'rotate' : 'resize';
+            return;
+          }
+        }
+        for (final (side, spot) in sideSpots) {
+          if ((spot - start).distance < 18 / zoom) {
+            handle = side;
+            drag = 'side';
             return;
           }
         }
@@ -2433,6 +2543,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           resize(p);
         case 'rotate':
           rotate(p);
+        case 'side':
+          stretchSide(p);
         case 'corner':
           dragCorner(p);
         case 'gradient':
@@ -2852,7 +2964,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           }
         }
       }
-      if (moved && const ['move', 'resize', 'rotate'].contains(drag)) {
+      if (moved && const ['move', 'resize', 'rotate', 'side'].contains(drag)) {
         remember();
       }
       if ((drag == 'pan' || drag == 'box') && !moved) {
@@ -3650,13 +3762,22 @@ class _CanvasScreenState extends State<CanvasScreen> {
             old[i]
       ],
       controls: (redo, refresh) => [
-        Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          // one row on every phone: it gets smaller when there is no room
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
           for (final (value, label) in [
             (0, tr('Vertical')),
             (1, tr('Horizontal')),
             (2, both('Both', 'দুই দিকে'))
           ])
-            ChoiceChip(
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ChoiceChip(
+                visualDensity: VisualDensity.compact,
+                showCheckmark: false,
                 label: Text(label),
                 selected: way == value,
                 onSelected: (_) {
@@ -3664,15 +3785,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   // a grid usually should keep the circle a circle
                   keep = value == 2;
                   redo();
-                }),
+                })),
           FilterChip(
+              visualDensity: VisualDensity.compact,
+              showCheckmark: false,
+              avatar: Icon(
+                  keep ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 16),
               label: Text(both('Keep outline', 'আকৃতি ঠিক রাখো')),
               selected: keep,
               onSelected: (v) {
                 keep = v;
                 redo();
               }),
-        ]),
+        ]))),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Column(children: [
@@ -8339,30 +8465,32 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Long press on a shortcut: pick what it should do.
   Future<void> quickChoose(int slot) async {
-    await sheet((c, setSheet) => Padding(
+    await sheet((c, setSheet) => SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-          child: Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                for (final e in quickNames.entries)
-                  ChoiceChip(
-                    avatar: Icon(e.value.$3, size: 16),
-                    showCheckmark: false,
-                    label: Text(both(e.value.$1, e.value.$2)),
-                    selected: look.quick[slot] == e.key,
-                    onSelected: (_) {
-                      final next = [...look.quick];
-                      // two buttons never do the same thing
-                      final other = next.indexOf(e.key);
-                      if (other >= 0 && other != slot) next[other] = next[slot];
-                      next[slot] = e.key;
-                      changeLook(() => look.quick = next);
-                      Navigator.pop(c);
-                    },
-                  ),
-              ]),
+          child: LayoutBuilder(builder: (context, limits) {
+            final wide = (limits.maxWidth / 5).floorToDouble();
+            return SizedBox(
+              width: limits.maxWidth,
+              child: Wrap(
+                  alignment: WrapAlignment.center,
+                  runSpacing: 10,
+                  children: [
+                    for (final e in quickNames.entries)
+                      menuTile(e.value.$3, both(e.value.$1, e.value.$2),
+                          _orange, look.quick[slot] == e.key, wide, () {
+                        final next = [...look.quick];
+                        // two buttons never do the same thing
+                        final other = next.indexOf(e.key);
+                        if (other >= 0 && other != slot) {
+                          next[other] = next[slot];
+                        }
+                        next[slot] = e.key;
+                        changeLook(() => look.quick = next);
+                        Navigator.pop(c);
+                      }),
+                  ]),
+            );
+          }),
         ));
     if (mounted) setState(() {});
   }
@@ -9009,6 +9137,10 @@ class _EditorPainter extends CustomPainter {
           canvas.drawLine((h[0] + h[1]) / 2, h[4], line);
           for (final p in h) {
             dot(p);
+          }
+          for (final (_, p) in state.sideSpots) {
+            canvas.drawCircle(p, 5 / z, white);
+            canvas.drawCircle(p, 5 / z, line);
           }
           for (final p in state.cornerDots) {
             canvas.drawCircle(p, 6 / z, white);
