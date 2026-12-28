@@ -7260,157 +7260,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
     await bake('focus', source: old);
   }
 
-  void createMenu() {
-    menu(both('Quick create', 'ঝটপট তৈরি'), [
-      (Icons.title, both('Text styles', 'লেখার স্টাইল'), textStyles, false),
-      (Icons.north_east, both('Arrows & marks', 'তীর ও দাগ'), marksMenu, false),
-      (Icons.compare, both('Before / After', 'আগে / পরে'), beforeAfter, false),
-      (Icons.aspect_ratio, both('All sizes', 'সব মাপে'), allSizes, false),
-    ]);
-  }
-
-  void textStyles() {
-    if (!picked.any((i) => shapes[i].type == 'text')) {
-      message(both('Select a text first', 'আগে একটা লেখা সিলেক্ট করুন'));
-      return;
-    }
-    const looks = [
-      ('Breaking', 'ব্রেকিং নিউজ', Colors.white, Color(0xFFD50000), .14),
-      ('Offer', 'অফার', Color(0xFFFFEA00), Color(0xFF111111), .12),
-      ('Vlog', 'ভ্লগ', Color(0xFF111111), Colors.white, .12),
-      ('Cool', 'কুল', Color(0xFF00E5FF), Color(0xFF1A237E), .10),
-      ('Gold', 'গোল্ড', Color(0xFFFFD54F), Color(0xFF4E2A00), .08),
-    ];
-    menu(both('Text styles', 'লেখার স্টাইল'), [
-      for (final (en, bn, fill, edge, thick) in looks)
-        (
-          Icons.title,
-          both(en, bn),
-          () => edit((s) => s.type != 'text'
-              ? s
-              : s.copy(
-                  color: fill,
-                  noGradient: true,
-                  bold: true,
-                  stroke: edge,
-                  outline: s.size * thick,
-                  shadow: s.size * 0.05,
-                  blur: s.size * 0.05)),
-          false
-        ),
-    ]);
-  }
-
-  Shape block(List<Offset> points, Color colour) =>
-      Shape('poly', points, colour, width: 0);
-
-  void marksMenu() {
-    final mid = Offset(widget.width / 2, widget.height / 2);
-    final u = math.min(widget.width, widget.height) / 100;
-    List<Offset> ring(double r) => [
-          for (var i = 0; i <= 48; i++)
-            mid +
-                Offset(math.cos(i * math.pi / 24), math.sin(i * math.pi / 24)) *
-                    r
-        ];
-    void put(List<Offset> points, Color colour) =>
-        change([...shapes, block(points, colour)]);
-    menu(both('Arrows & marks', 'তীর ও দাগ'), [
-      (
-        Icons.arrow_forward,
-        both('Arrow', 'তীর'),
-        () => put([
-              for (final (x, y) in const [
-                (-18, -4), (4, -4), (4, -11), (20, 0), //
-                (4, 11), (4, 4), (-18, 4)
-              ])
-                mid + Offset(x * u, y * u)
-            ], const Color(0xFFFF1744)),
-        false
-      ),
-      (
-        Icons.circle_outlined,
-        both('Circle', 'গোল দাগ'),
-        () => put([...ring(18 * u), ...ring(16 * u).reversed],
-            const Color(0xFFFFEA00)),
-        false
-      ),
-    ]);
-  }
-
-  /// Puts the first two photos side by side with a divider and labels.
-  void beforeAfter() {
-    final photos = [
-      for (var i = 0; i < shapes.length; i++)
-        if (shapes[i].type == 'image' && !shapes[i].locked) i
-    ];
-    if (photos.length < 2) {
-      message(both('Add two photos first', 'আগে দুটি ছবি দিন'));
-      return;
-    }
-    final w = widget.width.toDouble(), h = widget.height.toDouble();
-    final next = [...shapes];
-    for (var n = 0; n < 2; n++) {
-      final s = next[photos[n]];
-      final centre = Offset(w * (0.25 + 0.5 * n), h / 2);
-      final f = math.min(w / 2 / s.box.width, h / s.box.height);
-      next[photos[n]] = s.copy(points: [
-        for (final q in s.points) centre + (q - s.box.center) * f
-      ]);
-    }
-    next.add(block([
-      Offset(w * .496, 0),
-      Offset(w * .504, 0),
-      Offset(w * .504, h),
-      Offset(w * .496, h)
-    ], Colors.white));
-    for (final (n, word) in [(0, 'আগে'), (1, 'পরে')]) {
-      next.add(Shape('text', [Offset(w * (0.04 + 0.5 * n), h * .04)],
-          Colors.white,
-          width: 0, text: word, size: h * .09));
-    }
-    change(next);
-  }
-
-  /// Saves copies of this design as new pages in the common sizes.
-  Future<void> allSizes() async {
-    final prefs = await Store.getInstance();
-    final root = id.split('_p').first;
-    var last = 1;
-    for (final key in prefs.getKeys()) {
-      if (key.startsWith('doc_${root}_p')) {
-        last = math.max(last, int.tryParse(key.split('_p').last) ?? 1);
-      }
-    }
-    final from = Offset(widget.width / 2, widget.height / 2);
-    for (final (w, h) in const [(1280, 720), (1080, 1080), (1080, 1920)]) {
-      final f = math.min(w / widget.width, h / widget.height);
-      final to = Offset(w / 2, h / 2);
-      await prefs.setString(
-          'doc_${root}_p${++last}',
-          jsonEncode({
-            if (clear) 't': true,
-            'w': w.toDouble(),
-            'h': h.toDouble(),
-            'time': DateTime.now().millisecondsSinceEpoch,
-            's': [
-              for (final x in shapes)
-                x.copy(
-                  points: [for (final q in x.points) to + (q - from) * f],
-                  size: x.size * f,
-                  width: x.width * f,
-                  outline: x.outline * f,
-                  shadow: x.shadow * f,
-                  blur: x.blur * f,
-                ).toJson()
-            ],
-          }));
-    }
-    if (mounted) {
-      message(both('3 sizes added to Pages', 'পাতার তালিকায় ৩টি মাপ যোগ হয়েছে'));
-    }
-  }
-
   /// Once a week, asks the person to back up their designs.
   Future<void> remindBackup() async {
     final prefs = await Store.getInstance();
@@ -7440,36 +7289,102 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// Draws an effect of the selected item as a new picture on the page.
+  /// Sliders of one effect: name and starting place (0..1).
+  List<(String, double)> fxKnobs(String kind) {
+    final strength = both('Opacity', 'গাঢ়তা');
+    final angle = both('Angle', 'কোণ');
+    final hue = both('Colour', 'রং');
+    return switch (kind) {
+      'long' => [
+          (both('Length', 'দৈর্ঘ্য'), .5),
+          (angle, .125),
+          (strength, 1)
+        ],
+      'mirror' => [
+          (strength, .5),
+          (both('Gap', 'ফাঁক'), .05),
+          (both('Length', 'দৈর্ঘ্য'), .8)
+        ],
+      'dots' => [
+          (both('Spacing', 'দূরত্ব'), .5),
+          (both('Dot size', 'ডট মাপ'), .5)
+        ],
+      'glitch' => [(both('Shift', 'সরণ'), .4), (angle, 0)],
+      'burst' => [
+          (both('Rays', 'রশ্মি'), .3),
+          (both('Thickness', 'মোটা'), .5),
+          (strength, .4),
+          (hue, .12)
+        ],
+      'speed' => [
+          (both('Lines', 'দাগ'), .5),
+          (both('Clear centre', 'মাঝে ফাঁকা'), .4),
+          (both('Thickness', 'মোটা'), .3),
+          (strength, .8)
+        ],
+      'enhance' => [
+          (both('Light', 'আলো'), .6),
+          (both('Contrast', 'কনট্রাস্ট'), .4),
+          (hue, .5)
+        ],
+      _ => [(both('Blur', 'ঝাপসা'), .5), (both('Darken', 'অন্ধকার'), 0)],
+    };
+  }
+
+  /// A small panel of sliders. The page shows the result on letting go.
   Future<void> bake(String kind, {Shape? source}) async {
     if (picked.isEmpty) return;
-    var v = 0.5;
-    final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => StatefulBuilder(
-            builder: (c, setBox) => AlertDialog(
-                  title: Text(both('Strength', 'কতটা')),
-                  content: Slider(
-                      value: v,
-                      min: 0.1,
-                      onChanged: (x) => setBox(() => v = x)),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(c, true),
-                        child: Text(both('Apply', 'দিন'))),
-                  ],
-                )));
-    if (ok != true || !mounted || picked.isEmpty) return;
+    final old = shapes;
     final at = picked.first;
-    final s = shapes[at];
+    final s = old[at];
+    final knobs = fxKnobs(kind);
+    final p = [for (final k in knobs) k.$2];
+    var turn = 0;
+    var done = false;
+    Future<List<Shape>?> draw() => render(kind, old, at, s, source, [...p]);
+    Future<void> preview() async {
+      final mine = ++turn;
+      final next = await draw();
+      if (mounted && !done && mine == turn && next != null) {
+        setState(() => shapes = next);
+      }
+    }
+
+    preview();
+    var apply = false;
+    await sheet((c, setSheet) => ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          children: [
+            for (var i = 0; i < knobs.length; i++)
+              _slider(knobs[i].$1, p[i], 0, 1, (v) => setSheet(() => p[i] = v),
+                  onEnd: (_) => preview()),
+            FilledButton(
+                onPressed: () {
+                  apply = true;
+                  Navigator.pop(c);
+                },
+                child: Text(both('Apply', 'দিন'))),
+          ],
+        ));
+    done = true;
+    final next = apply ? await draw() : null;
+    if (!mounted) return;
+    setState(() {
+      shapes = old; // the preview is not an undo step
+      if (next != null) picked = {};
+    });
+    if (next != null) change(next);
+  }
+
+  Future<List<Shape>?> render(String kind, List<Shape> from, int at, Shape s,
+      Shape? source, List<double> p) async {
     final back = kind == 'burst' || kind == 'speed';
-    final long = s.visual.longestSide * 0.5 * v;
+    final long = s.visual.longestSide * 0.6 * p[0];
     final area = back
         ? Rect.fromLTWH(0, 0, widget.width, widget.height)
         : s.visual.inflate(s.visual.longestSide * 0.08);
-    final out = kind == 'long'
-        ? Rect.fromLTRB(
-            area.left, area.top, area.right + long, area.bottom + long)
-        : area;
+    final out = kind == 'long' ? area.inflate(long) : area;
     final k = math.min(2.0, 1400 / out.longestSide);
     ui.Picture record(void Function(Canvas) draw) {
       final recorder = ui.PictureRecorder();
@@ -7497,9 +7412,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
         final dark = Paint()
           ..colorFilter =
               const ColorFilter.mode(Color(0xFF15151A), BlendMode.srcIn);
+        c.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, p[2]));
         for (var i = 60; i > 0; i--) {
-          stamp(c, Offset(long * i / 60, long * i / 60), dark);
+          final a = p[1] * math.pi * 2;
+          stamp(c, Offset(math.cos(a), math.sin(a)) * (long * i / 60), dark);
         }
+        c.restore();
       } else if (kind == 'mirror') {
         final r = s.visual;
         c.translate(0, -r.height); // drawn below, placed over the item
@@ -7515,10 +7433,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
             Paint()
               ..blendMode = BlendMode.dstIn
               ..shader = ui.Gradient.linear(below.topCenter,
-                  below.bottomCenter, [Color.fromRGBO(0, 0, 0, v), const Color(0)]));
+                  Offset(below.center.dx,
+                      below.top + below.height * math.max(.05, p[2])), [Color.fromRGBO(0, 0, 0, p[0]), const Color(0)]));
         c.restore();
       } else if (pixels != null) {
-        final step = math.max(4, math.max(w, h) ~/ (160 - 130 * v).round());
+        final step = math.max(4, math.max(w, h) ~/ (160 - 130 * p[0]).round());
         for (var y = step ~/ 2; y < h; y += step) {
           for (var x = step ~/ 2; x < w; x += step) {
             final i = (y * w + x) * 4;
@@ -7526,7 +7445,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             if (a < 40) continue;
             final colour = Color.fromARGB(a, pixels.getUint8(i),
                 pixels.getUint8(i + 1), pixels.getUint8(i + 2));
-            c.drawCircle(out.topLeft + Offset(x / k, y / k), step * 0.55 / k,
+            c.drawCircle(out.topLeft + Offset(x / k, y / k), step * (0.2 + 0.7 * p[1]) / k,
                 Paint()..color = colour);
           }
         }
@@ -7536,13 +7455,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
             Offset.zero,
             Paint()
               ..imageFilter = ui.ImageFilter.blur(
-                  sigmaX: 30 * v * k,
-                  sigmaY: 30 * v * k,
-                  tileMode: TileMode.decal));
+                  sigmaX: 40 * p[0] * k,
+                  sigmaY: 40 * p[0] * k,
+                  tileMode: TileMode.decal)
+              ..colorFilter = ColorFilter.mode(
+                  Color.fromRGBO(0, 0, 0, p[1] * 0.7), BlendMode.srcATop));
       } else if (kind == 'enhance') {
-        final a = 1 + 0.3 * v; // contrast
-        final b = -110 * (a - 1) + 14 * v; // and a little light
-        final sat = 1 + 0.4 * v;
+        final a = 1 + 0.6 * p[1]; // contrast
+        final b = -110 * (a - 1) + 100 * (p[0] - 0.5); // and light
+        final sat = 2 * p[2];
         final r = 0.213 * (1 - sat), g = 0.715 * (1 - sat);
         final bl = 0.072 * (1 - sat);
         c.saveLayer(
@@ -7569,11 +7490,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
         Paint only(Color colour) => Paint()
           ..blendMode = BlendMode.plus
           ..colorFilter = ColorFilter.mode(colour, BlendMode.modulate);
-        final d = out.width * 0.04 * v;
+        final d = Offset(math.cos(p[1] * math.pi * 2),
+                math.sin(p[1] * math.pi * 2)) *
+            (out.width * 0.06 * p[0]);
         c.saveLayer(null, Paint());
-        stamp(c, Offset(-d, 0), only(const Color(0xFFFF0000)));
+        stamp(c, -d, only(const Color(0xFFFF0000)));
         stamp(c, Offset.zero, only(const Color(0xFF00FF00)));
-        stamp(c, Offset(d, 0), only(const Color(0xFF0000FF)));
+        stamp(c, d, only(const Color(0xFF0000FF)));
         c.restore();
       } else {
         final mid = s.visual.center;
@@ -7582,15 +7505,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
             mid + Offset(math.cos(a), math.sin(a)) * r;
         final paint = Paint()
           ..color = kind == 'burst'
-              ? Color.fromRGBO(255, 209, 102, v * 0.8)
-              : const Color(0xCC15151A);
-        final count = kind == 'burst' ? 18 : (30 + 120 * v).round();
+              ? HSVColor.fromAHSV(p[2], p[3] * 360, 0.65, 1).toColor()
+              : Color.fromRGBO(21, 21, 26, p[3]);
+        final count = kind == 'burst'
+            ? (8 + 40 * p[0]).round()
+            : (30 + 150 * p[0]).round();
         for (var i = 0; i < count; i++) {
           final a = i * math.pi * 2 / count;
           final from = kind == 'burst'
               ? 0.0
-              : out.shortestSide * (0.35 + (i * 37 % 11) / 50);
-          final half = math.pi / count * (kind == 'burst' ? 0.5 : 0.2);
+              : out.shortestSide * (0.15 + 0.5 * p[1] + (i * 37 % 11) / 50);
+          final half = math.pi / count * (kind == 'burst' ? 0.1 + 0.8 * p[1] : 0.05 + 0.5 * p[2]);
           c.drawPath(
               Path()
                 ..addPolygon([
@@ -7602,85 +7527,24 @@ class _CanvasScreenState extends State<CanvasScreen> {
         }
       }
     });
-    final place = out;
+    final place = kind == 'mirror'
+        ? out.shift(Offset(0, s.visual.height * (1 + p[1])))
+        : out;
     final image = await made.toImage(w, h);
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (png == null) return;
+    if (png == null) return null;
     final picture = await Picture.load(base64Encode(png.buffer.asUint8List()));
-    if (!mounted || at >= shapes.length || shapes[at] != s) return;
+    if (!mounted) return null;
     final layer = Shape(
         'image', [place.topLeft, place.bottomRight], Colors.white,
         width: 0, picture: picture);
-    final next = [...shapes];
+    final next = [...from];
     if (const ['dots', 'glitch', 'enhance'].contains(kind)) {
       next[at] = layer; // Undo brings the original back
     } else {
       next.insert(at, layer);
     }
-    setState(() => picked = {});
-    change(next);
-  }
-
-  /// Copies this page several times and counts up the last number in texts.
-  Future<void> seriesDialog() async {
-    final count = await showDialog<int>(
-        context: context,
-        builder: (c) => SimpleDialog(
-              title: Text(both('How many new pages?', 'কয়টা নতুন পাতা?')),
-              children: [
-                for (final n in [2, 3, 5, 10])
-                  SimpleDialogOption(
-                      onPressed: () => Navigator.pop(c, n),
-                      child: Text('$n')),
-              ],
-            ));
-    if (count == null) return;
-    final prefs = await Store.getInstance();
-    final root = id.split('_p').first;
-    var last = 1;
-    for (final key in prefs.getKeys()) {
-      if (key.startsWith('doc_${root}_p')) {
-        last = math.max(last, int.tryParse(key.split('_p').last) ?? 1);
-      }
-    }
-    String raise(String text, int by) {
-      final found = RegExp(r'[0-9০-৯]+').allMatches(text).toList();
-      if (found.isEmpty) return text;
-      final m = found.last;
-      final old = m[0]!;
-      final bangla = old.codeUnitAt(0) > 127;
-      final value = int.tryParse(String.fromCharCodes([
-        for (final u in old.codeUnits) u > 127 ? u - 0x09E6 + 48 : u
-      ]));
-      if (value == null) return text;
-      var digits = '${value + by}'.padLeft(old.length, '0');
-      if (bangla) {
-        digits = String.fromCharCodes(
-            [for (final u in digits.codeUnits) u - 48 + 0x09E6]);
-      }
-      return text.replaceRange(m.start, m.end, digits);
-    }
-
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (var n = 1; n <= count; n++) {
-      await prefs.setString(
-          'doc_${root}_p${last + n}',
-          jsonEncode({
-            if (clear) 't': true,
-            'w': widget.width,
-            'h': widget.height,
-            'time': now,
-            's': [
-              for (final x in shapes)
-                (x.type == 'text' ? x.copy(text: raise(x.text, n)) : x)
-                    .toJson()
-            ],
-          }));
-    }
-    if (mounted) {
-      message(both('$count pages added. Open Pages to see them',
-          '$countটি পাতা যোগ হয়েছে। পাতার তালিকায় দেখুন'));
-    }
+    return next;
   }
 
   void toolSearch() {
@@ -7698,7 +7562,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (both('Background', 'পটভূমি'), backgroundSheet, false),
       (both('Resize design', 'মাপ বদল'), resizeSheet, false),
       (both('Version history', 'আগের ভার্সন'), versionSheet, false),
-      (both('Thumbnail series', 'থাম্বনেইল সিরিজ'), seriesDialog, false),
       (both('Export', 'বের করুন'), exportSheet, false),
     ];
     var query = '';
@@ -8403,14 +8266,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 saveAsTemplate();
                 return;
               }
-              if (v == 'create') {
-                createMenu();
-                return;
-              }
-              if (v == 'series') {
-                seriesDialog();
-                return;
-              }
               if (v == 'search') {
                 toolSearch();
                 return;
@@ -8463,10 +8318,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   'Save as template'),
               menuRow('versions', Icons.history, 'Version history'),
               menuRow('search', Icons.search, both('Find a tool', 'টুল খুঁজুন')),
-              menuRow('create', Icons.add_box,
-                  both('Quick create', 'ঝটপট তৈরি')),
-              menuRow('series', Icons.filter_none,
-                  both('Thumbnail series', 'থাম্বনেইল সিরিজ')),
               menuRow('fit', Icons.fit_screen,
                   'Fit screen (${(zoom * 100).round()}%)'),
             ],

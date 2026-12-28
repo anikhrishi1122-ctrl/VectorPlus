@@ -293,6 +293,11 @@ const _presets = [
       outline: 3,
       stroke: 0xFF3E0000,
       fx: TextFx(glow: 14, glowColor: 0xFFFF6D00)),
+  _Preset('Breaking', 0xFFFFFFFF, outline: 14, stroke: 0xFFD50000),
+  _Preset('Offer', 0xFFFFEA00, outline: 12, stroke: 0xFF111111),
+  _Preset('Vlog', 0xFF111111, outline: 12, stroke: 0xFFFFFFFF),
+  _Preset('Cool', 0xFF00E5FF, outline: 10, stroke: 0xFF1A237E),
+  _Preset('Gold', 0xFFFFD54F, outline: 8, stroke: 0xFF4E2A00),
 ];
 
 class TextFxPanel extends StatefulWidget {
