@@ -92,6 +92,13 @@ jobs:
               > android/app/src/main/res/drawable-anydpi-v26/app_icon.xml
           fi
 
+      - name: Let the app paste images
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</application>#<provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.provider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/provider_paths"/></provider></application>#' $MANIFEST
+          mkdir -p android/app/src/main/res/xml
+          echo '<paths xmlns:android="http://schemas.android.com/apk/res/android"><cache-path name="cache" path="."/></paths>' > android/app/src/main/res/xml/provider_paths.xml
+
       - name: Skip the Android lint check (it crashes the build)
         run: |
           echo 'allprojects { tasks.configureEach { if (name.startsWith("lint")) enabled = false } }' >> android/build.gradle.kts
