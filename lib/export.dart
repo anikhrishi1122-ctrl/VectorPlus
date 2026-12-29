@@ -1,4 +1,4 @@
-// EXPORT FILE V28
+// EXPORT FILE V29
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -770,8 +770,8 @@ Future<String> exportSvg(Doc d,
       final name = 's${gradient++}';
       out.write('<filter id="$name" filterUnits="userSpaceOnUse" '
           'x="${-d.w}" y="${-d.h}" width="${d.w * 3}" height="${d.h * 3}">'
-          '<feDropShadow dx="${s.shadow}" dy="${s.shadow}" '
-          'stdDeviation="${s.blur / 2}" flood-opacity="0.45"/></filter>'
+          '<feDropShadow dx="${s.shadowOffset.dx}" dy="${s.shadowOffset.dy}" '
+          'stdDeviation="${s.blur / 2}" flood-color="${_hex(s.shadowColor)}" flood-opacity="${s.shadowDark}"/></filter>'
           '<g filter="url(#$name)">');
     }
     out.write('<g opacity="${s.opacity}" '

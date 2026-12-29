@@ -1,4 +1,4 @@
-// LAB FILE V4: test tools (Low Poly, Fold, Edge Light, Auto Shade).
+// LAB FILE V5: Low Poly and Edge Light (main app); Fold, Auto Shade (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -6,18 +6,17 @@ part of 'editor.dart';
 extension LabTools on _CanvasScreenState {
   /// Added to the Draw menu.
   List<(IconData, String, VoidCallback, bool)> get labDraw => [
-        if (look.lab) (Icons.details, 'Low Poly', openLowPoly, false),
+        (Icons.details, 'Low Poly', openLowPoly, false),
       ];
 
   /// Added to the menu of a selection.
   List<(IconData, String, VoidCallback, bool)> get labItems => [
-        if (look.lab) ...[
-          if (picked.length == 1) ...[
-            (Icons.flip_to_front, 'Fold', openFold, false),
-            (Icons.flare, 'Edge Light', openEdgeLight, false),
-          ],
+        if (picked.length == 1) ...[
+          if (look.lab) (Icons.flip_to_front, 'Fold', openFold, false),
+          (Icons.flare, 'Edge Light', openEdgeLight, false),
+        ],
+        if (look.lab)
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
-        ]
       ];
 
   int get _newGroup =>
@@ -77,21 +76,65 @@ extension LabTools on _CanvasScreenState {
           'Edge Light শুধু সোজা ধারওয়ালা শেপে কাজ করে'));
     }
     final centre = s.box.center;
-    final next = await Navigator.push<List<Shape>>(
-        context,
-        MaterialPageRoute(
-            builder: (_) => EdgeLightScreen(
-                old,
-                i,
-                s,
-                [for (final p in corners) turn(p, centre, s.angle)],
-                s.group != 0 ? s.group : _newGroup,
-                Size(widget.width, widget.height),
-                clear)));
-    if (next == null || !mounted || !identical(old, shapes)) return;
-    final added = next.length - old.length;
-    change(next);
-    setState(() => picked = {for (var k = i; k <= i + added; k++) k});
+    final e = _EdgeLight(old, i, s,
+        [for (final p in corners) turn(p, centre, s.angle)],
+        s.group != 0 ? s.group : _newGroup);
+    setState(() => shapes = e.lit);
+    final keep = await showModalBottomSheet<bool>(
+        context: context,
+        barrierColor: Colors.transparent,
+        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+              void apply(VoidCallback set) {
+                redraw(set);
+                setState(() => shapes = e.lit);
+              }
+
+              Widget chip(String label, Set<int> which) => FilterChip(
+                  showCheckmark: false,
+                  label: Text(label),
+                  selected:
+                      which.isNotEmpty && e.sides.containsAll(which),
+                  onSelected: (on) => apply(() => on
+                      ? e.sides.addAll(which)
+                      : e.sides.removeAll(which)));
+
+              return SafeArea(
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Wrap(spacing: 6, children: [
+                          chip(both('Top', 'উপরে'), e.facing(const Offset(0, -1))),
+                          chip(both('Bottom', 'নিচে'), e.facing(const Offset(0, 1))),
+                          chip(both('Left', 'বামে'), e.facing(const Offset(-1, 0))),
+                          chip(both('Right', 'ডানে'), e.facing(const Offset(1, 0))),
+                          chip(both('All sides', 'চারদিক'),
+                              {for (var k = 0; k < corners.length; k++) k}),
+                          for (var k = 0; k < corners.length; k++)
+                            chip(both('Side ${k + 1}', 'ধার ${k + 1}'), {k}),
+                        ]),
+                        _labSlider(both('Width', 'চওড়া'), e.wide, 0.03, 0.6,
+                            (v) => apply(() => e.wide = v)),
+                        _labSlider(both('Brightness', 'উজ্জ্বলতা'), e.bright,
+                            0.1, 1, (v) => apply(() => e.bright = v)),
+                        _labSlider(both('Softness', 'নরম ভাব'), e.soft, 0.05, 1,
+                            (v) => apply(() => e.soft = v)),
+                        _labSlider(both('Whiteness', 'সাদা ভাব'), e.white, 0, 1,
+                            (v) => apply(() => e.white = v)),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: Text(both('Apply', 'রাখুন'))),
+                      ])));
+            }));
+    if (!mounted) return;
+    final added = e.lit.length - old.length;
+    setState(() {
+      if (keep == true && added > 0) {
+        commit(old);
+        picked = {for (var k = i; k <= i + added; k++) k};
+      } else {
+        shapes = old;
+      }
+    });
   }
 
   /// Light and dark shades for the picked shapes, from one side.
@@ -758,35 +801,25 @@ class _FoldScreenState extends State<FoldScreen> {
 }
 
 /// Tap a side of the shape; a soft light is laid along it.
-class EdgeLightScreen extends StatefulWidget {
-  const EdgeLightScreen(this.shapes, this.index, this.shape, this.corners,
-      this.group, this.page, this.clear,
-      {super.key});
+class _EdgeLight {
+  _EdgeLight(
+      this.shapes, this.index, this.shape, this.corners, this.group);
   final List<Shape> shapes;
   final int index, group;
   final Shape shape;
   final List<Offset> corners; // as seen on the page
-  final Size page;
-  final bool clear;
-
-  @override
-  State<EdgeLightScreen> createState() => _EdgeLightScreenState();
-}
-
-class _EdgeLightScreenState extends State<EdgeLightScreen> {
   late final Set<int> sides = {top};
   double wide = 0.15, bright = 0.85;
   double soft = 1, white = 0.5; // how gradual the fade, how white the light
-  double fit = 1;
 
-  Offset end(int k) => widget.corners[(k + 1) % widget.corners.length];
+  Offset end(int k) => corners[(k + 1) % corners.length];
 
   /// The side that lies highest on the page.
   int get top {
     var best = 0;
-    for (var k = 1; k < widget.corners.length; k++) {
-      if (widget.corners[k].dy + end(k).dy <
-          widget.corners[best].dy + end(best).dy) {
+    for (var k = 1; k < corners.length; k++) {
+      if (corners[k].dy + end(k).dy <
+          corners[best].dy + end(best).dy) {
         best = k;
       }
     }
@@ -796,35 +829,35 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
   /// Unit arrow from side [k] into the shape.
   Offset inward(int k) {
     var turning = 0.0;
-    for (var i = 0; i < widget.corners.length; i++) {
-      final p = widget.corners[i], q = end(i);
+    for (var i = 0; i < corners.length; i++) {
+      final p = corners[i], q = end(i);
       turning += p.dx * q.dy - q.dx * p.dy;
     }
-    final e = end(k) - widget.corners[k];
+    final e = end(k) - corners[k];
     final n = Offset(-e.dy, e.dx) / math.max(e.distance, 0.001);
     return turning >= 0 ? n : -n;
   }
 
   /// The strip of light along side [k].
   Shape? band(int k) {
-    final from = widget.corners[k], n = inward(k);
+    final from = corners[k], n = inward(k);
     double depth(Offset p) => (p - from).dx * n.dx + (p - from).dy * n.dy;
-    final reach = widget.corners.map(depth).reduce(math.max);
+    final reach = corners.map(depth).reduce(math.max);
     final width = reach * wide;
     final out = <Offset>[];
-    for (var i = 0; i < widget.corners.length; i++) {
-      final p = widget.corners[i], q = end(i);
+    for (var i = 0; i < corners.length; i++) {
+      final p = corners[i], q = end(i);
       final a = width - depth(p), b = width - depth(q);
       if (a >= 0) out.add(p);
       if (a * b < 0) out.add(Offset.lerp(p, q, a / (a - b))!);
     }
     if (out.length < 3 || width < 1) return null;
 
-    final j = widget.shape.toJson();
+    final j = shape.toJson();
     j['t'] = 'poly';
     j['z'] = true;
     j['p'] = [for (final p in out) ...[p.dx, p.dy]];
-    final picture = widget.shape.picture;
+    final picture = shape.picture;
     final strip = Shape.fromJson(
             j, {if (picture != null) picture.data: picture})
         .copy(angle: 0, radius: 0);
@@ -836,7 +869,7 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
     final last = (0.5 + (at + width) / length).clamp(first, 1.0);
     // less soft: the light stays full for longer before it fades
     final hold = first + (last - first) * (1 - soft);
-    final light = Color.lerp(widget.shape.color, Colors.white, white)!
+    final light = Color.lerp(shape.color, Colors.white, white)!
         .withValues(alpha: 1);
     final gone = light.withValues(alpha: 0);
     return strip.copy(
@@ -854,131 +887,21 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
         width: 0,
         shadow: 0,
         blur: 0,
-        opacity: bright * widget.shape.opacity,
+        opacity: bright * shape.opacity,
         name: 'Edge light',
-        group: widget.group);
+        group: group);
   }
 
-  List<Shape> get lit => [...widget.shapes]
-    ..[widget.index] = widget.shape.copy(group: widget.group)
-    ..insertAll(widget.index + 1, [
+  List<Shape> get lit => [...this.shapes]
+    ..[index] = shape.copy(group: group)
+    ..insertAll(index + 1, [
       for (final k in sides)
         if (band(k) case final strip?) strip
     ]);
 
-  void tap(Offset at) {
-    var found = -1;
-    var best = 40 / fit;
-    for (var k = 0; k < widget.corners.length; k++) {
-      final p = widget.corners[k], e = end(k) - p;
-      final t = (((at - p).dx * e.dx + (at - p).dy * e.dy) /
-              math.max(e.distanceSquared, 0.001))
-          .clamp(0.0, 1.0);
-      final far = (at - p - e * t).distance;
-      if (far < best) {
-        best = far;
-        found = k;
-      }
-    }
-    if (found < 0) return;
-    setState(() {
-      if (!sides.remove(found)) sides.add(found);
-    });
-  }
-
   /// The sides that face [way].
   Set<int> facing(Offset way) => {
-        for (var k = 0; k < widget.corners.length; k++)
+        for (var k = 0; k < corners.length; k++)
           if (-(inward(k).dx * way.dx + inward(k).dy * way.dy) > 0.38) k
       };
-
-  /// All the side buttons in one row, each the same width.
-  Widget get directions {
-    Widget chip(String label, bool on, ValueChanged<bool> pick) => Expanded(
-        child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: FilterChip(
-                showCheckmark: false,
-                padding: EdgeInsets.zero,
-                labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-                label: SizedBox(
-                    width: double.infinity,
-                    child: FittedBox(
-                        fit: BoxFit.scaleDown, child: Text(label))),
-                selected: on,
-                onSelected: pick)));
-    final all = Set<int>.from(
-        List.generate(widget.corners.length, (k) => k));
-    return Row(children: [
-      for (final (label, way) in [
-        (both('Top', 'উপরে'), const Offset(0, -1)),
-        (both('Bottom', 'নিচে'), const Offset(0, 1)),
-        (both('Left', 'বামে'), const Offset(-1, 0)),
-        (both('Right', 'ডানে'), const Offset(1, 0)),
-      ])
-        chip(
-            label,
-            facing(way).isNotEmpty && sides.containsAll(facing(way)),
-            (on) => setState(() => on
-                ? sides.addAll(facing(way))
-                : sides.removeAll(facing(way)))),
-      chip(
-          both('All sides', 'চারদিক'),
-          sides.containsAll(all),
-          (on) => setState(
-              () => on ? sides.addAll(all) : sides.removeAll(all))),
-    ]);
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Edge Light'), actions: [
-          IconButton(
-              onPressed: sides.isEmpty
-                  ? null
-                  : () => Navigator.pop(context, lit),
-              icon: const Icon(Icons.check)),
-        ]),
-        body: SafeArea(
-            child: Column(children: [
-          Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(both('Tap the side you want lit',
-                  'যে কিনারায় আলো চান, সেখানে চাপ দিন'))),
-          Expanded(
-              child: LayoutBuilder(builder: (context, box) {
-            fit = math.min(box.maxWidth / widget.page.width,
-                box.maxHeight / widget.page.height);
-            return Center(
-                child: FittedBox(
-                    child: GestureDetector(
-                        onTapUp: (d) => tap(d.localPosition),
-                        child: CustomPaint(
-                            size: widget.page,
-                            painter:
-                                _LabPainter(lit, widget.clear, (canvas) {
-                              // dots at the ends of the chosen sides
-                              for (final k in sides) {
-                                for (final p in [widget.corners[k], end(k)]) {
-                                  canvas.drawCircle(p, 6 / fit,
-                                      Paint()..color = look.accent);
-                                }
-                              }
-                            })))));
-          })),
-          Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Column(children: [
-                directions,
-                _labSlider(both('Width', 'চওড়া'), wide, 0.03, 0.6,
-                    (v) => setState(() => wide = v)),
-                _labSlider(both('Brightness', 'উজ্জ্বলতা'), bright, 0.1, 1,
-                    (v) => setState(() => bright = v)),
-                _labSlider(both('Softness', 'নরম ভাব'), soft, 0.05, 1,
-                    (v) => setState(() => soft = v)),
-                _labSlider(both('Whiteness', 'সাদা ভাব'), white, 0, 1,
-                    (v) => setState(() => white = v)),
-              ])),
-        ])),
-      );
 }

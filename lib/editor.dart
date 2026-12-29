@@ -1,4 +1,4 @@
-// EDITOR FILE V67
+// EDITOR FILE V68
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -196,6 +196,9 @@ class Shape {
       this.italic = false,
       this.shadow = 0,
       this.blur = 0,
+      this.shadowAngle = 45,
+      this.shadowDark = 0.45,
+      this.shadowColor = const Color(0xFF000000),
       this.blurStyle = 0,
       this.blurAmount = 40,
       this.outline = 0,
@@ -343,6 +346,11 @@ class Shape {
   final double shadow, blur; // shadow distance and softness
 
   bool get hasShadow => shadow > 0 || blur > 0;
+  final double shadowAngle, shadowDark; // degrees, and 0..1
+  final Color shadowColor;
+  Color get shadowInk => shadowColor.withValues(alpha: shadowDark);
+  Offset get shadowOffset =>
+      Offset.fromDirection(shadowAngle * math.pi / 180, shadow * math.sqrt2);
   final int blurStyle; // index in blurKinds, 0 = sharp
   final double blurAmount; // 1..100
   final Picture? picture; // only for type 'image'
@@ -382,6 +390,9 @@ class Shape {
           bool? italic,
           double? shadow,
           double? blur,
+          double? shadowAngle,
+          double? shadowDark,
+          Color? shadowColor,
           int? blurStyle,
           double? blurAmount,
           double? outline,
@@ -474,6 +485,9 @@ class Shape {
           italic: italic ?? this.italic,
           shadow: shadow ?? this.shadow,
           blur: blur ?? this.blur,
+          shadowAngle: shadowAngle ?? this.shadowAngle,
+          shadowDark: shadowDark ?? this.shadowDark,
+          shadowColor: shadowColor ?? this.shadowColor,
           blurStyle: blurStyle ?? this.blurStyle,
           blurAmount: blurAmount ?? this.blurAmount,
           outline: outline ?? this.outline,
@@ -912,6 +926,10 @@ class Shape {
         'i': italic,
         'sh': shadow,
         'bl': blur,
+        if (shadowAngle != 45) 'sha': shadowAngle,
+        if (shadowDark != 0.45) 'shd': shadowDark,
+        if (shadowColor.toARGB32() != 0xFF000000)
+          'shc': shadowColor.toARGB32(),
         if (blurStyle != 0) ...{'bs': blurStyle, 'ba': blurAmount},
         'ol': outline,
         if (fx.active) 'fx': fx.toJson(),
@@ -994,6 +1012,9 @@ class Shape {
       italic: j['i'] ?? false,
       shadow: (j['sh'] as num?)?.toDouble() ?? 0,
       blur: (j['bl'] as num?)?.toDouble() ?? 0,
+      shadowAngle: (j['sha'] as num?)?.toDouble() ?? 45,
+      shadowDark: (j['shd'] as num?)?.toDouble() ?? 0.45,
+      shadowColor: Color(j['shc'] ?? 0xFF000000),
       blurStyle: j['bs'] ?? 0,
       blurAmount: (j['ba'] as num?)?.toDouble() ?? 40,
       outline: (j['ol'] as num?)?.toDouble() ?? 0,
@@ -1567,7 +1588,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final flat = x.copy(angle: 0, group: 0);
     final r = flat.box.inflate(x.width +
         x.outline +
-        x.shadow +
+        x.shadow * 1.42 +
         x.blur * 2 +
         x.fx.spread +
         x.size * 0.12);
@@ -4407,7 +4428,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     // room for borders, shadows and glow
     Rect reach(Shape x) => x.visual.inflate(x.width +
         x.outline +
-        x.shadow +
+        x.shadow * 1.42 +
         x.blur * 2 +
         x.fx.spread +
         (x.type == 'text' ? x.size * 0.2 : 2) +
@@ -5742,6 +5763,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
           opacity: from.opacity,
           shadow: from.shadow,
           blur: from.blur,
+          shadowAngle: from.shadowAngle,
+          shadowDark: from.shadowDark,
+          shadowColor: from.shadowColor,
           blend: from.blend,
           dash: from.dash,
           join: from.join);
@@ -7112,13 +7136,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
 
       Widget slider(String label, double value,
-              ValueChanged<double> onChanged) =>
+              ValueChanged<double> onChanged, [double max = 80]) =>
           Row(children: [
             SizedBox(width: 72, child: Text(label)),
             Expanded(
                 child: Slider(
-                    max: 80,
-                    value: value.clamp(0, 80).toDouble(),
+                    max: max,
+                    value: value.clamp(0, max).toDouble(),
                     onChanged: onChanged)),
           ]);
 
@@ -7134,6 +7158,28 @@ class _CanvasScreenState extends State<CanvasScreen> {
           slider('Distance', s.shadow,
               (v) => apply((x) => x.copy(shadow: v))),
           slider('Soft', s.blur, (v) => apply((x) => x.copy(blur: v))),
+          slider(both('Direction', 'দিক'), s.shadowAngle,
+              (v) => apply((x) => x.copy(shadowAngle: v)), 360),
+          slider(both('Darkness', 'গাঢ়'), s.shadowDark,
+              (v) => apply((x) => x.copy(shadowDark: v)), 1),
+          Wrap(spacing: 10, children: [
+            for (final colour in <Color>[
+              const Color(0xFF000000),
+              const Color(0xFF64748B),
+              const Color(0xFFFFFFFF),
+              const Color(0xFFDC2626),
+              const Color(0xFF2563EB),
+              s.color.withValues(alpha: 1),
+            ])
+              GestureDetector(
+                  onTap: () =>
+                      apply((x) => x.copy(shadowColor: colour)),
+                  child: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: Colors.grey,
+                      child: CircleAvatar(
+                          radius: 14, backgroundColor: colour))),
+          ]),
         ],
       );
     });
@@ -9946,10 +9992,10 @@ class ArtPainter extends CustomPainter {
         null,
         Paint()
           ..colorFilter =
-              const ColorFilter.mode(Color(0x73000000), BlendMode.srcIn)
+              ColorFilter.mode(s.shadowInk, BlendMode.srcIn)
           ..imageFilter = ui.ImageFilter.blur(
               sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
-    canvas.translate(s.shadow, s.shadow);
+    canvas.translate(s.shadowOffset.dx, s.shadowOffset.dy);
     drawShape(canvas, s);
     canvas.restore();
     canvas.restore();

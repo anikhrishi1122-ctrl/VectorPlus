@@ -1,4 +1,4 @@
-// PDF FILE V8: PDF and EPS made of real curves, in RGB or CMYK.
+// PDF FILE V9: PDF and EPS made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:convert';
 import 'dart:io' show zlib;
@@ -257,10 +257,10 @@ Future<void> _picture(_Pdf pdf, Shape s, {bool shadowOnly = false}) async {
         null,
         Paint()
           ..colorFilter =
-              const ColorFilter.mode(Color(0x73000000), BlendMode.srcIn)
+              ColorFilter.mode(s.shadowInk, BlendMode.srcIn)
           ..imageFilter = ui.ImageFilter.blur(
               sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal));
-    canvas.translate(s.shadow, s.shadow);
+    canvas.translate(s.shadowOffset.dx, s.shadowOffset.dy);
     painter.drawShape(canvas, s.copy(blend: 0));
     canvas.restore();
   } else if (s.frosted) {
