@@ -151,6 +151,17 @@ jobs:
                    '<data android:scheme="content"/>'
                    + ''.join('<data android:mimeType="%s"/>' % t for t in types)
                    + '</intent-filter>')
+          # .vplus is a kind of file the phone does not know, so it is found by
+          # its name: with whatever type the file manager gives, or with none
+          names = ['.*\\\\.vplus', '.*\\\\..*\\\\.vplus', '.*\\\\..*\\\\..*\\\\.vplus']
+          paths = ''.join('<data android:pathPattern="%s"/>' % n for n in names)
+          paths += '<data android:pathSuffix=".vplus"/>'
+          for kind in ['<data android:mimeType="*/*"/>', '']:
+              extra += ('<intent-filter>'
+                        '<action android:name="android.intent.action.VIEW"/>'
+                        '<category android:name="android.intent.category.DEFAULT"/>'
+                        '<data android:scheme="content"/><data android:host="*"/>'
+                        + kind + paths + '</intent-filter>')
           assert text.count('</activity>') == 1 and 'android:launchMode="singleTop"' in text
           text = text.replace('</activity>', extra + '</activity>')
           # one copy of the app only, so two windows never save over each other
