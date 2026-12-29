@@ -1,4 +1,4 @@
-// LAB FILE V3: test tools (Low Poly, Fold, Edge Light, Auto Shade).
+// LAB FILE V4: test tools (Low Poly, Fold, Edge Light, Auto Shade).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -776,6 +776,7 @@ class EdgeLightScreen extends StatefulWidget {
 class _EdgeLightScreenState extends State<EdgeLightScreen> {
   late final Set<int> sides = {top};
   double wide = 0.15, bright = 0.85;
+  double soft = 1, white = 0.5; // how gradual the fade, how white the light
   double fit = 1;
 
   Offset end(int k) => widget.corners[(k + 1) % widget.corners.length];
@@ -833,7 +834,9 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
     final at = (from - r.center).dx * n.dx + (from - r.center).dy * n.dy;
     final first = (0.5 + at / length).clamp(0.0, 1.0);
     final last = (0.5 + (at + width) / length).clamp(first, 1.0);
-    final light = Color.lerp(widget.shape.color, Colors.white, 0.5)!
+    // less soft: the light stays full for longer before it fades
+    final hold = first + (last - first) * (1 - soft);
+    final light = Color.lerp(widget.shape.color, Colors.white, white)!
         .withValues(alpha: 1);
     final gone = light.withValues(alpha: 0);
     return strip.copy(
@@ -842,6 +845,7 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
         stops: [
           first,
           light.toARGB32().toDouble(),
+          if (soft < 0.999) ...[hold, light.toARGB32().toDouble()],
           last,
           gone.toARGB32().toDouble()
         ],
@@ -888,25 +892,43 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
           if (-(inward(k).dx * way.dx + inward(k).dy * way.dy) > 0.38) k
       };
 
-  Widget get directions => Wrap(spacing: 8, children: [
-        for (final (label, way) in [
-          (both('Top', 'উপরে'), const Offset(0, -1)),
-          (both('Bottom', 'নিচে'), const Offset(0, 1)),
-          (both('Left', 'বামে'), const Offset(-1, 0)),
-          (both('Right', 'ডানে'), const Offset(1, 0)),
-        ])
-          FilterChip(
-              label: Text(label),
-              selected:
-                  facing(way).isNotEmpty && sides.containsAll(facing(way)),
-              onSelected: (on) => setState(() => on
-                  ? sides.addAll(facing(way))
-                  : sides.removeAll(facing(way)))),
-        ActionChip(
-            label: Text(both('All sides', 'চারদিক')),
-            onPressed: () => setState(() => sides.addAll(
-                List.generate(widget.corners.length, (k) => k)))),
-      ]);
+  /// All the side buttons in one row, each the same width.
+  Widget get directions {
+    Widget chip(String label, bool on, ValueChanged<bool> pick) => Expanded(
+        child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: FilterChip(
+                showCheckmark: false,
+                padding: EdgeInsets.zero,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                label: SizedBox(
+                    width: double.infinity,
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown, child: Text(label))),
+                selected: on,
+                onSelected: pick)));
+    final all = Set<int>.from(
+        List.generate(widget.corners.length, (k) => k));
+    return Row(children: [
+      for (final (label, way) in [
+        (both('Top', 'উপরে'), const Offset(0, -1)),
+        (both('Bottom', 'নিচে'), const Offset(0, 1)),
+        (both('Left', 'বামে'), const Offset(-1, 0)),
+        (both('Right', 'ডানে'), const Offset(1, 0)),
+      ])
+        chip(
+            label,
+            facing(way).isNotEmpty && sides.containsAll(facing(way)),
+            (on) => setState(() => on
+                ? sides.addAll(facing(way))
+                : sides.removeAll(facing(way)))),
+      chip(
+          both('All sides', 'চারদিক'),
+          sides.containsAll(all),
+          (on) => setState(
+              () => on ? sides.addAll(all) : sides.removeAll(all))),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -952,6 +974,10 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
                     (v) => setState(() => wide = v)),
                 _labSlider(both('Brightness', 'উজ্জ্বলতা'), bright, 0.1, 1,
                     (v) => setState(() => bright = v)),
+                _labSlider(both('Softness', 'নরম ভাব'), soft, 0.05, 1,
+                    (v) => setState(() => soft = v)),
+                _labSlider(both('Whiteness', 'সাদা ভাব'), white, 0, 1,
+                    (v) => setState(() => white = v)),
               ])),
         ])),
       );

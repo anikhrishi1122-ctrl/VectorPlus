@@ -1,4 +1,4 @@
-// EDITOR FILE V66
+// EDITOR FILE V67
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -6437,13 +6437,32 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ? (s?.stroke ?? stroke)
           : (s?.color ?? fill);
 
+      // Fill: how see-through the whole shape is. Border: only the border.
+      Widget opacitySlider() => part == 0
+          ? _slider('Opacity', s?.opacity ?? opacity, 0, 1,
+              (v) => apply(() => opacity = v, (x) => x.copy(opacity: v)))
+          : _slider(
+              'Opacity',
+              (s?.stroke ?? stroke).a,
+              0,
+              1,
+              (v) => apply(
+                  () => stroke = stroke.withValues(alpha: v),
+                  (x) => x.copy(
+                      stroke: x.stroke.withValues(alpha: v),
+                      width: x.width == 0 && v > 0
+                          ? math.max(6, lineWidth)
+                          : x.width)));
+
       // ready colours first, then the suggested ones, then the colour box
       List<Widget> solid() => [
             swatches(paint, dropper: () {
               setState(() => picking = part);
               Navigator.pop(c);
             }),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
+            opacitySlider(),
+            const SizedBox(height: 6),
             Palette(colour, paint),
             ExpansionTile(
                 title: Text(tr('Ready palettes'),
@@ -6507,6 +6526,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                             colors: [Color(g[0]), Color(g[1])]))),
               ),
           ]),
+          opacitySlider(),
           Row(children: [
             Expanded(
               child: Wrap(spacing: 6, children: [
@@ -6683,9 +6703,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
             }),
           const SizedBox(height: 10),
           ...(part == 1 ? (tab == 0 ? solid() : options()) : (tab == 0 || lineOnly ? solid() : gradient())),
-          if (part == 0)
-            _slider('Opacity', s?.opacity ?? opacity, 0, 1,
-                (v) => apply(() => opacity = v, (x) => x.copy(opacity: v))),
         ],
       );
     });

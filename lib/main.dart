@@ -1,4 +1,4 @@
-// VERSION 51
+// VERSION 52
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -1203,12 +1203,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 look.proof,
                 (v) => keep(() => look.proof = v)),
             toggle(
-                Icons.science_outlined,
-                both('Test tools (Low Poly, Fold, Shade)',
-                    'পরীক্ষামূলক টুল (Low Poly, Fold, Shade)'),
-                look.lab,
-                (v) => keep(() => look.lab = v)),
-            toggle(
                 Icons.crop_free,
                 both('Show items outside artboard',
                     'আর্টবোর্ডের বাইরেও দেখান'),
@@ -1256,6 +1250,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 colour: Colors.redAccent, onTap: () => deleteAll(context)),
           ]),
           section(both('HELP', 'সাহায্য'), [
+            toggle(Icons.science_outlined, 'Test lab', look.lab,
+                (v) => keep(() => look.lab = v)),
             row(Icons.help_outline, both('Show guide', 'গাইড দেখুন'),
                 onTap: () => showGuide(context)),
             row(Icons.info_outline, 'VectorPlus',
