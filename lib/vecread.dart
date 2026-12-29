@@ -1,10 +1,10 @@
-// VECREAD FILE V3: reads the drawing out of PDF, AI and EPS files.
+// VECREAD FILE V4: reads the drawing out of PDF, AI and EPS files.
 // Paths, colours and letters (as curves) are read. Photos are only counted.
 import 'dart:convert';
 import 'dart:io' show zlib;
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Rect;
 import 'fontfile.dart' show Ring;
 import 'pdffont.dart';
 
@@ -31,6 +31,12 @@ class Drawing {
   /// [texts]: letters that could not be read; [letters]: text was read.
   int texts = 0, pictures = 0;
   bool letters = false;
+
+  /// The artboard, in the same space as [paths] (points).
+  Rect? page;
+
+  /// The file counts one point as one screen pixel (not a print size).
+  bool pixels = false;
 }
 
 bool looksLikeVector(Uint8List b) {
@@ -43,6 +49,13 @@ bool looksLikeVector(Uint8List b) {
 
 /// Throws a [FormatException] with the reason when it cannot be read.
 Drawing readVector(Uint8List bytes) {
+  final drawing = _read(bytes);
+  drawing.pixels =
+      RegExp(r'stDim:unit(>|=")Pixels').hasMatch(latin1.decode(bytes));
+  return drawing;
+}
+
+Drawing _read(Uint8List bytes) {
   final head =
       latin1.decode(bytes.sublist(0, math.min(1024, bytes.length)));
   if (head.contains('%PDF-')) return _Pdf(bytes).read();
@@ -748,6 +761,13 @@ class _Pdf {
     if (turn == 90) pen.g.m = _times([0, 1, -1, 0, h, 0], pen.g.m);
     if (turn == 180) pen.g.m = _times([-1, 0, 0, -1, w, h], pen.g.m);
     if (turn == 270) pen.g.m = _times([0, -1, 1, 0, 0, w], pen.g.m);
+    // the artboard is the "trim box"; bleed lies outside it
+    var t = nums(page['TrimBox']);
+    if (t.length != 4) t = b;
+    Offset put(double x, double y) => Offset(
+        pen.g.m[0] * x + pen.g.m[2] * y + pen.g.m[4],
+        pen.g.m[1] * x + pen.g.m[3] * y + pen.g.m[5]);
+    out.page = Rect.fromPoints(put(t[0], t[1]), put(t[2], t[3]));
     final c = get(page['Contents']);
     final all = StringBuffer();
     for (final part in c is List ? c : [c]) {
@@ -1156,6 +1176,13 @@ Drawing _eps(String text) {
   final out = Drawing();
   final pen = _Pen(out);
   pen.g.m = [1, 0, 0, -1, 0, 0];
+  final bounds = RegExp(r'%%(?:HiRes)?BoundingBox:[ \t]*'
+          r'(-?[\d.]+)[ \t]+(-?[\d.]+)[ \t]+(-?[\d.]+)[ \t]+(-?[\d.]+)')
+      .firstMatch(text);
+  if (bounds != null) {
+    final v = [for (var i = 1; i <= 4; i++) double.parse(bounds[i]!)];
+    out.page = Rect.fromLTRB(v[0], -v[3], v[2], -v[1]);
+  }
   // Illustrator files keep their drawing after the set-up parts
   if (text.contains('Adobe Illustrator')) {
     var setup = text.indexOf('%%EndPageSetup');

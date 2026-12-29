@@ -1,4 +1,4 @@
-// EDITOR FILE V57
+// EDITOR FILE V58
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -5213,7 +5213,26 @@ class _CanvasScreenState extends State<CanvasScreen> {
     sheet((c, _) => ListView(
           shrinkWrap: true,
           children: [
+            ListTile(
+              leading: const Icon(Icons.zoom_out_map),
+              title: Text(both('Resize the logo', 'লোগো ছোট-বড় করুন')),
+              subtitle: Text(both('On this page; chosen layers, or all',
+                  'এই পেজেই; বাছাই করা layer, নাহলে সব')),
+              onTap: () {
+                Navigator.pop(c);
+                resizeLogo();
+              },
+            ),
+            const Divider(),
             ListTile(title: Text(both('A copy will be made in the new size', 'নতুন মাপে একটি কপি হবে'))),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(both('Own size', 'নিজের মাপ')),
+              onTap: () {
+                Navigator.pop(c);
+                ownSize();
+              },
+            ),
             for (final (name, w, h) in readySizes)
               ListTile(
                 leading: const Icon(Icons.aspect_ratio),
@@ -5507,7 +5526,137 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void traceDesign() => designTrace(context, (note) {
         if (mounted) message(note);
-      });
+      }, addTraced);
+
+  /// A traced picture lands on this page: filling an empty one, a little
+  /// smaller when there is work on it already.
+  void addTraced(List<Shape> made, double w, double h) {
+    if (!mounted) return;
+    final empty = shapes.every((s) => s.locked);
+    final k = math.min(widget.width / w, widget.height / h) *
+        (empty ? 1.0 : 0.8);
+    final from = Offset(w / 2, h / 2);
+    final to = Offset(widget.width / 2, widget.height / 2);
+    final group = newGroup();
+    final first = shapes.length;
+    change([
+      ...shapes,
+      for (final s in made) scaled(s, k, from, to).copy(group: group)
+    ]);
+    setState(() {
+      tool = 'select';
+      picked = {
+        for (var i = first; i < shapes.length; i++)
+          if (!shapes[i].hidden) i
+      };
+    });
+    message(both('Traced picture added here', 'ট্রেস করা ছবি এই প্রজেক্টে এসেছে'));
+  }
+
+  /// The layers a logo resize works on: the chosen ones, or else everything
+  /// except the background and locked things.
+  List<int> get resizable {
+    final from = picked.isNotEmpty
+        ? picked
+        : {for (var i = 0; i < shapes.length; i++) i};
+    return [
+      for (final i in from)
+        if (!shapes[i].locked && shapes[i].name != 'Background') i
+    ];
+  }
+
+  /// Makes the logo itself bigger or smaller around its own middle.
+  Future<void> resizeLogo() async {
+    final list = resizable;
+    if (list.isEmpty) {
+      message(both('Nothing to resize', 'ছোট-বড় করার মতো কিছু নেই'));
+      return;
+    }
+    var percent = 100.0;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setBox) => AlertDialog(
+          title: Text(both('Logo size', 'লোগোর মাপ')),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('${percent.round()}%'),
+            Slider(
+                min: 10,
+                max: 300,
+                divisions: 58,
+                value: percent,
+                onChanged: (v) => setBox(() => percent = v)),
+            Wrap(spacing: 8, children: [
+              for (final n in const [50.0, 75.0, 125.0, 150.0, 200.0])
+                ActionChip(
+                    label: Text('${n.round()}%'),
+                    onPressed: () => setBox(() => percent = n)),
+            ]),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: Text(tr('Cancel'))),
+            TextButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(tr('OK'))),
+          ],
+        ),
+      ),
+    );
+    if (yes != true || !mounted || percent == 100) return;
+    var all = shapes[list.first].visual;
+    for (final i in list) {
+      all = all.expandToInclude(shapes[i].visual);
+    }
+    final next = [...shapes];
+    for (final i in list) {
+      next[i] = scaled(next[i], percent / 100, all.center, all.center);
+    }
+    change(next);
+  }
+
+  /// A width and height typed by hand.
+  Future<void> ownSize() async {
+    var w = unitNumber(widget.width), h = unitNumber(widget.height);
+    Widget box(String label, String start, ValueChanged<String> set) =>
+        TextFormField(
+          initialValue: start,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration:
+              InputDecoration(labelText: label, suffixText: unitName),
+          onChanged: set,
+        );
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        scrollable: true,
+        title: Text(both('Own size', 'নিজের মাপ')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          box(both('Width', 'প্রস্থ'), w, (v) => w = v),
+          box(both('Height', 'উচ্চতা'), h, (v) => h = v),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(tr('Cancel'))),
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(tr('OK'))),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    double? px(String t) {
+      final v = double.tryParse(t.trim());
+      return v == null || v <= 0
+          ? null
+          : (v * unitSize).roundToDouble().clamp(16.0, 16000.0);
+    }
+
+    final wide = px(w), tall = px(h);
+    if (wide != null && tall != null) await resizeTo(wide, tall);
+  }
 
   void combineMenu() {
     final n = picked.length;

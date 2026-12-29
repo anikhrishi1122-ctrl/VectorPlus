@@ -1,4 +1,5 @@
-// Design trace (test feature): a flat picture becomes shapes in a new project.
+// Design trace (test feature): a flat picture becomes shapes in the open
+// project.
 // To remove: delete this file, its import and the 'dtrace' lines in editor.dart.
 import 'dart:convert';
 import 'dart:math' as math;
@@ -9,11 +10,13 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'editor.dart';
 import 'lang.dart';
-import 'store.dart';
 
-/// Picks a picture, traces it and saves the result as a new project.
+/// Picks a picture, traces it and hands the shapes to [add], together with
+/// the size of the picture they were made for.
 Future<void> designTrace(
-    BuildContext context, void Function(String) message) async {
+    BuildContext context,
+    void Function(String) message,
+    void Function(List<Shape> made, double width, double height) add) async {
   final count = await showDialog<int>(
       context: context,
       builder: (c) => SimpleDialog(
@@ -69,18 +72,7 @@ Future<void> designTrace(
             breaks: t.breaks),
     ];
 
-    final prefs = await Store.getInstance();
-    final now = DateTime.now().millisecondsSinceEpoch;
-    await prefs.setString(
-        'doc_$now',
-        jsonEncode({
-          'w': width,
-          'h': height,
-          'time': now,
-          's': [for (final s in made) s.toJson()],
-        }));
-    message(both('New project made. Go back to the first screen',
-        'নতুন প্রজেক্ট তৈরি হয়েছে। প্রথম পাতায় ফিরে দেখুন'));
+    add(made, width, height);
   } catch (_) {
     message(both('Could not trace this picture', 'ছবিটি ট্রেস করা গেল না'));
   }

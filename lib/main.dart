@@ -5,6 +5,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'store.dart';
+import 'svg.dart';
+import 'vecread.dart' show looksLikeVector;
 import 'backup.dart';
 import 'brand.dart';
 import 'editor.dart';
@@ -232,7 +234,12 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final file = await openFile();
       if (file == null) return;
-      final text = utf8.decode(await file.readAsBytes());
+      final bytes = await file.readAsBytes();
+      if (looksLikeVector(bytes)) {
+        await openVectorFile(file.name, bytes);
+        return;
+      }
+      final text = utf8.decode(bytes);
       final prefs = await Store.getInstance();
       final items = unpackProject(text, prefs.getKeys(),
           DateTime.now().millisecondsSinceEpoch, Shape.fromJson);
@@ -241,6 +248,37 @@ class _HomeScreenState extends State<HomeScreen> {
       say('Project imported');
     } catch (_) {
       say('Not a project file. For a full backup use Settings > Restore');
+    }
+  }
+
+  /// An AI, PDF or EPS file becomes a design of its own, artboard size kept.
+  Future<void> openVectorFile(String file, Uint8List bytes) async {
+    try {
+      final (w, h, made) = openArtboard(bytes);
+      if (made.isEmpty) {
+        say(importNote.isEmpty ? 'No shapes found in this file' : importNote);
+        return;
+      }
+      // one group: one row in Layers, opened with its arrow
+      final shapes = [for (final s in made) s.copy(group: 1)];
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final prefs = await Store.getInstance();
+      await prefs.setString(
+          'doc_$now',
+          jsonEncode({
+            'w': w,
+            'h': h,
+            'time': now,
+            's': [for (final s in shapes) s.toJson()],
+          }));
+      final name = file.replaceFirst(RegExp(r'\.[^.]*$'), '');
+      if (name.isNotEmpty) await prefs.setString('name_$now', name);
+      await refresh();
+      if (!mounted) return;
+      if (importNote.isNotEmpty) say(importNote);
+      await openCanvas(w, h, Doc('$now', w, h, now, shapes));
+    } catch (_) {
+      say(both('This file could not be opened', 'এই ফাইলটি খোলা গেল না'));
     }
   }
 

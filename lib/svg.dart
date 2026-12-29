@@ -1,4 +1,4 @@
-// SVG FILE V2: bring an SVG drawing in as editable shapes, text and gradients
+// SVG FILE V3: bring an SVG drawing in as editable shapes, text and gradients
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -417,9 +417,48 @@ Map<String, String> _css(String? text) => {
 /// What could not be brought in with the last file.
 String importNote = '';
 
+/// An AI, PDF or EPS file as a whole new design: the page has the size of the
+/// file's artboard and everything stands where it stood there.
+(double, double, List<Shape>) openArtboard(Uint8List bytes) {
+  importNote = '';
+  final drawing = readVector(bytes);
+  final page = drawing.page;
+  if (page == null || page.width <= 0 || page.height <= 0) {
+    throw const FormatException('no page');
+  }
+  // the app counts 300 pixels to an inch, these files 72 points
+  var k = drawing.pixels ? 1.0 : 300 / 72;
+  k = math.min(k, 16000 / page.longestSide);
+  final width = math.max(16.0, (page.width * k).roundToDouble());
+  final height = math.max(16.0, (page.height * k).roundToDouble());
+  return (width, height, _shapes(drawing, k, -page.topLeft * k));
+}
+
 /// PDF, AI and EPS drawings become Pen shapes with their real curves.
 List<Shape> _fromVector(Uint8List bytes, double width, double height) {
   final drawing = readVector(bytes);
+  final points = [
+    for (final p in drawing.paths)
+      for (final s in p.subs) ...[s.start, for (final c in s.curves) ...c]
+  ];
+  var all = Rect.zero;
+  if (points.isNotEmpty) {
+    all = Rect.fromPoints(points.first, points.first);
+    for (final p in points) {
+      all = Rect.fromLTRB(math.min(all.left, p.dx), math.min(all.top, p.dy),
+          math.max(all.right, p.dx), math.max(all.bottom, p.dy));
+    }
+  }
+  if (all.longestSide <= 0) {
+    _shapes(drawing, 1, Offset.zero); // still says what was left out
+    return [];
+  }
+  final k = math.min(width, height) * 0.8 / all.longestSide;
+  return _shapes(drawing, k, Offset(width / 2, height / 2) - all.center * k);
+}
+
+/// The paths of a drawing, made [k] times bigger and moved by [move].
+List<Shape> _shapes(Drawing drawing, double k, Offset move) {
   final lost = [
     if (drawing.texts > 0)
       both('some text (its font could not be read)',
@@ -432,19 +471,6 @@ List<Shape> _fromVector(Uint8List bytes, double width, double height) {
     importNote = both('Text came in as shapes, with the same look',
         'লেখা একই চেহারায় shape হয়ে এসেছে');
   }
-  final points = [
-    for (final p in drawing.paths)
-      for (final s in p.subs) ...[s.start, for (final c in s.curves) ...c]
-  ];
-  if (points.isEmpty) return [];
-  var all = Rect.fromPoints(points.first, points.first);
-  for (final p in points) {
-    all = Rect.fromLTRB(math.min(all.left, p.dx), math.min(all.top, p.dy),
-        math.max(all.right, p.dx), math.max(all.bottom, p.dy));
-  }
-  if (all.longestSide <= 0) return [];
-  final k = math.min(width, height) * 0.8 / all.longestSide;
-  final move = Offset(width / 2, height / 2) - all.center * k;
   Offset at(Offset p) => p * k + move;
 
   /// Anchor, handle in, handle out for every point of one subpath.
