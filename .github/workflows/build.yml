@@ -73,6 +73,91 @@ jobs:
       - name: Create Android folder
         run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
 
+      # VectorPlus shows up in "Open with" and receives the chosen file
+      - name: Open files with VectorPlus
+        run: |
+          cat > android/app/src/main/kotlin/com/vectorplus/vector_plus/MainActivity.kt <<'EOF'
+          package com.vectorplus.vector_plus
+
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.OpenableColumns
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {
+              private var channel: MethodChannel? = null
+              private var waiting: Uri? = null
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  // not again when the app is brought back from Recents
+                  val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
+                  if (savedInstanceState == null && old == 0) waiting = intent.data
+                  super.onCreate(savedInstanceState)
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  val uri = intent.data ?: return
+                  waiting = uri
+                  channel?.invokeMethod("arrived", null)
+              }
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vectorplus/open")
+                  channel?.setMethodCallHandler { call, result ->
+                      if (call.method != "take") {
+                          result.notImplemented()
+                      } else {
+                          val uri = waiting
+                          waiting = null
+                          if (uri == null) result.success(null) else read(uri, result)
+                      }
+                  }
+              }
+
+              private fun read(uri: Uri, result: MethodChannel.Result) {
+                  Thread {
+                      try {
+                          var name = uri.lastPathSegment ?: "file"
+                          if (uri.scheme == "content") {
+                              contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                  if (it.moveToFirst()) name = it.getString(0) ?: name
+                              }
+                          }
+                          val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                          runOnUiThread { result.success(mapOf("name" to name, "bytes" to bytes)) }
+                      } catch (e: Throwable) {
+                          runOnUiThread { result.error("open", e.toString(), null) }
+                      }
+                  }.start()
+              }
+          }
+          EOF
+          python3 - <<'EOF'
+          path = 'android/app/src/main/AndroidManifest.xml'
+          text = open(path).read()
+          types = ['application/pdf', 'application/postscript', 'application/illustrator',
+                   'application/vnd.adobe.illustrator', 'application/eps', 'application/x-eps',
+                   'image/x-eps', 'image/svg+xml', 'application/json', 'image/png',
+                   'image/jpeg', 'application/octet-stream']
+          extra = ('<meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>'
+                   '<intent-filter>'
+                   '<action android:name="android.intent.action.VIEW"/>'
+                   '<category android:name="android.intent.category.DEFAULT"/>'
+                   '<data android:scheme="content"/>'
+                   + ''.join('<data android:mimeType="%s"/>' % t for t in types)
+                   + '</intent-filter>')
+          assert text.count('</activity>') == 1 and 'android:launchMode="singleTop"' in text
+          text = text.replace('</activity>', extra + '</activity>')
+          # one copy of the app only, so two windows never save over each other
+          text = text.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')
+          open(path, 'w').write(text)
+          EOF
+
       - name: Set app name and icon
         run: |
           MANIFEST=android/app/src/main/AndroidManifest.xml
