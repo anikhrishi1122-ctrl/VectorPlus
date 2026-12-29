@@ -1,14 +1,18 @@
-// PDF FILE V6: PDF and EPS made of real curves, in RGB or CMYK.
+// PDF FILE V7: PDF and EPS made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
+import 'dart:convert';
 import 'dart:io' show zlib;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'blur.dart';
 import 'cmyk.dart';
 import 'combo.dart';
 import 'editor.dart';
+import 'export.dart' show fontFiles;
+import 'fontfile.dart';
 import 'outline.dart';
 import 'paint.dart';
 
@@ -16,7 +20,10 @@ String _n(double v) => v.isFinite ? v.toStringAsFixed(3) : '0';
 String _xy(Offset p) => '${_n(p.dx)} ${_n(p.dy)}';
 
 class _Pdf {
-  _Pdf(this.cmyk, {this.eps = false});
+  _Pdf(this.cmyk, {this.eps = false, this.editable = false});
+  final bool editable; // texts stay texts where possible
+  final fonts = <String>[];
+  final fontNames = <String, String>{};
   final bool cmyk;
   final bool eps; // writing an EPS file, which has no see-through
   var body = StringBuffer();
@@ -56,7 +63,7 @@ class _Pdf {
   String get resources => '<< /ExtGState << ${[
         for (final e in states.entries) '/${e.value} << ${e.key} >>'
       ].join(' ')} >> /Shading << ${shades.join(' ')} >> '
-      '/XObject << ${images.join(' ')} >> >>';
+      '/XObject << ${images.join(' ')} >> /Font << ${fonts.join(' ')} >> >>';
 
   /// See-through and blend settings.
   void state(double fill, double line, int blend) {
@@ -393,7 +400,41 @@ void _border(_Pdf pdf, Shape s, String geometry) {
   }
 }
 
-Future<void> _shape(_Pdf pdf, Shape s) async {
+/// Joins the letters of one outlined text, so that the whole text arrives as
+/// one object (not one object for every letter). [made] must not be turned.
+/// Letters join only when fill and border are the same; [s] is the text.
+List<Shape> _joinLetters(List<Shape> made, Shape s) {
+  bool alike(Shape a, Shape b) =>
+      a.color == b.color && a.stroke == b.stroke && a.width == b.width;
+  final out = <Shape>[];
+  var from = 0;
+  while (from < made.length) {
+    var to = from + 1;
+    while (to < made.length && alike(made[from], made[to])) {
+      to++;
+    }
+    final points = <Offset>[];
+    final breaks = <int>[];
+    for (final piece in made.sublist(from, to)) {
+      final start = points.length ~/ 3;
+      if (start > 0) breaks.add(start);
+      breaks.addAll([for (final b in piece.breaks) start + b]);
+      points.addAll(piece.points);
+    }
+    final one = made[from].copy(points: points, breaks: breaks);
+    // a turned text turns around its own middle, not the middle of the group
+    final c = one.box.center;
+    out.add(one
+        .shift(turn(c, s.box.center, s.angle) - c)
+        .copy(angle: s.angle));
+    from = to;
+  }
+  return out;
+}
+
+/// [solid]: joined letters are filled by direction (holes stay holes, and
+/// letters that touch each other do not cut holes).
+Future<void> _shape(_Pdf pdf, Shape s, {bool solid = false}) async {
   if (s.hidden) return;
   if (s.frosted) return _picture(pdf, s);
   // can the shape, without shadow and see-through, be written as curves?
@@ -402,17 +443,18 @@ Future<void> _shape(_Pdf pdf, Shape s) async {
       s.type == 'text' ? textAsCurves(plain) : !_asPicture(plain);
   if (curves && s.hasShadow) {
     await _picture(pdf, s, shadowOnly: true);
-    return _shape(pdf, s.copy(shadow: 0, blur: 0));
+    return _shape(pdf, s.copy(shadow: 0, blur: 0), solid: solid);
   }
   if (curves && (s.opacity < 0.999 || s.blend != 0)) {
-    return _group(pdf, s, plain);
+    return _group(pdf, s, plain, solid);
   }
   if (s.type == 'text') {
     if (textAsCurves(s)) {
-      final made = await outlineText(s, 0);
+      if (pdf.editable && await _liveText(pdf, s)) return;
+      final made = await outlineText(s.copy(angle: 0), 0);
       if (made.isNotEmpty) {
-        for (final piece in made) {
-          await _shape(pdf, piece);
+        for (final piece in _joinLetters(made, s)) {
+          await _shape(pdf, piece, solid: true);
         }
         return;
       }
@@ -441,7 +483,7 @@ Future<void> _shape(_Pdf pdf, Shape s) async {
   } else {
     final geometry = _geometry(s);
     if (!s.isLine && geometry.isNotEmpty) {
-      final rule = _rule(s);
+      final rule = solid ? '' : _rule(s);
       if (s.color2 != null) {
         body.write('q\n');
         pdf.state(s.opacity, s.opacity, s.blend);
@@ -462,17 +504,18 @@ Future<void> _shape(_Pdf pdf, Shape s) async {
 
 /// Draws [plain] on its own sheet first, then lays that sheet on the page
 /// with the see-through and blend of [s]. Everything stays as curves.
-Future<void> _group(_Pdf pdf, Shape s, Shape plain) async {
+Future<void> _group(_Pdf pdf, Shape s, Shape plain, bool solid) async {
   final page = pdf.body;
   final sheet = StringBuffer();
   pdf.body = sheet;
-  await _shape(pdf, plain);
+  await _shape(pdf, plain, solid: solid);
   pdf.body = page;
   final packed = zlib.encode(sheet.toString().codeUnits);
+  // only what exists so far: a form must not list itself
   final id = pdf.add(
       '<< /Type /XObject /Subtype /Form '
       '/BBox [-100000 -100000 100000 100000] '
-      '/Group << /S /Transparency /CS ${pdf.space} >> /Resources 4 0 R '
+      '/Group << /S /Transparency /CS ${pdf.space} >> /Resources ${pdf.resources} '
       '/Filter /FlateDecode /Length ${packed.length} >>',
       packed);
   final name = 'F${pdf.groups++}';
@@ -480,6 +523,154 @@ Future<void> _group(_Pdf pdf, Shape s, Shape plain) async {
   page.write('q\n');
   pdf.state(s.opacity, s.opacity, s.blend);
   page.write('/$name Do\nQ\n');
+}
+
+/// Puts [drawing] on the page as one group. A PDF program such as
+/// Illustrator sees such a sheet as objects that belong together.
+void _keepGroup(_Pdf pdf, String drawing, Doc d) {
+  final packed = zlib.encode(drawing.codeUnits);
+  final id = pdf.add(
+      '<< /Type /XObject /Subtype /Form '
+      '/BBox [${_n(-d.w)} ${_n(-d.h)} ${_n(d.w * 2)} ${_n(d.h * 2)}] '
+      '/Group << /S /Transparency >> /Resources ${pdf.resources} '
+      '/Filter /FlateDecode /Length ${packed.length} >>',
+      packed);
+  final name = 'F${pdf.groups++}';
+  pdf.images.add('/$name $id 0 R');
+  pdf.body.write('q\n/$name Do\nQ\n');
+}
+
+// ---------- text that stays editable (AI) ----------
+
+/// Writes [s] as real text with its font inside the file. False: this text
+/// cannot be written that way (Bangla, effects, phone font), use curves.
+Future<bool> _liveText(_Pdf pdf, Shape s) async {
+  if (s.outline > 0 || s.fx.rings.isNotEmpty || s.fx.words.isNotEmpty ||
+      s.fx.kern.isNotEmpty || s.bent || s.deco.warp != 0 ||
+      s.color2 != null || s.font.isEmpty || s.font == 'Pacifico') {
+    return false;
+  }
+  // English letters, digits and signs only
+  if (!s.text.runes
+      .every((r) => r == 10 || (r >= 32 && r <= 126) || (r >= 160 && r <= 255))) {
+    return false;
+  }
+  final font = await _pdfFont(pdf, s);
+  if (font == null) return false;
+  final painter = s.textPainter;
+  final lines = painter.computeLineMetrics();
+  final rows = s.text.split('\n');
+  if (lines.length != rows.length) return false;
+  final out = StringBuffer();
+  var from = 0;
+  for (var i = 0; i < rows.length; i++) {
+    final row = rows[i];
+    if (row.isNotEmpty) {
+      final boxes = painter.getBoxesForSelection(
+          TextSelection(baseOffset: from, extentOffset: from + 1));
+      if (boxes.isEmpty) return false;
+      final at = s.points[0] +
+          Offset(boxes.first.left + s.spacing / 2, lines[i].baseline);
+      final hex = [
+        for (final c in row.codeUnits) c.toRadixString(16).padLeft(2, '0')
+      ].join();
+      out.write('1 0 0 -1 ${_xy(at)} Tm <$hex> Tj\n');
+    }
+    from += row.length + 1;
+  }
+  final c = s.box.center;
+  final cos = math.cos(s.angle), sin = math.sin(s.angle);
+  pdf.body.write('q\n');
+  pdf.state(1, 1, 0);
+  pdf.body.write('${_n(cos)} ${_n(sin)} ${_n(-sin)} ${_n(cos)} '
+      '${_n(c.dx - cos * c.dx + sin * c.dy)} '
+      '${_n(c.dy - sin * c.dx - cos * c.dy)} cm\n');
+  pdf.body.write('${pdf.colour(s.color)}BT /$font ${_n(s.size)} Tf '
+      '${_n(s.spacing)} Tc\n${out}ET\nQ\n');
+  return true;
+}
+
+/// Puts the font of [s] into the file (once) and gives its name there.
+Future<String?> _pdfFont(_Pdf pdf, Shape s) async {
+  final files = fontFiles[s.font] ?? const <String>[];
+  String? file;
+  for (final f in files) {
+    if (f.contains('-Bold') == s.bold && f.contains('-Italic') == s.italic) {
+      file = f;
+    }
+  }
+  if (file == null && !s.bold && !s.italic && files.isNotEmpty) {
+    file = files.first;
+  }
+  final mine = myFonts[s.font];
+  if (file == null && (mine == null || s.bold || s.italic)) return null;
+  final key = file ?? s.font;
+  final made = pdf.fontNames[key];
+  if (made != null) return made;
+  try {
+    final Uint8List bytes;
+    if (file == null) {
+      bytes = base64Decode(mine!);
+    } else {
+      final data = await rootBundle.load('fonts/$file');
+      bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    }
+    final font = FontFile.read(bytes);
+    if (font == null) return null;
+    if (font.weight != null && font.weight != (s.bold ? 700 : 400)) return null;
+    final d = ByteData.sublistView(bytes);
+    final table = <String, int>{};
+    for (var i = 0; i < d.getUint16(4); i++) {
+      final at = 12 + i * 16;
+      table[String.fromCharCodes(bytes, at, at + 4)] = d.getUint32(at + 8);
+    }
+    // only fonts with TrueType outlines can go in this way
+    if (!table.containsKey('glyf')) return null;
+    final head = table['head']!, hhea = table['hhea']!, hmtx = table['hmtx']!;
+    final units = d.getUint16(head + 18);
+    int scaled(int v) => (v * 1000 / units).round();
+    final count = d.getUint16(hhea + 34);
+    final widths = [
+      for (var c = 32; c <= 255; c++)
+        scaled(d.getUint16(hmtx + math.min(font.glyphOf(c), count - 1) * 4))
+    ];
+    // the font's real name, so that a PC which has it uses it
+    var name = key.split('.').first;
+    final names = table['name']!;
+    final text = names + d.getUint16(names + 4);
+    for (var i = 0; i < d.getUint16(names + 2); i++) {
+      final r = names + 6 + i * 12;
+      if (d.getUint16(r) == 3 && d.getUint16(r + 6) == 6) {
+        final start = text + d.getUint16(r + 10);
+        name = String.fromCharCodes([
+          for (var j = 0; j < d.getUint16(r + 8); j += 2) d.getUint16(start + j)
+        ]);
+      }
+    }
+    name = name.replaceAll(RegExp('[^A-Za-z0-9-]'), '');
+    final packed = zlib.encode(bytes);
+    final inside = pdf.add(
+        '<< /Filter /FlateDecode /Length ${packed.length} '
+        '/Length1 ${bytes.length} >>',
+        packed);
+    final box = [
+      for (final o in const [36, 38, 40, 42]) scaled(d.getInt16(head + o))
+    ].join(' ');
+    final up = scaled(d.getInt16(hhea + 4));
+    final about = pdf.add('<< /Type /FontDescriptor /FontName /$name /Flags 32 '
+        '/FontBBox [$box] /ItalicAngle ${s.italic ? -12 : 0} /Ascent $up '
+        '/Descent ${scaled(d.getInt16(hhea + 6))} /CapHeight $up /StemV 80 '
+        '/FontFile2 $inside 0 R >>');
+    final id = pdf.add('<< /Type /Font /Subtype /TrueType /BaseFont /$name '
+        '/Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 '
+        '/Widths [${widths.join(' ')}] /FontDescriptor $about 0 R >>');
+    final short = 'T${pdf.fontNames.length}';
+    pdf.fontNames[key] = short;
+    pdf.fonts.add('/$short $id 0 R');
+    return short;
+  } catch (_) {
+    return null; // an unusual font: the text goes in as curves
+  }
 }
 
 /// A box that fills the whole page is stretched into the bleed.
@@ -500,8 +691,9 @@ Future<Uint8List> vectorPdf(Doc d,
     {bool cmyk = false,
     bool marks = false,
     double times = 1,
+    bool editable = false,
     List<Doc>? pages}) async {
-  final pdf = _Pdf(cmyk);
+  final pdf = _Pdf(cmyk, editable: editable);
   // the app counts 300 design pixels to an inch, a PDF 72 points
   // [times]: 10 prints a 1:10 banner drawing at its real size
   final unit = 72 / 300 * times;
@@ -523,10 +715,27 @@ Future<Uint8List> vectorPdf(Doc d,
   pdf.body.write(pdf.colour(Colors.white));
   pdf.body.write('$paper f\n');
   pdf.page = Size(d.w, d.h);
-  for (var i = 0; i < d.shapes.length; i++) {
-    final s = d.shapes[i];
-    pdf.behind = d.shapes.sublist(0, i);
-    await _shape(pdf, marks ? _bleeding(s, d, extra) : s);
+  // shapes grouped in the app (and lying next to each other) stay together
+  var i = 0;
+  while (i < d.shapes.length) {
+    final group = d.shapes[i].group;
+    var end = i + 1;
+    while (group != 0 && end < d.shapes.length && d.shapes[end].group == group) {
+      end++;
+    }
+    final outer = pdf.body;
+    final together = end - i > 1;
+    if (together) pdf.body = StringBuffer();
+    for (; i < end; i++) {
+      final s = d.shapes[i];
+      pdf.behind = d.shapes.sublist(0, i);
+      await _shape(pdf, marks ? _bleeding(s, d, extra) : s);
+    }
+    if (together) {
+      final inside = pdf.body;
+      pdf.body = outer;
+      _keepGroup(pdf, inside.toString(), d);
+    }
   }
   pdf.body.write('Q\n');
   if (marks) {

@@ -1,4 +1,4 @@
-// EXPORT FILE V27
+// EXPORT FILE V28
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -219,9 +219,10 @@ Future<void> exportVersions(Doc d, double scale) async {
 /// The export panel: kind of file, size and what to include.
 /// An Illustrator file. Like Illustrator's own "PDF compatible" files it holds
 /// the drawing as PDF, so the curves stay editable there.
-Future<String> exportAi(Doc d, {bool cmyk = false, bool save = false}) async =>
-    _deliver(await vectorPdf(d, cmyk: cmyk), await exportName(d.id, 'ai'),
-        'application/illustrator', save);
+Future<String> exportAi(Doc d,
+        {bool cmyk = false, bool editable = false, bool save = false}) async =>
+    _deliver(await vectorPdf(d, cmyk: cmyk, editable: editable),
+        await exportName(d.id, 'ai'), 'application/illustrator', save);
 
 Future<String> exportEps(Doc d,
         {bool cmyk = false, bool background = true, bool save = false}) async =>
@@ -249,6 +250,7 @@ class _ExportPanelState extends State<ExportPanel> {
   late bool clear = widget.doc.clear;
   bool only = false, busy = false;
   bool vector = true, cmyk = false; // for PDF
+  bool editable = false; // for AI: texts stay texts
   bool allPages = false, tenTimes = false;
 
   String fileName = ''; // the name the files will get, without the ending
@@ -362,7 +364,8 @@ class _ExportPanelState extends State<ExportPanel> {
       } else if (kind == 'SVG') {
         note = await exportSvg(d, background: !see, save: gallery);
       } else if (kind == 'AI') {
-        note = await exportAi(d, cmyk: cmyk, save: gallery);
+        note = await exportAi(d,
+            cmyk: cmyk, editable: editable, save: gallery);
       } else if (kind == 'EPS') {
         note = await exportEps(d,
             cmyk: cmyk, background: !see, save: gallery);
@@ -479,6 +482,13 @@ class _ExportPanelState extends State<ExportPanel> {
                   'CMYK রং (ছাপার জন্য)')),
               value: cmyk,
               onChanged: (v) => setState(() => cmyk = v)),
+        if (kind == 'AI')
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(both('Editable text (English)',
+                  'এডিটেবল টেক্সট (ইংরেজি)')),
+              value: editable,
+              onChanged: (v) => setState(() => editable = v)),
         if (kind == 'PDF') ...[
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
