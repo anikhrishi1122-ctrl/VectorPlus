@@ -11,6 +11,7 @@ import 'backup.dart';
 import 'brand.dart';
 import 'editor.dart';
 import 'export.dart';
+import 'files.dart';
 import 'lang.dart';
 import 'look.dart';
 import 'newdoc.dart';
@@ -71,11 +72,14 @@ String stamp() {
   return '${t.substring(0, 10)}_${t.substring(11, 13)}${t.substring(14, 16)}';
 }
 
-Future<void> shareJson(String text, String name) =>
-    SharePlus.instance.share(ShareParams(
-      files: [XFile.fromData(utf8.encode(text), mimeType: 'application/json')],
-      fileNameOverrides: [name],
-    ));
+Future<void> shareJson(String text, String name) async {
+  // a copy stays in Documents/VectorPlus/Projects
+  await keepFile(utf8.encode(text), name);
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile.fromData(utf8.encode(text), mimeType: 'application/json')],
+    fileNameOverrides: [name],
+  ));
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});

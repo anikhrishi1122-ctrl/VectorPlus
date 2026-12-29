@@ -1,4 +1,4 @@
-// EXPORT FILE V24
+// EXPORT FILE V25
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 import 'blur.dart';
 import 'combo.dart';
+import 'files.dart';
 import 'paint.dart';
 import 'pdf.dart';
 import 'outline.dart';
@@ -25,13 +26,16 @@ Future<void> _share(Uint8List bytes, String name, String mime) async {
   ));
 }
 
-/// [save]: opens the phone's "Save to" window; otherwise the share sheet.
+/// [save]: into the app's own folder (or, if the phone does not allow that,
+/// the "Save to" window); otherwise the share sheet.
 Future<String> _deliver(
     Uint8List bytes, String name, String mime, bool save) async {
   if (!save) {
     await _share(bytes, name, mime);
     return '';
   }
+  final kept = await keepFile(bytes, name);
+  if (kept != null) return '${both('Saved', 'সেভ হয়েছে')}: $kept';
   final path = await FlutterFileDialog.saveFile(
       params: SaveFileDialogParams(data: bytes, fileName: name));
   return path == null ? '' : both('File saved', 'ফাইল সেভ হয়েছে');
@@ -70,12 +74,12 @@ Future<Uint8List> _jpg(ui.Image image, [int quality = 92]) async {
 Future<void> exportPng(Doc d,
     {bool transparent = false, double scale = 1}) async {
   final bytes = await _png(await _render(d, scale, transparent));
-  await _share(bytes, 'VectorPlus_${d.id}.png', 'image/png');
+  await _share(bytes, await exportName(d.id, 'png'), 'image/png');
 }
 
 Future<void> exportJpg(Doc d, {double scale = 1, int quality = 92}) async {
   final bytes = await _jpg(await _render(d, scale, false), quality);
-  await _share(bytes, 'VectorPlus_${d.id}.jpg', 'image/jpeg');
+  await _share(bytes, await exportName(d.id, 'jpg'), 'image/jpeg');
 }
 
 /// A one page PDF. [vector]: real curves (RGB or CMYK); otherwise the whole
@@ -91,7 +95,7 @@ Future<String> exportPdf(Doc d,
     return _deliver(
         await vectorPdf(d,
             cmyk: cmyk, marks: marks, times: times, pages: pages),
-        'VectorPlus_${d.id}.pdf', 'application/pdf', save);
+        await exportName(d.id, 'pdf'), 'application/pdf', save);
   }
   final image = await _render(d, 2, false);
   final jpg = await _jpg(image);
@@ -128,7 +132,7 @@ Future<String> exportPdf(Doc d,
   out.addAll('trailer\n<< /Size ${starts.length + 1} /Root 1 0 R >>\n'
           'startxref\n$table\n%%EOF'
       .codeUnits);
-  return _deliver(Uint8List.fromList(out), 'VectorPlus_${d.id}.pdf',
+  return _deliver(Uint8List.fromList(out), await exportName(d.id, 'pdf'),
       'application/pdf', save);
 }
 
@@ -140,9 +144,11 @@ Future<String> saveToGallery(Doc d,
   try {
     if (!await Gal.hasAccess()) await Gal.requestAccess();
     final image = await _render(d, scale, transparent && !jpg);
-    await Gal.putImageBytes(
-        jpg ? await _jpg(image, quality) : await _png(image),
-        name: 'VectorPlus_${d.id}');
+    final bytes = jpg ? await _jpg(image, quality) : await _png(image);
+    final name = await exportName(d.id, jpg ? 'jpg' : 'png');
+    await Gal.putImageBytes(bytes,
+        name: name.substring(0, name.lastIndexOf('.')));
+    await keepFile(bytes, name); // a copy in the app's own folder
     return 'Saved to Gallery';
   } catch (_) {
     return 'Could not save. Use Share instead.';
@@ -198,12 +204,13 @@ Future<void> exportVersions(Doc d, double scale) async {
     await make(alone, false, const Color(0xFFFFFFFF)),
     await make(alone, false, const Color(0xFF000000)),
   ];
+  final names = [
+    for (final n in const ['colour', 'transparent', 'white', 'black'])
+      await exportName(d.id, 'png', extra: n)
+  ];
   await SharePlus.instance.share(ShareParams(
     files: [for (final f in files) XFile.fromData(f, mimeType: 'image/png')],
-    fileNameOverrides: [
-      for (final n in const ['colour', 'transparent', 'white', 'black'])
-        'VectorPlus_${d.id}_$n.png'
-    ],
+    fileNameOverrides: names,
   ));
 }
 
@@ -211,7 +218,7 @@ Future<void> exportVersions(Doc d, double scale) async {
 /// An Illustrator file. Like Illustrator's own "PDF compatible" files it holds
 /// the drawing as PDF, so the curves stay editable there.
 Future<String> exportAi(Doc d, {bool cmyk = false, bool save = false}) async =>
-    _deliver(await vectorPdf(d, cmyk: cmyk), 'VectorPlus_${d.id}.ai',
+    _deliver(await vectorPdf(d, cmyk: cmyk), await exportName(d.id, 'ai'),
         'application/illustrator', save);
 
 class ExportPanel extends StatefulWidget {
@@ -835,6 +842,6 @@ Future<String> exportSvg(Doc d,
 
   d.shapes.forEach(write);
   out.write('</svg>');
-  return _deliver(utf8.encode(out.toString()), 'VectorPlus_${d.id}.svg',
+  return _deliver(utf8.encode(out.toString()), await exportName(d.id, 'svg'),
       'image/svg+xml', save);
 }

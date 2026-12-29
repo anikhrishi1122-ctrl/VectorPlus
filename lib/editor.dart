@@ -1,5 +1,6 @@
-// EDITOR FILE V59
+// EDITOR FILE V61
 import 'svg.dart';
+import 'files.dart';
 import 'trace.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -5088,15 +5089,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
         length: 4,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           TabBar(labelColor: _orange, indicatorColor: _orange, tabs: [
+            const Tab(icon: Icon(Icons.image_outlined), text: 'PNG'),
             Tab(icon: const Icon(Icons.emoji_emotions_outlined), text: tr('Sticker')),
             Tab(icon: const Icon(Icons.category_outlined), text: tr('Shapes')),
             Tab(icon: const Icon(Icons.workspace_premium_outlined), text: tr('Badge')),
-            const Tab(icon: Icon(Icons.image_outlined), text: 'PNG'),
           ]),
           Flexible(
             child: SizedBox(
               height: MediaQuery.sizeOf(c).height * (sheetFull ? 1 : 0.45),
               child: TabBarView(children: [
+                myPngs(store, c, setSheet),
                 GridView.count(
                   crossAxisCount: 5,
                   children: [
@@ -5128,7 +5130,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   Navigator.pop(c);
                   place(badge(name, middle, side * 0.7, newGroup()));
                 }),
-                myPngs(store, c, setSheet),
               ]),
             ),
           ),
@@ -5594,6 +5595,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.hub_outlined, 'Make symbol', makeSymbol, false),
         (Icons.sync, 'Update symbol', updateSymbol, false),
         (Icons.business_center_outlined, 'Brand kit', brandSheet, false),
+        (Icons.workspaces, both('Logo tools', 'লোগো টুল'), logoTools, false),
       ];
 
   void addMenu() => menu('Add', addItems());
@@ -5606,7 +5608,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
         (Icons.file_open_outlined, 'SVG / AI / PDF / EPS', bringSvg, false),
-        (Icons.workspaces, both('Logo tools', 'লোগো টুল'), logoTools, false),
         (Icons.auto_fix_high, both('Design trace', 'ডিজাইন ট্রেস'), traceDesign,
             false),
         (Icons.more_horiz, 'More', moreMenu, false),
@@ -8203,7 +8204,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void logoTools() =>
-      menu(both('Logo tools', 'লোগো টুল'), logoItems(), back: addMenu);
+      menu(both('Logo tools', 'লোগো টুল'), logoItems(), back: moreMenu);
 
   List<(IconData, String, VoidCallback, bool)> logoItems() => [
         (Icons.lightbulb, both('Logo ideas', 'লোগো আইডিয়া'), logoIdeas, false),
@@ -8335,8 +8336,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         final image = await recorder.endRecording().toImage(
             (widget.width * k).round(), (widget.height * k).round());
         final png = await image.toByteData(format: ui.ImageByteFormat.png);
-        await Gal.putImageBytes(png!.buffer.asUint8List(),
-            name: 'VectorPlus_logo_$label');
+        final bytes = png!.buffer.asUint8List();
+        final name = await exportName(id, 'png', extra: 'logo_$label');
+        await Gal.putImageBytes(bytes,
+            name: name.substring(0, name.lastIndexOf('.')));
+        await keepFile(bytes, name);
       }
       if (mounted) {
         message(both('3 files saved to Gallery', 'গ্যালারিতে ৩টি ফাইল সেভ হয়েছে'));
