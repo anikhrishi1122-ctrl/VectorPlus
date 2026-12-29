@@ -1,4 +1,4 @@
-// EXPORT FILE V26
+// EXPORT FILE V27
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -11,8 +11,10 @@ import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 import 'editor.dart';
 import 'blur.dart';
+import 'brand.dart' show askName;
 import 'combo.dart';
 import 'files.dart';
+import 'store.dart';
 import 'paint.dart';
 import 'pdf.dart';
 import 'outline.dart';
@@ -249,6 +251,61 @@ class _ExportPanelState extends State<ExportPanel> {
   bool vector = true, cmyk = false; // for PDF
   bool allPages = false, tenTimes = false;
 
+  String fileName = ''; // the name the files will get, without the ending
+
+  @override
+  void initState() {
+    super.initState();
+    showName();
+  }
+
+  Future<void> showName() async {
+    final name = await exportName(widget.doc.id, 'x');
+    if (mounted) {
+      setState(() => fileName = name.substring(0, name.length - 2));
+    }
+  }
+
+  /// The new name is also the design's name in My Document. An empty name
+  /// brings back the date and time.
+  Future<void> rename() async {
+    final name = await askName(context, both('File name', 'ফাইলের নাম'),
+        await designName(widget.doc.id));
+    if (name == null) return;
+    final prefs = await Store.getInstance();
+    name.isEmpty
+        ? await prefs.remove('name_${widget.doc.id}')
+        : await prefs.setString('name_${widget.doc.id}', name);
+    await showName();
+  }
+
+  /// All kinds of file side by side in one row.
+  Widget kinds() => Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(children: [
+          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG', 'EPS', 'AI'])
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: ChoiceChip(
+                  showCheckmark: false,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  labelPadding: EdgeInsets.zero,
+                  label: SizedBox(
+                    width: double.infinity,
+                    child: Text(name,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        softWrap: false),
+                  ),
+                  selected: kind == name,
+                  onSelected: (_) => setState(() => kind = name),
+                ),
+              ),
+            ),
+        ]),
+      );
+
   /// Every page of this design in order; the open page as it is now.
   Future<List<Doc>> pagesOfDesign() async {
     final root = whole.id.split('_p').first;
@@ -360,10 +417,18 @@ class _ExportPanelState extends State<ExportPanel> {
       shrinkWrap: true,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       children: [
-        chips([
-          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG', 'AI', 'EPS'])
-            (name, kind == name, () => kind = name),
-        ]),
+        kinds(),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(both('File name', 'ফাইলের নাম')),
+          trailing: IconButton(
+            icon: const Icon(Icons.drive_file_rename_outline),
+            tooltip: tr('Rename'),
+            onPressed: busy ? null : rename,
+          ),
+          onTap: busy ? null : rename,
+        ),
         OutlinedButton.icon(
           onPressed: busy ? null : versions,
           icon: const Icon(Icons.collections_outlined),

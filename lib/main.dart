@@ -1,4 +1,4 @@
-// VERSION 48
+// VERSION 49
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -73,6 +73,8 @@ String stamp() {
   return '${t.substring(0, 10)}_${t.substring(11, 13)}${t.substring(14, 16)}';
 }
 
+/// A backup ends in .vplus, not .json: the phone would show a .json file as
+/// plain text instead of offering VectorPlus.
 /// Saves a backup in Documents/VectorPlus/Projects and says where it is.
 /// The share window opens only from the "Share" button of that note, or when
 /// the phone does not let the app write the file.
@@ -80,7 +82,7 @@ Future<void> saveJson(BuildContext context, String text, String name) async {
   final bytes = utf8.encode(text);
   Future<void> share() async {
     await SharePlus.instance.share(ShareParams(
-      files: [XFile.fromData(bytes, mimeType: 'application/json')],
+      files: [XFile.fromData(bytes, mimeType: 'application/octet-stream')],
       fileNameOverrides: [name],
     ));
   }
@@ -262,7 +264,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final prefs = await Store.getInstance();
       final text = packProject(allSaved(prefs), d.id);
       if (!mounted) return;
-      await saveJson(context, text, 'VectorPlus_project_${stamp()}.json');
+      await saveJson(context, text, 'VectorPlus_project_${stamp()}.vplus');
     } catch (_) {
       say('Could not make the backup file');
     }
@@ -462,6 +464,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
+      await refresh(); // the name may have been changed there
     }
     if (choice == 'Rename') await rename(d);
     if (choice == 'Duplicate') await duplicateDoc(d);
@@ -1091,7 +1094,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     };
     if (!mounted) return;
     await saveJson(context, jsonEncode({'vectorplus': data}),
-        'VectorPlus_backup_${stamp()}.json');
+        'VectorPlus_backup_${stamp()}.vplus');
   }
 
   Future<void> restore(BuildContext context) async {
