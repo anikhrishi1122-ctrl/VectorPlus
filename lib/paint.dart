@@ -1,4 +1,5 @@
 import 'lang.dart';
+import 'cmyk.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -371,10 +372,8 @@ class CmykBox extends StatefulWidget {
 class _CmykBoxState extends State<CmykBox> {
   late final boxes = () {
     final c = widget.color;
-    final top = math.max(c.r, math.max(c.g, c.b));
-    double ink(double v) => top <= 0 ? 0 : (top - v) / top;
     return [
-      for (final v in [ink(c.r), ink(c.g), ink(c.b), 1 - top])
+      for (final v in separate(c.r, c.g, c.b))
         TextEditingController(text: '${(v * 100).round()}')
     ];
   }();
@@ -392,8 +391,7 @@ class _CmykBoxState extends State<CmykBox> {
       for (final b in boxes)
         (double.tryParse(b.text) ?? 0).clamp(0, 100) / 100
     ];
-    int part(double ink) => (255 * (1 - ink) * (1 - v[3])).round();
-    widget.onPick(Color.fromARGB(255, part(v[0]), part(v[1]), part(v[2])));
+    widget.onPick(Color(0xFF000000 | inkColour(v[0], v[1], v[2], v[3])));
   }
 
   @override

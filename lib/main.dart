@@ -1,4 +1,4 @@
-// VERSION 49
+// VERSION 50
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -1196,6 +1196,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 (v) => keep(() => look.immersive = v)),
           ]),
           section(both('EDITOR', 'এডিটর'), [
+            toggle(
+                Icons.print_outlined,
+                both('CMYK preview (print colours)',
+                    'CMYK প্রিভিউ (ছাপার রং)'),
+                look.proof,
+                (v) => keep(() => look.proof = v)),
             toggle(
                 Icons.crop_free,
                 both('Show items outside artboard',

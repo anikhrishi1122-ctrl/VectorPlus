@@ -72,6 +72,7 @@ class Look {
   bool immersive = false;
   bool outside = false; // show items beyond the artboard
   bool marks = false; // bleed and crop marks in PDF
+  bool proof = false; // the editor shows print (CMYK) colours
   List<String> quick = ['opacity', 'eye', 'lock']; // top bar buttons
 
   Color get accent => Color(accentValue);
@@ -90,6 +91,7 @@ class Look {
         'unit': unit,
         'immersive': immersive,
         'marks': marks,
+        'proof': proof,
         'outside': outside,
         'quick': quick,
       });
@@ -112,6 +114,7 @@ class Look {
       unit = u is int && u >= 0 && u < sizeUnits.length ? u : 0;
       immersive = j['immersive'] == true;
       marks = j['marks'] == true;
+      proof = j['proof'] == true;
       outside = j['outside'] == true;
       final q = j['quick'];
       if (q is List && q.length == 3) quick = [for (final v in q) '$v'];

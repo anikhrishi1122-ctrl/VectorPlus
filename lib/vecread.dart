@@ -1,4 +1,4 @@
-// VECREAD FILE V4: reads the drawing out of PDF, AI and EPS files.
+// VECREAD FILE V5: reads the drawing out of PDF, AI and EPS files.
 // Paths, colours and letters (as curves) are read. Photos are only counted.
 import 'dart:convert';
 import 'dart:io' show zlib;
@@ -143,6 +143,9 @@ int _cmyk(double c, double m, double y, double k) {
 
   return _rgb(sum(_fit[0]), sum(_fit[1]), sum(_fit[2]));
 }
+
+/// The same sum for other files: inks to 0xRRGGBB.
+int printColour(double c, double m, double y, double k) => _cmyk(c, m, y, k);
 
 const _fit = [
   [0.9940, -1.0898, -0.0514, 0.0875, -0.9883, 0.1673, 0.5548, 0.2401, 1.5152, -0.0665, -0.0853, -0.0082, -0.1414, -0.0957, 0.4147, -1.1603, 0.8309, 0.0918, -0.4787, -0.5039, -0.2357, -0.1178, -0.0408, -0.2443, -1.5186, 0.0812, 0.0453, 0.0573, 0.0056, 0.0830, 0.0493, 0.1342, 0.0881, -0.0149, -0.0021, 0.9986, -1.2598, -0.3306, 0.2188, 0.7418, 0.3552, -0.1281, 0.0684, 0.1561, 0.5319, -0.0405, -0.0879, -0.1104, -0.0230, -0.0189, -0.0940, -0.0084, -0.0093, 0.0605, 0.7753, -0.0260, -0.0123, 0.0014, 0.0189, -0.0025, 0.0020, 0.0076, -0.0171, 0.0146, -0.0215, -0.0513, -0.0313, -0.0006, -0.0002, -0.2825],

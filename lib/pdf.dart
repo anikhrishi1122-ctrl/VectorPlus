@@ -1,4 +1,4 @@
-// PDF FILE V5: PDF and EPS made of real curves, in RGB or CMYK.
+// PDF FILE V6: PDF and EPS made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:io' show zlib;
 import 'dart:math' as math;
@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'blur.dart';
+import 'cmyk.dart';
 import 'combo.dart';
 import 'editor.dart';
 import 'outline.dart';
@@ -13,19 +14,6 @@ import 'paint.dart';
 
 String _n(double v) => v.isFinite ? v.toStringAsFixed(3) : '0';
 String _xy(Offset p) => '${_n(p.dx)} ${_n(p.dy)}';
-
-/// Simple screen colour to printing ink sum (no printer profile).
-List<double> _inks(double r, double g, double b) {
-  final double top = math.max(r, math.max(g, b));
-  final k = 1.0 - top;
-  if (k >= 0.999) return [0, 0, 0, 1];
-  return [
-    (1 - r - k) / (1 - k),
-    (1 - g - k) / (1 - k),
-    (1 - b - k) / (1 - k),
-    k
-  ];
-}
 
 class _Pdf {
   _Pdf(this.cmyk, {this.eps = false});
@@ -44,7 +32,7 @@ class _Pdf {
   String get space => cmyk ? '/DeviceCMYK' : '/DeviceRGB';
 
   List<double> parts(Color c) =>
-      cmyk ? _inks(c.r, c.g, c.b) : [c.r, c.g, c.b];
+      cmyk ? separate(c.r, c.g, c.b) : [c.r, c.g, c.b];
 
   String colour(Color c, {bool line = false}) {
     final v = parts(c).map(_n).join(' ');
@@ -288,7 +276,7 @@ Future<void> _picture(_Pdf pdf, Shape s, {bool shadowOnly = false}) async {
     final o = i * 4;
     alpha[i] = rgba[o + 3];
     if (pdf.cmyk) {
-      final v = _inks(rgba[o] / 255, rgba[o + 1] / 255, rgba[o + 2] / 255);
+      final v = separate(rgba[o] / 255, rgba[o + 1] / 255, rgba[o + 2] / 255);
       for (var c = 0; c < 4; c++) {
         colours[i * 4 + c] = (v[c] * 255).round().clamp(0, 255);
       }
@@ -699,7 +687,7 @@ Future<void> _epsPatch(_Pdf pdf, Doc d, int i) async {
   for (var p = 0; p < w * h; p++) {
     final o = p * 4;
     if (pdf.cmyk) {
-      final v = _inks(rgba[o] / 255, rgba[o + 1] / 255, rgba[o + 2] / 255);
+      final v = separate(rgba[o] / 255, rgba[o + 1] / 255, rgba[o + 2] / 255);
       for (var c = 0; c < 4; c++) {
         colours[p * 4 + c] = (v[c] * 255).round().clamp(0, 255);
       }

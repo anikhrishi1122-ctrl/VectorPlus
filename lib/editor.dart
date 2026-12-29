@@ -1,7 +1,8 @@
-// EDITOR FILE V61
+// EDITOR FILE V62
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
+import 'cmyk.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -1185,6 +1186,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   bool many = false;
   int isolated = 0; // the group being worked inside, 0 = none
   bool safeArea = false; // YouTube guides, only on screen
+  bool viewRgb = false; // CMYK preview: tapped to see the RGB colours
 
   /// 0 again as soon as that group is gone.
   int get inside =>
@@ -1258,6 +1260,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => remindBackup());
     if (widget.doc != null) keepVersion('Opened');
+    if (look.proof) {
+      Proof.load().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
     Store.getInstance().then((prefs) {
       final data = prefs.getString('guides_$id');
       if (data == null || !mounted) return;
@@ -9220,6 +9227,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   bottom: 8,
                   child: penChip('Auto join', Icons.link,
                       () => setState(() => autoJoin = !autoJoin), autoJoin)),
+            // says which colours are shown; a tap compares the two
+            if (look.proof)
+              Positioned(
+                  right: 8,
+                  top: 72,
+                  child: ActionChip(
+                      label: Text(viewRgb ? 'RGB' : 'CMYK'),
+                      onPressed: () => setState(() => viewRgb = !viewRgb))),
             if (loupe != null && tool == 'pen')
               Positioned(
                   top: 26,
@@ -9273,44 +9288,58 @@ class _EditorPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final z = state.zoom;
     final page = Size(state.widget.width, state.widget.height);
-    canvas.save();
-    canvas.translate(state.pan.dx, state.pan.dy);
-    canvas.scale(z);
-    canvas.save();
-    if (state.clear) {
-      // squares show where the page is see-through; only those on screen
-      final seen = Rect.fromLTWH(0, 0, page.width, page.height).intersect(
-          Rect.fromLTWH(-state.pan.dx / z, -state.pan.dy / z, size.width / z,
-              size.height / z));
-      canvas.drawRect(seen, Paint()..color = Colors.white);
-      final cell = 10 / z;
-      final grey = Paint()..color = const Color(0xFFD0D0D4);
-      for (var i = (seen.left / cell).floor(); i * cell < seen.right; i++) {
-        for (var j = (seen.top / cell).floor(); j * cell < seen.bottom; j++) {
-          if ((i + j).isOdd) {
-            canvas.drawRect(
-                Rect.fromLTWH(i * cell, j * cell, cell, cell).intersect(seen),
-                grey);
+    // the drawing itself; in CMYK preview its colours are changed
+    void art(Canvas canvas) {
+      canvas.save();
+      canvas.translate(state.pan.dx, state.pan.dy);
+      canvas.scale(z);
+      canvas.save();
+      if (state.clear) {
+        // squares show where the page is see-through; only those on screen
+        final seen = Rect.fromLTWH(0, 0, page.width, page.height).intersect(
+            Rect.fromLTWH(-state.pan.dx / z, -state.pan.dy / z, size.width / z,
+                size.height / z));
+        canvas.drawRect(seen, Paint()..color = Colors.white);
+        final cell = 10 / z;
+        final grey = Paint()..color = const Color(0xFFD0D0D4);
+        for (var i = (seen.left / cell).floor(); i * cell < seen.right; i++) {
+          for (var j = (seen.top / cell).floor(); j * cell < seen.bottom; j++) {
+            if ((i + j).isOdd) {
+              canvas.drawRect(
+                  Rect.fromLTWH(i * cell, j * cell, cell, cell).intersect(seen),
+                  grey);
+            }
           }
         }
       }
-    }
-    if (look.marks) paintBleedPaper(canvas, page);
-    ArtPainter(state.shapes, -1, background: !state.clear,
-            kept: state.kept,
-            clip: !look.outside)
-        .paint(canvas, page);
-    canvas.restore();
-    if (look.marks) paintBleedMarks(canvas, page, z);
-    if (state.inside != 0) {
-      canvas.drawRect(
-          Offset.zero & page, Paint()..color = const Color(0xAA000000));
-      ArtPainter([
-        for (final s in state.shapes)
-          if (s.group == state.inside) s
-      ], -1, background: false)
+      if (look.marks) paintBleedPaper(canvas, page);
+      ArtPainter(state.shapes, -1, background: !state.clear,
+              kept: state.kept,
+              clip: !look.outside)
           .paint(canvas, page);
+      canvas.restore();
+      if (state.inside != 0) {
+        canvas.drawRect(
+            Offset.zero & page, Paint()..color = const Color(0xAA000000));
+        ArtPainter([
+          for (final s in state.shapes)
+            if (s.group == state.inside) s
+        ], -1, background: false)
+            .paint(canvas, page);
+      }
+      canvas.restore();
     }
+
+    if (look.proof && !state.viewRgb) {
+      Proof.paint(canvas, size, art);
+    } else {
+      art(canvas);
+    }
+    // marks, handles and guides keep their own colours
+    canvas.save();
+    canvas.translate(state.pan.dx, state.pan.dy);
+    canvas.scale(z);
+    if (look.marks) paintBleedMarks(canvas, page, z);
     if (state.safeArea) paintSafeArea(canvas, page, z);
     for (final s in state.shapes) {
       if (s.name != photoSlot || s.hidden) continue;
