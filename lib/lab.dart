@@ -1,4 +1,4 @@
-// LAB FILE V2: test tools (Low Poly, Fold, Edge Light, Auto Shade).
+// LAB FILE V3: test tools (Low Poly, Fold, Edge Light, Auto Shade).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -61,8 +61,9 @@ extension LabTools on _CanvasScreenState {
                 Size(widget.width, widget.height),
                 clear)));
     if (next == null || !mounted || !identical(old, shapes)) return;
+    final extra = next.length - old.length;
     change(next);
-    setState(() => picked = {i, i + 1});
+    setState(() => picked = {for (var k = i; k <= i + extra; k++) k});
   }
 
   Future<void> openEdgeLight() async {
@@ -273,9 +274,11 @@ class LowPolyScreen extends StatefulWidget {
 class _LowPolyScreenState extends State<LowPolyScreen> {
   final view = TransformationController();
   var points = <Offset>[];
-  var pieces = <(int, int, int, Color)>[];
+  var pieces = <(List<int>, Color)>[];
+  int sides = 3; // points for one piece
+  Color? chosen; // null: the colour comes from the picture
   var waiting = <int>[]; // corners of the piece being made
-  final past = <(List<Offset>, List<(int, int, int, Color)>, List<int>)>[];
+  final past = <(List<Offset>, List<(List<int>, Color)>, List<int>)>[];
   bool seeThrough = false;
   ByteData? pixels;
   int wide = 0, high = 0;
@@ -307,14 +310,14 @@ class _LowPolyScreenState extends State<LowPolyScreen> {
     if (mounted) setState(() => pixels = data);
   }
 
-  Color colourOf(Offset a, Offset b, Offset c) {
-    final mid = (a + b + c) / 3;
+  Color colourOf(List<Offset> v) {
+    final mid = v.reduce((a, b) => a + b) / v.length.toDouble();
     final found = <Color>[];
     for (final p in [
       mid,
-      for (final v in [a, b, c]) ...[
-        Offset.lerp(mid, v, 0.33)!,
-        Offset.lerp(mid, v, 0.66)!
+      for (final p in v) ...[
+        Offset.lerp(mid, p, 0.33)!,
+        Offset.lerp(mid, p, 0.66)!
       ]
     ]) {
       final x = (p.dx * scale).floor(), y = (p.dy * scale).floor();
@@ -352,19 +355,63 @@ class _LowPolyScreenState extends State<LowPolyScreen> {
         hit = points.length - 1;
       }
       waiting.add(hit);
-      if (waiting.length == 3) {
-        final a = points[waiting[0]],
-            b = points[waiting[1]],
-            c = points[waiting[2]];
-        final u = b - a, v = c - a;
-        if ((u.dx * v.dy - u.dy * v.dx).abs() > 1) {
-          pieces.add(
-              (waiting[0], waiting[1], waiting[2], colourOf(a, b, c)));
+      if (waiting.length == sides) {
+        final v = [for (final i in waiting) points[i]];
+        var sum = 0.0;
+        for (var i = 0; i < v.length; i++) {
+          final q = v[(i + 1) % v.length];
+          sum += v[i].dx * q.dy - q.dx * v[i].dy;
+        }
+        if (sum.abs() > 2) {
+          pieces.add(([...waiting], chosen ?? colourOf(v)));
         }
         waiting = [];
       }
     });
   }
+
+  void setSides(int n) => setState(() {
+        sides = n.clamp(3, 8);
+        if (waiting.length >= sides) waiting = [];
+      });
+
+  Future<void> pickColour() => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+          child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: ColorPicker(chosen ?? const Color(0xFF0EA5E9),
+                  (x) => setState(() => chosen = x)))));
+
+  Widget get controls => Padding(
+      padding: const EdgeInsets.all(8),
+      child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(both('Points', 'পয়েন্ট')),
+            IconButton(
+                onPressed: sides > 3 ? () => setSides(sides - 1) : null,
+                icon: const Icon(Icons.remove_circle_outline)),
+            Text('$sides'),
+            IconButton(
+                onPressed: sides < 8 ? () => setSides(sides + 1) : null,
+                icon: const Icon(Icons.add_circle_outline)),
+            ChoiceChip(
+                label: Text(both('Picture colour', 'ছবির রং')),
+                selected: chosen == null,
+                onSelected: (_) => setState(() => chosen = null)),
+            ChoiceChip(
+                avatar: CircleAvatar(backgroundColor: chosen ?? Colors.grey),
+                label: Text(both('My colour', 'নিজের রং')),
+                selected: chosen != null,
+                onSelected: (_) {
+                  setState(() => chosen ??= const Color(0xFF0EA5E9));
+                  pickColour();
+                }),
+          ]));
 
   void undo() {
     if (past.isEmpty) return;
@@ -377,9 +424,9 @@ class _LowPolyScreenState extends State<LowPolyScreen> {
   }
 
   List<Shape> get made => [
-        for (final (a, b, c, colour) in pieces)
+        for (final (ids, colour) in pieces)
           // a hair of border in the same colour hides the seams
-          Shape('poly', [points[a], points[b], points[c]], colour,
+          Shape('poly', [for (final i in ids) points[i]], colour,
               stroke: colour, width: 1, closed: true)
       ];
 
@@ -403,8 +450,8 @@ class _LowPolyScreenState extends State<LowPolyScreen> {
   }
 
   void draw(Canvas canvas) {
-    for (final (a, b, c, colour) in pieces) {
-      final path = Path()..addPolygon([points[a], points[b], points[c]], true);
+    for (final (ids, colour) in pieces) {
+      final path = Path()..addPolygon([for (final i in ids) points[i]], true);
       canvas.drawPath(path,
           Paint()..color = colour.withValues(alpha: seeThrough ? 0.4 : 1));
     }
@@ -445,8 +492,8 @@ class _LowPolyScreenState extends State<LowPolyScreen> {
           Padding(
               padding: const EdgeInsets.all(8),
               child: Text(both(
-                  'Tap 3 points for a piece (${pieces.length})',
-                  '৩টি পয়েন্টে চাপলে একটি টুকরো (${pieces.length})'))),
+                  'Tap $sides points in order (${pieces.length})',
+                  'ঘুরিয়ে পরপর $sides টি পয়েন্টে চাপুন (${pieces.length})'))),
           Expanded(
               child: LayoutBuilder(builder: (context, box) {
             fit = math.min(box.maxWidth / widget.page.width,
@@ -464,11 +511,12 @@ class _LowPolyScreenState extends State<LowPolyScreen> {
                                 painter: _LabPainter(
                                     widget.shapes, widget.clear, draw))))));
           })),
+          SafeArea(top: false, child: controls),
         ]),
       ));
 }
 
-/// Draw a line across the shape; one part folds over it.
+/// Tap corners, or draw a line across the shape; that part folds.
 class FoldScreen extends StatefulWidget {
   const FoldScreen(this.shapes, this.index, this.shape, this.corners,
       this.group, this.page, this.clear,
@@ -487,6 +535,9 @@ class FoldScreen extends StatefulWidget {
 class _FoldScreenState extends State<FoldScreen> {
   Offset? a, b;
   bool other = false; // fold the bigger part instead
+  bool byLine = false, inward = false;
+  final chosen = <int>{}; // corners to fold
+  double amount = 0.3;
   double depth = 0.45, shadow = 0.5;
   double fit = 1;
 
@@ -526,27 +577,16 @@ class _FoldScreenState extends State<FoldScreen> {
         .copy(angle: 0, radius: 0, group: widget.group);
   }
 
-  /// The new list of shapes, or null while the line does not cut the shape.
-  List<Shape>? get folded {
-    if (a == null || b == null || (b! - a!).distance < 10 / fit) return null;
-    var keep = part(1), flap = part(-1);
-    if (keep.length < 3 || flap.length < 3) return null;
-    if (area(keep) < 1 || area(flap) < 1) return null;
-    if ((area(flap) > area(keep)) != other) (keep, flap) = (flap, keep);
-
-    final d = (b! - a!) / (b! - a!).distance;
-    Offset foot(Offset p) =>
-        a! + d * ((p - a!).dx * d.dx + (p - a!).dy * d.dy);
-    final turned = [for (final p in flap) foot(p) * 2 - p];
+  /// A folded part: on top with a shadow, or tucked in (darker inside).
+  Shape flapShape(List<Offset> turned, Offset on, Offset d) {
     final mid = turned.reduce((x, y) => x + y) / turned.length.toDouble();
-    final away = mid - foot(mid);
+    final away = mid - (on + d * ((mid - on).dx * d.dx + (mid - on).dy * d.dy));
     final n = away / math.max(away.distance, 0.001);
-
-    // dark at the crease, lighter towards the free end
     final base = widget.shape.color;
-    final dark = Color.lerp(base, Colors.black, depth)!;
-    final bright = Color.lerp(base, Colors.black, depth * 0.15)!;
-    var piece = polygon(turned);
+    final dark =
+        Color.lerp(base, Colors.black, inward ? math.min(depth + 0.2, 1.0) : depth)!;
+    final end = inward ? base : Color.lerp(base, Colors.black, depth * 0.15)!;
+    final piece = polygon(turned);
     final r = piece.box;
     final w = math.max(r.width, 1.0);
     final along = [
@@ -555,23 +595,82 @@ class _FoldScreenState extends State<FoldScreen> {
     ];
     final from = (0.5 + along.reduce(math.min) / w).clamp(0.0, 1.0);
     final to = (0.5 + along.reduce(math.max) / w).clamp(from, 1.0);
-    piece = piece.copy(
+    return piece.copy(
         color: dark,
-        color2: bright,
+        color2: end,
         stops: [
           from,
           dark.toARGB32().toDouble(),
           to,
-          bright.toARGB32().toDouble()
+          end.toARGB32().toDouble()
         ],
         turnColor: n.direction * 180 / math.pi,
         radial: false,
-        shadow: widget.page.width * 0.008 * shadow,
-        blur: widget.page.width * 0.035 * shadow);
-    return [...widget.shapes]
-      ..[widget.index] = polygon(keep)
-      ..insert(widget.index + 1, piece);
+        shadow: inward ? 0 : widget.page.width * 0.008 * shadow,
+        blur: inward ? 0 : widget.page.width * 0.035 * shadow);
   }
+
+  List<Shape> put(List<Offset> body, List<Shape> flaps) => [...widget.shapes]
+    ..[widget.index] = polygon(body)
+    ..insertAll(widget.index + 1, flaps);
+
+  /// Every chosen corner folded by [amount].
+  List<Shape>? get cornersFolded {
+    if (chosen.isEmpty) return null;
+    final c = widget.corners, body = <Offset>[], flaps = <Shape>[];
+    for (var i = 0; i < c.length; i++) {
+      final v = c[i];
+      if (!chosen.contains(i)) {
+        body.add(v);
+        continue;
+      }
+      final p = c[(i + c.length - 1) % c.length] - v;
+      final q = c[(i + 1) % c.length] - v;
+      final far = amount * math.min(p.distance, q.distance);
+      final one = v + p / math.max(p.distance, 0.001) * far;
+      final two = v + q / math.max(q.distance, 0.001) * far;
+      body.addAll([one, two]);
+      final d = (two - one) / math.max((two - one).distance, 0.001);
+      final foot = one + d * ((v - one).dx * d.dx + (v - one).dy * d.dy);
+      flaps.add(flapShape([one, two, foot * 2 - v], one, d));
+    }
+    return put(body, flaps);
+  }
+
+  /// The new list of shapes, or null while nothing is folded.
+  List<Shape>? get folded {
+    if (!byLine) return cornersFolded;
+    if (a == null || b == null || (b! - a!).distance < 10 / fit) return null;
+    var keep = part(1), flap = part(-1);
+    if (keep.length < 3 || flap.length < 3) return null;
+    if (area(keep) < 1 || area(flap) < 1) return null;
+    if ((area(flap) > area(keep)) != other) (keep, flap) = (flap, keep);
+    final d = (b! - a!) / (b! - a!).distance;
+    Offset foot(Offset p) =>
+        a! + d * ((p - a!).dx * d.dx + (p - a!).dy * d.dy);
+    return put(
+        keep, [flapShape([for (final p in flap) foot(p) * 2 - p], a!, d)]);
+  }
+
+  void tap(Offset at) {
+    if (byLine) return;
+    final c = widget.corners;
+    var found = -1;
+    var best = 40 / fit;
+    for (var i = 0; i < c.length; i++) {
+      if ((c[i] - at).distance < best) {
+        best = (c[i] - at).distance;
+        found = i;
+      }
+    }
+    if (found < 0) return;
+    setState(() {
+      if (!chosen.remove(found)) chosen.add(found);
+    });
+  }
+
+  Widget choice(String label, bool on, VoidCallback set) => ChoiceChip(
+      label: Text(label), selected: on, onSelected: (_) => setState(set));
 
   @override
   Widget build(BuildContext context) {
@@ -591,8 +690,11 @@ class _FoldScreenState extends State<FoldScreen> {
           child: Column(children: [
         Padding(
             padding: const EdgeInsets.all(8),
-            child: Text(both('Drag a line across the shape',
-                'শেপের উপর দিয়ে আঙুল টেনে ভাঁজের দাগ দিন'))),
+            child: Text(byLine
+                ? both('Drag a line across the shape',
+                    'শেপের উপর দিয়ে আঙুল টেনে ভাঁজের দাগ দিন')
+                : both('Tap one or more corners',
+                    'এক বা একাধিক কোণার পয়েন্টে চাপ দিন'))),
         Expanded(
             child: LayoutBuilder(builder: (context, box) {
           fit = math.min(box.maxWidth / widget.page.width,
@@ -600,17 +702,30 @@ class _FoldScreenState extends State<FoldScreen> {
           return Center(
               child: FittedBox(
                   child: GestureDetector(
-                      onPanStart: (d) => setState(() {
+                      onTapUp: (d) => tap(d.localPosition),
+                      onPanStart: !byLine ? null : (d) => setState(() {
                             a = d.localPosition;
                             b = null;
                           }),
-                      onPanUpdate: (d) =>
+                      onPanUpdate: !byLine
+                          ? null
+                          : (d) =>
                           setState(() => b = d.localPosition),
                       child: CustomPaint(
                           size: widget.page,
                           painter: _LabPainter(
                               next ?? widget.shapes, widget.clear, (canvas) {
-                            if (a != null && b != null) {
+                            if (!byLine) {
+                              for (var i = 0; i < widget.corners.length; i++) {
+                                canvas.drawCircle(
+                                    widget.corners[i],
+                                    7 / fit,
+                                    Paint()
+                                      ..color = chosen.contains(i)
+                                          ? look.accent
+                                          : Colors.grey);
+                              }
+                            } else if (a != null && b != null) {
                               canvas.drawLine(
                                   a!,
                                   b!,
@@ -623,6 +738,15 @@ class _FoldScreenState extends State<FoldScreen> {
         Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Column(children: [
+              Wrap(spacing: 8, children: [
+                choice(both('Points', 'পয়েন্ট'), !byLine, () => byLine = false),
+                choice(both('Line', 'দাগ টেনে'), byLine, () => byLine = true),
+                choice(both('On top', 'উপরে'), !inward, () => inward = false),
+                choice(both('Tuck in', 'ভেতরে'), inward, () => inward = true),
+              ]),
+              if (!byLine)
+                _labSlider(both('Fold', 'ভাঁজ'), amount, 0.05, 0.48,
+                    (v) => setState(() => amount = v)),
               _labSlider(both('Darkness', 'গাঢ়ভাব'), depth, 0, 0.8,
                   (v) => setState(() => depth = v)),
               _labSlider(both('Shadow', 'ছায়া'), shadow, 0, 1,
@@ -758,6 +882,32 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
     });
   }
 
+  /// The sides that face [way].
+  Set<int> facing(Offset way) => {
+        for (var k = 0; k < widget.corners.length; k++)
+          if (-(inward(k).dx * way.dx + inward(k).dy * way.dy) > 0.38) k
+      };
+
+  Widget get directions => Wrap(spacing: 8, children: [
+        for (final (label, way) in [
+          (both('Top', 'উপরে'), const Offset(0, -1)),
+          (both('Bottom', 'নিচে'), const Offset(0, 1)),
+          (both('Left', 'বামে'), const Offset(-1, 0)),
+          (both('Right', 'ডানে'), const Offset(1, 0)),
+        ])
+          FilterChip(
+              label: Text(label),
+              selected:
+                  facing(way).isNotEmpty && sides.containsAll(facing(way)),
+              onSelected: (on) => setState(() => on
+                  ? sides.addAll(facing(way))
+                  : sides.removeAll(facing(way)))),
+        ActionChip(
+            label: Text(both('All sides', 'চারদিক')),
+            onPressed: () => setState(() => sides.addAll(
+                List.generate(widget.corners.length, (k) => k)))),
+      ]);
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Edge Light'), actions: [
@@ -797,6 +947,7 @@ class _EdgeLightScreenState extends State<EdgeLightScreen> {
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Column(children: [
+                directions,
                 _labSlider(both('Width', 'চওড়া'), wide, 0.03, 0.6,
                     (v) => setState(() => wide = v)),
                 _labSlider(both('Brightness', 'উজ্জ্বলতা'), bright, 0.1, 1,
