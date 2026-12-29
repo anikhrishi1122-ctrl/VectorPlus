@@ -989,6 +989,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       key.startsWith('guides_') ||
       key.startsWith('tpl_') ||
       key.startsWith('name_') ||
+      key.startsWith('png_') ||
       key == 'brand' ||
       key == 'look' ||
       key == 'palette';

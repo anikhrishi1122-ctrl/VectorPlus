@@ -1,4 +1,4 @@
-// EDITOR FILE V58
+// EDITOR FILE V59
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -4982,18 +4982,116 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
-  /// Stickers, shapes and badges together, one tab for each.
-  void elementsSheet() {
-    sheet((c, _) {
+  /// The person's own PNG pictures: add some, tap to place, hold to remove.
+  Widget myPngs(Store store, BuildContext c, StateSetter setSheet) {
+    final keys = [
+      for (final k in store.getKeys())
+        if (k.startsWith('png_')) k
+    ]..sort((a, b) => b.compareTo(a)); // newest first
+    return GridView.count(
+      crossAxisCount: 5,
+      padding: const EdgeInsets.all(8),
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      children: [
+        InkWell(
+          onTap: () async {
+            await addMyPngs(store);
+            if (c.mounted) setSheet(() {});
+          },
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+                border: Border.all(color: _orange),
+                borderRadius: BorderRadius.circular(10)),
+            child: Icon(Icons.add, color: _orange),
+          ),
+        ),
+        for (final key in keys)
+          InkWell(
+            key: ValueKey(key),
+            onTap: () {
+              Navigator.pop(c);
+              addImage(from: () => Picture.load(store.getString(key)!));
+            },
+            onLongPress: () async {
+              final yes = await showDialog<bool>(
+                context: c,
+                builder: (d) => AlertDialog(
+                  title: Text(both('Remove this PNG?', 'এই PNG মুছবেন?')),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(d, false),
+                        child: Text(tr('Cancel'))),
+                    TextButton(
+                        onPressed: () => Navigator.pop(d, true),
+                        child: Text(tr('Delete'))),
+                  ],
+                ),
+              );
+              if (yes != true) return;
+              await store.remove(key);
+              if (c.mounted) setSheet(() {});
+            },
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: ColoredBox(
+                color: const Color(0xFFBDBDBD),
+                child: Image.memory(base64Decode(store.getString(key)!),
+                    fit: BoxFit.contain, cacheWidth: 160),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Picks PNG files and keeps them, at most 1600 px wide or tall. The file
+  /// is read as it is, so see-through parts stay see-through.
+  Future<void> addMyPngs(Store store) async {
+    try {
+      final files = await openFiles(acceptedTypeGroups: const [
+        XTypeGroup(
+            label: 'PNG', extensions: ['png'], mimeTypes: ['image/png'])
+      ]);
+      var n = 0;
+      for (final file in files) {
+        var bytes = await file.readAsBytes();
+        final probe =
+            (await (await ui.instantiateImageCodec(bytes)).getNextFrame())
+                .image;
+        if (math.max(probe.width, probe.height) > 1600) {
+          final wide = probe.width >= probe.height;
+          final codec = await ui.instantiateImageCodec(bytes,
+              targetWidth: wide ? 1600 : null,
+              targetHeight: wide ? null : 1600);
+          final small = (await codec.getNextFrame()).image;
+          final png = await small.toByteData(format: ui.ImageByteFormat.png);
+          bytes = png!.buffer.asUint8List();
+        }
+        await store.setString(
+            'png_${DateTime.now().millisecondsSinceEpoch}_${n++}',
+            base64Encode(bytes));
+      }
+    } catch (_) {
+      if (mounted) message(both('Could not add the PNG', 'PNG যোগ করা গেল না'));
+    }
+  }
+
+  /// Stickers, shapes, badges and own PNGs together, one tab for each.
+  Future<void> elementsSheet() async {
+    final store = await Store.getInstance();
+    if (!mounted) return;
+    sheet((c, setSheet) {
       final middle = Offset(widget.width / 2, widget.height / 2);
       final side = math.min(widget.width, widget.height);
       return DefaultTabController(
-        length: 3,
+        length: 4,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           TabBar(labelColor: _orange, indicatorColor: _orange, tabs: [
             Tab(icon: const Icon(Icons.emoji_emotions_outlined), text: tr('Sticker')),
             Tab(icon: const Icon(Icons.category_outlined), text: tr('Shapes')),
             Tab(icon: const Icon(Icons.workspace_premium_outlined), text: tr('Badge')),
+            const Tab(icon: Icon(Icons.image_outlined), text: 'PNG'),
           ]),
           Flexible(
             child: SizedBox(
@@ -5030,6 +5128,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   Navigator.pop(c);
                   place(badge(name, middle, side * 0.7, newGroup()));
                 }),
+                myPngs(store, c, setSheet),
               ]),
             ),
           ),
@@ -5213,17 +5312,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
     sheet((c, _) => ListView(
           shrinkWrap: true,
           children: [
-            ListTile(
-              leading: const Icon(Icons.zoom_out_map),
-              title: Text(both('Resize the logo', 'লোগো ছোট-বড় করুন')),
-              subtitle: Text(both('On this page; chosen layers, or all',
-                  'এই পেজেই; বাছাই করা layer, নাহলে সব')),
-              onTap: () {
-                Navigator.pop(c);
-                resizeLogo();
-              },
-            ),
-            const Divider(),
             ListTile(title: Text(both('A copy will be made in the new size', 'নতুন মাপে একটি কপি হবে'))),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
@@ -5551,69 +5639,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
       };
     });
     message(both('Traced picture added here', 'ট্রেস করা ছবি এই প্রজেক্টে এসেছে'));
-  }
-
-  /// The layers a logo resize works on: the chosen ones, or else everything
-  /// except the background and locked things.
-  List<int> get resizable {
-    final from = picked.isNotEmpty
-        ? picked
-        : {for (var i = 0; i < shapes.length; i++) i};
-    return [
-      for (final i in from)
-        if (!shapes[i].locked && shapes[i].name != 'Background') i
-    ];
-  }
-
-  /// Makes the logo itself bigger or smaller around its own middle.
-  Future<void> resizeLogo() async {
-    final list = resizable;
-    if (list.isEmpty) {
-      message(both('Nothing to resize', 'ছোট-বড় করার মতো কিছু নেই'));
-      return;
-    }
-    var percent = 100.0;
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setBox) => AlertDialog(
-          title: Text(both('Logo size', 'লোগোর মাপ')),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('${percent.round()}%'),
-            Slider(
-                min: 10,
-                max: 300,
-                divisions: 58,
-                value: percent,
-                onChanged: (v) => setBox(() => percent = v)),
-            Wrap(spacing: 8, children: [
-              for (final n in const [50.0, 75.0, 125.0, 150.0, 200.0])
-                ActionChip(
-                    label: Text('${n.round()}%'),
-                    onPressed: () => setBox(() => percent = n)),
-            ]),
-          ]),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(c, false),
-                child: Text(tr('Cancel'))),
-            TextButton(
-                onPressed: () => Navigator.pop(c, true),
-                child: Text(tr('OK'))),
-          ],
-        ),
-      ),
-    );
-    if (yes != true || !mounted || percent == 100) return;
-    var all = shapes[list.first].visual;
-    for (final i in list) {
-      all = all.expandToInclude(shapes[i].visual);
-    }
-    final next = [...shapes];
-    for (final i in list) {
-      next[i] = scaled(next[i], percent / 100, all.center, all.center);
-    }
-    change(next);
   }
 
   /// A width and height typed by hand.
