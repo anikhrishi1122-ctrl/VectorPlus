@@ -1,0 +1,594 @@
+// LAB FILE V1: test tools (Low Poly, Fold, Auto Shade).
+// To remove them: delete this file, the "part 'lab.dart';" line and the
+// three lines in editor.dart that mention labDraw or labItems.
+part of 'editor.dart';
+
+extension LabTools on _CanvasScreenState {
+  /// Added to the Draw menu.
+  List<(IconData, String, VoidCallback, bool)> get labDraw => [
+        if (look.lab) (Icons.details, 'Low Poly', openLowPoly, false),
+      ];
+
+  /// Added to the menu of a selection.
+  List<(IconData, String, VoidCallback, bool)> get labItems => [
+        if (look.lab) ...[
+          if (picked.length == 1)
+            (Icons.flip_to_front, 'Fold', openFold, false),
+          (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
+        ]
+      ];
+
+  int get _newGroup =>
+      shapes.fold(0, (m, s) => math.max(m, s.group)) + 1;
+
+  Future<void> openLowPoly() async {
+    final old = shapes;
+    final made = await Navigator.push<List<Shape>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => LowPolyScreen(
+                old, Size(widget.width, widget.height), clear)));
+    if (made == null || made.isEmpty || !mounted) return;
+    final group = _newGroup;
+    change([...shapes, for (final s in made) s.copy(group: group)]);
+    setState(() => picked = {
+          for (var i = shapes.length - made.length; i < shapes.length; i++) i
+        });
+  }
+
+  Future<void> openFold() async {
+    final old = shapes;
+    final i = picked.first;
+    final s = withPoints(old[i]);
+    if (s.locked) return message('This shape is locked');
+    var straight = s.type == 'poly';
+    var corners = s.points;
+    if (s.type == 'pen' && s.closed && s.breaks.isEmpty) {
+      final p = s.points;
+      straight = [
+        for (var k = 0; k < p.length; k += 3)
+          (p[k + 1] - p[k]).distance < 0.5 && (p[k + 2] - p[k]).distance < 0.5
+      ].every((v) => v);
+      corners = [for (var k = 0; k < p.length; k += 3) p[k]];
+    }
+    if (!straight || corners.length < 3) {
+      return message(both('Fold works on shapes with straight sides',
+          'ভাঁজ শুধু সোজা ধারওয়ালা শেপে কাজ করে'));
+    }
+    final centre = s.box.center;
+    final next = await Navigator.push<List<Shape>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => FoldScreen(
+                old,
+                i,
+                s,
+                [for (final p in corners) turn(p, centre, s.angle)],
+                s.group != 0 ? s.group : _newGroup,
+                Size(widget.width, widget.height),
+                clear)));
+    if (next == null || !mounted || !identical(old, shapes)) return;
+    change(next);
+    setState(() => picked = {i, i + 1});
+  }
+
+  /// Light and dark shades for the picked shapes, from one side.
+  Future<void> autoShade() async {
+    final old = shapes;
+    final ids = [
+      for (final i in picked)
+        if (!old[i].locked &&
+            !old[i].isLine &&
+            !const ['text', 'image', 'clip'].contains(old[i].type))
+          i
+    ];
+    if (ids.isEmpty) {
+      return message(both('Pick closed shapes first', 'আগে বন্ধ শেপ বাছুন'));
+    }
+    final centres = {
+      for (final i in ids) i: old[i].worldPath.getBounds().center
+    };
+    final middle =
+        centres.values.reduce((a, b) => a + b) / ids.length.toDouble();
+    final reach = centres.values
+        .fold(1.0, (double m, c) => math.max(m, (c - middle).distance));
+    final colours = <Color>{
+      for (final i in ids) old[i].color,
+      const Color(0xFF0EA5E9),
+      const Color(0xFF7C3AED),
+      const Color(0xFFF97316),
+      const Color(0xFFDC2626),
+      const Color(0xFF65A30D),
+    }.take(8).toList();
+    Color? base; // null: every shape keeps its own colour
+    var light = 315.0, strength = 0.2;
+
+    List<Shape> shaded() {
+      final a = light * math.pi / 180;
+      final from = Offset(math.cos(a), math.sin(a));
+      final out = [...old];
+      for (final i in ids) {
+        final s = old[i];
+        final d = (centres[i]! - middle) / reach;
+        var tilt = 0.0; // the longest side gives each piece its own slope
+        if (s.type == 'poly') {
+          var long = Offset.zero;
+          for (var k = 0; k < s.points.length; k++) {
+            final e = s.points[(k + 1) % s.points.length] - s.points[k];
+            if (e.distance > long.distance) long = e;
+          }
+          tilt = math.cos(2 * (long.direction + s.angle - a));
+        }
+        final t = (0.65 * (d.dx * from.dx + d.dy * from.dy) + 0.35 * tilt)
+            .clamp(-1.0, 1.0);
+        final hsl = HSLColor.fromColor(base ?? s.color);
+        final colour = hsl
+            .withLightness((hsl.lightness + strength * t).clamp(0.05, 0.95))
+            .toColor();
+        out[i] = s.copy(
+            color: colour,
+            stroke: s.stroke == s.color ? colour : null,
+            noGradient: true);
+      }
+      return out;
+    }
+
+    setState(() => shapes = shaded());
+    final keep = await showModalBottomSheet<bool>(
+        context: context,
+        barrierColor: Colors.transparent,
+        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+              void apply(VoidCallback set) {
+                redraw(set);
+                setState(() => shapes = shaded());
+              }
+
+              Widget dot(Color? colour) => GestureDetector(
+                  onTap: () => apply(() => base = colour),
+                  child: Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                          color: colour,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color:
+                                  base == colour ? look.accent : Colors.grey,
+                              width: base == colour ? 3 : 1)),
+                      child: colour == null
+                          ? const Icon(Icons.palette_outlined, size: 18)
+                          : null));
+
+              return SafeArea(
+                  child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Wrap(spacing: 8, runSpacing: 8, children: [
+                          dot(null),
+                          for (final x in colours) dot(x)
+                        ]),
+                        _labSlider(both('Light', 'আলোর দিক'), light, 0, 360,
+                            (v) => apply(() => light = v)),
+                        _labSlider(both('Strength', 'গভীরতা'), strength, 0,
+                            0.45, (v) => apply(() => strength = v)),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: Text(both('Apply', 'রাখুন'))),
+                      ])));
+            }));
+    if (!mounted) return;
+    setState(() {
+      if (keep == true) {
+        commit(old);
+      } else {
+        shapes = old;
+      }
+    });
+  }
+}
+
+Widget _labSlider(String label, double value, double min, double max,
+        ValueChanged<double> onChanged) =>
+    Row(children: [
+      SizedBox(
+          width: 80,
+          child: Text(label, style: const TextStyle(fontSize: 12))),
+      Expanded(
+          child: Slider(
+              value: value, min: min, max: max, onChanged: onChanged)),
+    ]);
+
+/// The page as it is, with extra drawing on top.
+class _LabPainter extends CustomPainter {
+  _LabPainter(this.shapes, this.clear, this.over);
+  final List<Shape> shapes;
+  final bool clear;
+  final void Function(Canvas) over;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    if (!clear) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    }
+    ArtPainter(shapes, -1).paint(canvas, size);
+    over(canvas);
+  }
+
+  @override
+  bool shouldRepaint(_LabPainter old) => true;
+}
+
+/// Tap three points for one piece; the colour is taken from the picture.
+class LowPolyScreen extends StatefulWidget {
+  const LowPolyScreen(this.shapes, this.page, this.clear, {super.key});
+  final List<Shape> shapes;
+  final Size page;
+  final bool clear;
+
+  @override
+  State<LowPolyScreen> createState() => _LowPolyScreenState();
+}
+
+class _LowPolyScreenState extends State<LowPolyScreen> {
+  final view = TransformationController();
+  var points = <Offset>[];
+  var pieces = <(int, int, int, Color)>[];
+  var waiting = <int>[]; // corners of the piece being made
+  final past = <(List<Offset>, List<(int, int, int, Color)>, List<int>)>[];
+  bool seeThrough = false;
+  ByteData? pixels;
+  int wide = 0, high = 0;
+  double scale = 1, fit = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    read();
+  }
+
+  /// A copy of the page to take colours from. With photos on the page only
+  /// they are read, at full strength, so a faded reference gives true colours.
+  Future<void> read() async {
+    final photos = [
+      for (final s in widget.shapes)
+        if (s.type == 'image' && !s.hidden) s.copy(opacity: 1)
+    ];
+    scale = math.min(1.0, 1200 / widget.page.longestSide);
+    wide = math.max(1, (widget.page.width * scale).round());
+    high = math.max(1, (widget.page.height * scale).round());
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)..scale(scale);
+    ArtPainter(photos.isEmpty ? widget.shapes : photos, -1)
+        .paint(canvas, widget.page);
+    final image = await recorder.endRecording().toImage(wide, high);
+    final data = await image.toByteData();
+    image.dispose();
+    if (mounted) setState(() => pixels = data);
+  }
+
+  Color colourOf(Offset a, Offset b, Offset c) {
+    final mid = (a + b + c) / 3;
+    final found = <Color>[];
+    for (final p in [
+      mid,
+      for (final v in [a, b, c]) ...[
+        Offset.lerp(mid, v, 0.33)!,
+        Offset.lerp(mid, v, 0.66)!
+      ]
+    ]) {
+      final x = (p.dx * scale).floor(), y = (p.dy * scale).floor();
+      if (x < 0 || y < 0 || x >= wide || y >= high) continue;
+      final at = (y * wide + x) * 4;
+      if (pixels!.getUint8(at + 3) < 128) continue;
+      found.add(Color.fromARGB(255, pixels!.getUint8(at),
+          pixels!.getUint8(at + 1), pixels!.getUint8(at + 2)));
+    }
+    if (found.isEmpty) return const Color(0xFF9CA3AF);
+    // the middle one by brightness, so edges do not muddy the colour
+    found.sort(
+        (p, q) => p.computeLuminance().compareTo(q.computeLuminance()));
+    return found[found.length ~/ 2];
+  }
+
+  double get near => 20 / (fit * view.value.getMaxScaleOnAxis());
+
+  void tap(Offset at) {
+    if (pixels == null) return;
+    var hit = -1;
+    var best = near;
+    for (var i = 0; i < points.length; i++) {
+      final far = (points[i] - at).distance;
+      if (far < best) {
+        best = far;
+        hit = i;
+      }
+    }
+    if (hit >= 0 && waiting.contains(hit)) return;
+    setState(() {
+      past.add(([...points], [...pieces], [...waiting]));
+      if (hit < 0) {
+        points.add(at);
+        hit = points.length - 1;
+      }
+      waiting.add(hit);
+      if (waiting.length == 3) {
+        final a = points[waiting[0]],
+            b = points[waiting[1]],
+            c = points[waiting[2]];
+        final u = b - a, v = c - a;
+        if ((u.dx * v.dy - u.dy * v.dx).abs() > 1) {
+          pieces.add(
+              (waiting[0], waiting[1], waiting[2], colourOf(a, b, c)));
+        }
+        waiting = [];
+      }
+    });
+  }
+
+  void undo() {
+    if (past.isEmpty) return;
+    setState(() {
+      final (p, t, w) = past.removeLast();
+      points = p;
+      pieces = t;
+      waiting = w;
+    });
+  }
+
+  List<Shape> get made => [
+        for (final (a, b, c, colour) in pieces)
+          // a hair of border in the same colour hides the seams
+          Shape('poly', [points[a], points[b], points[c]], colour,
+              stroke: colour, width: 1, closed: true)
+      ];
+
+  Future<void> leave() async {
+    final yes = pieces.isEmpty ||
+        await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                        title: Text(both('Discard the pieces?',
+                            'টুকরোগুলো বাদ দেবেন?')),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: Text(both('No', 'না'))),
+                          TextButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: Text(both('Yes', 'হ্যাঁ'))),
+                        ])) ==
+            true;
+    if (yes && mounted) Navigator.pop(context);
+  }
+
+  void draw(Canvas canvas) {
+    for (final (a, b, c, colour) in pieces) {
+      final path = Path()..addPolygon([points[a], points[b], points[c]], true);
+      canvas.drawPath(path,
+          Paint()..color = colour.withValues(alpha: seeThrough ? 0.4 : 1));
+    }
+    final r = near / 4;
+    for (var i = 0; i < points.length; i++) {
+      canvas.drawCircle(points[i], r * 1.4, Paint()..color = Colors.black);
+      canvas.drawCircle(points[i], r,
+          Paint()..color = waiting.contains(i) ? look.accent : Colors.white);
+    }
+    for (var i = 1; i < waiting.length; i++) {
+      canvas.drawLine(
+          points[waiting[i - 1]],
+          points[waiting[i]],
+          Paint()
+            ..color = look.accent
+            ..strokeWidth = r / 2);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (done, _) {
+        if (!done) leave();
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Low Poly'), actions: [
+          IconButton(
+              tooltip: both('See the picture', 'নিচের ছবি দেখুন'),
+              onPressed: () => setState(() => seeThrough = !seeThrough),
+              icon: Icon(seeThrough ? Icons.opacity : Icons.water_drop)),
+          IconButton(onPressed: undo, icon: const Icon(Icons.undo)),
+          IconButton(
+              onPressed: () => Navigator.pop(context, made),
+              icon: const Icon(Icons.check)),
+        ]),
+        body: Column(children: [
+          Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(both(
+                  'Tap 3 points for a piece (${pieces.length})',
+                  '৩টি পয়েন্টে চাপলে একটি টুকরো (${pieces.length})'))),
+          Expanded(
+              child: LayoutBuilder(builder: (context, box) {
+            fit = math.min(box.maxWidth / widget.page.width,
+                box.maxHeight / widget.page.height);
+            return InteractiveViewer(
+                transformationController: view,
+                maxScale: 12,
+                onInteractionEnd: (_) => setState(() {}),
+                child: Center(
+                    child: FittedBox(
+                        child: GestureDetector(
+                            onTapUp: (d) => tap(d.localPosition),
+                            child: CustomPaint(
+                                size: widget.page,
+                                painter: _LabPainter(
+                                    widget.shapes, widget.clear, draw))))));
+          })),
+        ]),
+      ));
+}
+
+/// Draw a line across the shape; one part folds over it.
+class FoldScreen extends StatefulWidget {
+  const FoldScreen(this.shapes, this.index, this.shape, this.corners,
+      this.group, this.page, this.clear,
+      {super.key});
+  final List<Shape> shapes;
+  final int index, group;
+  final Shape shape;
+  final List<Offset> corners; // as seen on the page
+  final Size page;
+  final bool clear;
+
+  @override
+  State<FoldScreen> createState() => _FoldScreenState();
+}
+
+class _FoldScreenState extends State<FoldScreen> {
+  Offset? a, b;
+  bool other = false; // fold the bigger part instead
+  double depth = 0.45, shadow = 0.5;
+  double fit = 1;
+
+  /// The part of the shape on one side of the line.
+  List<Offset> part(double sign) {
+    final d = b! - a!;
+    double side(Offset p) =>
+        sign * (d.dx * (p.dy - a!.dy) - d.dy * (p.dx - a!.dx));
+    final out = <Offset>[];
+    final c = widget.corners;
+    for (var i = 0; i < c.length; i++) {
+      final p = c[i], q = c[(i + 1) % c.length];
+      final sp = side(p), sq = side(q);
+      if (sp >= 0) out.add(p);
+      if (sp * sq < 0) out.add(Offset.lerp(p, q, sp / (sp - sq))!);
+    }
+    return out;
+  }
+
+  double area(List<Offset> p) {
+    var sum = 0.0;
+    for (var i = 0; i < p.length; i++) {
+      final q = p[(i + 1) % p.length];
+      sum += p[i].dx * q.dy - q.dx * p[i].dy;
+    }
+    return sum.abs() / 2;
+  }
+
+  Shape polygon(List<Offset> points) {
+    final j = widget.shape.toJson();
+    j['t'] = 'poly';
+    j['z'] = true;
+    j['p'] = [for (final p in points) ...[p.dx, p.dy]];
+    final picture = widget.shape.picture;
+    return Shape.fromJson(
+            j, {if (picture != null) picture.data: picture})
+        .copy(angle: 0, radius: 0, group: widget.group);
+  }
+
+  /// The new list of shapes, or null while the line does not cut the shape.
+  List<Shape>? get folded {
+    if (a == null || b == null || (b! - a!).distance < 10 / fit) return null;
+    var keep = part(1), flap = part(-1);
+    if (keep.length < 3 || flap.length < 3) return null;
+    if (area(keep) < 1 || area(flap) < 1) return null;
+    if ((area(flap) > area(keep)) != other) (keep, flap) = (flap, keep);
+
+    final d = (b! - a!) / (b! - a!).distance;
+    Offset foot(Offset p) =>
+        a! + d * ((p - a!).dx * d.dx + (p - a!).dy * d.dy);
+    final turned = [for (final p in flap) foot(p) * 2 - p];
+    final mid = turned.reduce((x, y) => x + y) / turned.length.toDouble();
+    final away = mid - foot(mid);
+    final n = away / math.max(away.distance, 0.001);
+
+    // dark at the crease, lighter towards the free end
+    final base = widget.shape.color;
+    final dark = Color.lerp(base, Colors.black, depth)!;
+    final bright = Color.lerp(base, Colors.black, depth * 0.15)!;
+    var piece = polygon(turned);
+    final r = piece.box;
+    final w = math.max(r.width, 1.0);
+    final along = [
+      for (final p in turned)
+        (p - r.center).dx * n.dx + (p - r.center).dy * n.dy
+    ];
+    final from = (0.5 + along.reduce(math.min) / w).clamp(0.0, 1.0);
+    final to = (0.5 + along.reduce(math.max) / w).clamp(from, 1.0);
+    piece = piece.copy(
+        color: dark,
+        color2: bright,
+        stops: [
+          from,
+          dark.toARGB32().toDouble(),
+          to,
+          bright.toARGB32().toDouble()
+        ],
+        turnColor: n.direction * 180 / math.pi,
+        radial: false,
+        shadow: widget.page.width * 0.008 * shadow,
+        blur: widget.page.width * 0.035 * shadow);
+    return [...widget.shapes]
+      ..[widget.index] = polygon(keep)
+      ..insert(widget.index + 1, piece);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final next = folded;
+    return Scaffold(
+      appBar: AppBar(title: Text(both('Fold', 'ভাঁজ')), actions: [
+        IconButton(
+            tooltip: both('Other part', 'অন্য অংশ'),
+            onPressed: () => setState(() => other = !other),
+            icon: const Icon(Icons.swap_horiz)),
+        IconButton(
+            onPressed:
+                next == null ? null : () => Navigator.pop(context, next),
+            icon: const Icon(Icons.check)),
+      ]),
+      body: SafeArea(
+          child: Column(children: [
+        Padding(
+            padding: const EdgeInsets.all(8),
+            child: Text(both('Drag a line across the shape',
+                'শেপের উপর দিয়ে আঙুল টেনে ভাঁজের দাগ দিন'))),
+        Expanded(
+            child: LayoutBuilder(builder: (context, box) {
+          fit = math.min(box.maxWidth / widget.page.width,
+              box.maxHeight / widget.page.height);
+          return Center(
+              child: FittedBox(
+                  child: GestureDetector(
+                      onPanStart: (d) => setState(() {
+                            a = d.localPosition;
+                            b = null;
+                          }),
+                      onPanUpdate: (d) =>
+                          setState(() => b = d.localPosition),
+                      child: CustomPaint(
+                          size: widget.page,
+                          painter: _LabPainter(
+                              next ?? widget.shapes, widget.clear, (canvas) {
+                            if (a != null && b != null) {
+                              canvas.drawLine(
+                                  a!,
+                                  b!,
+                                  Paint()
+                                    ..color = look.accent
+                                    ..strokeWidth = 2 / fit);
+                            }
+                          })))));
+        })),
+        Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(children: [
+              _labSlider(both('Darkness', 'গাঢ়ভাব'), depth, 0, 0.8,
+                  (v) => setState(() => depth = v)),
+              _labSlider(both('Shadow', 'ছায়া'), shadow, 0, 1,
+                  (v) => setState(() => shadow = v)),
+            ])),
+      ])),
+    );
+  }
+}

@@ -1,4 +1,4 @@
-// VERSION 50
+// VERSION 51
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -1202,6 +1202,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     'CMYK প্রিভিউ (ছাপার রং)'),
                 look.proof,
                 (v) => keep(() => look.proof = v)),
+            toggle(
+                Icons.science_outlined,
+                both('Test tools (Low Poly, Fold, Shade)',
+                    'পরীক্ষামূলক টুল (Low Poly, Fold, Shade)'),
+                look.lab,
+                (v) => keep(() => look.lab = v)),
             toggle(
                 Icons.crop_free,
                 both('Show items outside artboard',

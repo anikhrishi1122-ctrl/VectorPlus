@@ -1,4 +1,4 @@
-// EDITOR FILE V63
+// EDITOR FILE V64
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -37,6 +37,8 @@ import 'table.dart';
 import 'composer.dart';
 import 'tabletemplates.dart';
 import 'qrmake.dart';
+
+part 'lab.dart';
 
 Color get _orange => look.accent;
 Color get _panel => look.panel;
@@ -4607,7 +4609,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// The Edit menu's sections: 0 text or photo, 1 shape, 2 path, 3 style,
   /// 4 arrange.
   static int editGroup(String label) {
-    if (const ['Size', 'Corner', 'Split', 'Shear', 'Distort'].contains(label)) {
+    if (const ['Size', 'Corner', 'Split', 'Shear', 'Distort', 'Fold'].contains(label)) {
       return 1;
     }
     if (const ['Points', 'Join', 'Smooth', 'Offset Path', 'Border to Shape']
@@ -4615,7 +4617,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return 2;
     }
     if (const [
-      'Gradient', 'Border', 'Copy style', 'Paste style' //
+      'Gradient', 'Border', 'Copy style', 'Paste style', 'Auto Shade' //
     ].contains(label)) {
       return 3;
     }
@@ -4936,6 +4938,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.carpenter, 'Knife', () => startCutTool('knife'), tool == 'knife'),
         (Icons.content_cut, 'Scissors', () => startCutTool('scissors'),
             tool == 'scissors'),
+        ...labDraw,
       ];
 
   void changePoint(String op) {
@@ -5955,6 +5958,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.border_style, 'Border to Shape', outlineBorder, false),
       if (picked.any((i) => canEdit(shapes[i])))
         (Icons.transform, 'Distort', freeDistort, false),
+      ...labItems,
       if (first.group != 0 &&
           first.group != inside &&
           picked.every((i) => shapes[i].group == first.group))
