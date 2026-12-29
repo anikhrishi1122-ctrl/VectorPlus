@@ -1,4 +1,4 @@
-// EDITOR FILE V65
+// EDITOR FILE V66
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -176,6 +176,7 @@ class Shape {
       this.width = 3,
       this.text = '',
       this.name = '',
+      this.groupName = '',
       this.sym = 0,
       this.angle = 0,
       this.size = 80,
@@ -241,6 +242,7 @@ class Shape {
       this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
   final int blend; // index in blendModes
   final String name; // layer name the person gave, '' = none
+  final String groupName; // name of the group it is in, '' = none
   /// Pen shapes with holes or several parts (outlined letters):
   /// the number of the point where each further part starts.
   final List<int> breaks;
@@ -364,6 +366,7 @@ class Shape {
           bool noGradient = false,
           String? text,
           String? name,
+          String? groupName,
           int? sym,
           double? width,
           double? angle,
@@ -440,6 +443,7 @@ class Shape {
           bold: bold ?? this.bold,
           text: text ?? this.text,
           name: name ?? this.name,
+          groupName: groupName ?? this.groupName,
           sym: sym ?? this.sym,
           kids: kids,
           op: op,
@@ -904,6 +908,7 @@ class Shape {
         'b': bold,
         'fn': font,
         if (name.isNotEmpty) 'nm': name,
+        if (groupName.isNotEmpty) 'gn': groupName,
         'i': italic,
         'sh': shadow,
         'bl': blur,
@@ -974,6 +979,7 @@ class Shape {
       width: (j['w'] as num?)?.toDouble() ?? (pencil ? 8 : 3),
       text: j['x'] ?? '',
       name: j['nm'] ?? '',
+      groupName: j['gn'] ?? '',
       angle: (j['a'] as num?)?.toDouble() ?? 0,
       size: (j['f'] as num?)?.toDouble() ?? 80,
       closed: j['z'] ?? false,
@@ -4110,7 +4116,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void toggleGroup() {
     final g = isGroup ? 0 : newGroup();
-    edit((s) => s.copy(group: g));
+    edit((s) => s.copy(group: g, groupName: ''));
     setState(() => many = false);
   }
 
@@ -7480,6 +7486,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
       Widget groupRow(int at) {
         final (g, block) = rows[at];
+        final given = block
+            .map((j) => shapes[j].groupName)
+            .firstWhere((n) => n.isNotEmpty, orElse: () => '');
         final hidden = block.every((j) => shapes[j].hidden);
         final locked = block.every((j) => shapes[j].locked);
         return ListTile(
@@ -7505,8 +7514,21 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     painter: _ThumbPainter(shapes[block.first],
                         [for (final j in block.reversed) shapes[j]]))),
           ]),
+          // hold the row to give the group a name
+          onLongPress: () async {
+            final name =
+                await askName(context, both('Group name', 'গ্রুপের নাম'), given);
+            if (name == null || !mounted) return;
+            // the list may have changed while the box was open
+            final now = [
+              for (var j = 0; j < shapes.length; j++)
+                if (shapes[j].group == g) j
+            ];
+            setAll(now, (s) => s.copy(groupName: name.trim()));
+            if (c.mounted) setSheet(() {});
+          },
           title: Text(
-            '${both('Group', 'গ্রুপ')} (${block.length})',
+            '${given.isEmpty ? both('Group', 'গ্রুপ') : given} (${block.length})',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

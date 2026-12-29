@@ -1,4 +1,4 @@
-// PDF FILE V7: PDF and EPS made of real curves, in RGB or CMYK.
+// PDF FILE V8: PDF and EPS made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:convert';
 import 'dart:io' show zlib;
@@ -525,19 +525,38 @@ Future<void> _group(_Pdf pdf, Shape s, Shape plain, bool solid) async {
   page.write('/$name Do\nQ\n');
 }
 
-/// Puts [drawing] on the page as one group. A PDF program such as
-/// Illustrator sees such a sheet as objects that belong together.
-void _keepGroup(_Pdf pdf, String drawing, Doc d) {
-  final packed = zlib.encode(drawing.codeUnits);
-  final id = pdf.add(
-      '<< /Type /XObject /Subtype /Form '
-      '/BBox [${_n(-d.w)} ${_n(-d.h)} ${_n(d.w * 2)} ${_n(d.h * 2)}] '
-      '/Group << /S /Transparency >> /Resources ${pdf.resources} '
-      '/Filter /FlateDecode /Length ${packed.length} >>',
-      packed);
-  final name = 'F${pdf.groups++}';
-  pdf.images.add('/$name $id 0 R');
-  pdf.body.write('q\n/$name Do\nQ\n');
+/// The room a shape needs, with border, shadow and glow.
+Rect _room(Shape s) => s.visual.inflate(s.width * 4 +
+    s.outline * 2 +
+    s.shadow * 2 +
+    s.blur * 3 +
+    s.fx.spread * 2 +
+    blurReach(s) +
+    (s.type == 'text' ? s.size * 0.5 : 0) +
+    (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0) +
+    (s.deco.warp == 0 ? 0 : s.visual.longestSide) +
+    10);
+
+/// The shapes in writing order, the members of a group next to each other.
+/// A shape moves down to its group only if that changes nothing on the page
+/// (it overlaps none of the shapes it passes).
+List<Shape> _gathered(List<Shape> shapes) {
+  final list = [...shapes];
+  for (var i = 1; i < list.length; i++) {
+    final s = list[i];
+    if (s.group == 0 || s.frosted || list[i - 1].group == s.group) continue;
+    final last = list.lastIndexWhere((x) => x.group == s.group, i - 1);
+    if (last == -1) continue;
+    final room = _room(s);
+    if (list
+        .sublist(last + 1, i)
+        .every((x) => !x.frosted && !_room(x).overlaps(room))) {
+      list
+        ..removeAt(i)
+        ..insert(last + 1, s);
+    }
+  }
+  return list;
 }
 
 // ---------- text that stays editable (AI) ----------
@@ -715,27 +734,31 @@ Future<Uint8List> vectorPdf(Doc d,
   pdf.body.write(pdf.colour(Colors.white));
   pdf.body.write('$paper f\n');
   pdf.page = Size(d.w, d.h);
-  // shapes grouped in the app (and lying next to each other) stay together
+  // shapes grouped in the app go inside one clip group, which drawing
+  // programs show as a folder; the clip is larger than the shapes
+  final shapes = _gathered(d.shapes);
   var i = 0;
-  while (i < d.shapes.length) {
-    final group = d.shapes[i].group;
+  while (i < shapes.length) {
+    final group = shapes[i].group;
     var end = i + 1;
-    while (group != 0 && end < d.shapes.length && d.shapes[end].group == group) {
+    while (group != 0 && end < shapes.length && shapes[end].group == group) {
       end++;
     }
-    final outer = pdf.body;
     final together = end - i > 1;
-    if (together) pdf.body = StringBuffer();
+    if (together) {
+      final r = shapes
+          .sublist(i, end)
+          .map(_room)
+          .reduce((a, b) => a.expandToInclude(b));
+      pdf.body.write('q\n${_xy(r.topLeft)} ${_n(r.width)} ${_n(r.height)} '
+          're W n\n');
+    }
     for (; i < end; i++) {
-      final s = d.shapes[i];
-      pdf.behind = d.shapes.sublist(0, i);
+      final s = shapes[i];
+      pdf.behind = shapes.sublist(0, i);
       await _shape(pdf, marks ? _bleeding(s, d, extra) : s);
     }
-    if (together) {
-      final inside = pdf.body;
-      pdf.body = outer;
-      _keepGroup(pdf, inside.toString(), d);
-    }
+    if (together) pdf.body.write('Q\n');
   }
   pdf.body.write('Q\n');
   if (marks) {
