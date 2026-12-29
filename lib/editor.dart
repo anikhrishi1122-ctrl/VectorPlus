@@ -1,4 +1,4 @@
-// EDITOR FILE V62
+// EDITOR FILE V63
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -7646,6 +7646,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Doc get docNow =>
       Doc(id, widget.width, widget.height, 0, [...shapes], clear: clear);
 
+  /// Print colours on or off; the same switch as in Settings.
+  Future<void> toggleProof() async {
+    final on = !(look.proof && !viewRgb);
+    setState(() => viewRgb = false);
+    await changeLook(() => look.proof = on);
+    if (on) await Proof.load();
+    if (mounted) setState(() {});
+  }
+
   /// The three-dots menu of the top bar.
   void topMenu() => menu(both('Menu', 'মেনু'), topItems());
 
@@ -7674,6 +7683,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
             saveAsTemplate, false),
         (Icons.history, both('Versions', 'আগের ভার্সন'), versionSheet, false),
         (Icons.search, both('Find a tool', 'টুল খুঁজুন'), toolSearch, false),
+        (Icons.print_outlined, both('CMYK preview', 'CMYK প্রিভিউ'), toggleProof,
+            look.proof && !viewRgb),
         (Icons.fit_screen, '${both('Fit', 'ফিট')} ${(zoom * 100).round()}%',
             () => setState(() => fit(viewSize!)), false),
       ];
@@ -9231,7 +9242,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
             if (look.proof)
               Positioned(
                   right: 8,
-                  top: 72,
+                  // below the point bar or "Exit group" when they are shown
+                  top: nodeMode &&
+                          picked.length == 1 &&
+                          penIndex == -1 &&
+                          tool != 'pen'
+                      ? 72
+                      : inside != 0
+                          ? 80
+                          : 8,
                   child: ActionChip(
                       label: Text(viewRgb ? 'RGB' : 'CMYK'),
                       onPressed: () => setState(() => viewRgb = !viewRgb))),
