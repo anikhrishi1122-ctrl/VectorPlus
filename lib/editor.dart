@@ -1,4 +1,4 @@
-// EDITOR FILE V56
+// EDITOR FILE V57
 import 'svg.dart';
 import 'trace.dart';
 import 'dart:async';
@@ -7199,7 +7199,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return '$kind ${i + 1}${s.group != 0 ? '  (group)' : ''}';
   }
 
+  /// Moves some layers, kept together, to a new place in the list. [top] is
+  /// the list from the front; they land before [before], or at the back.
+  List<Shape> _moved(List<int> block, int? before) {
+    final top = [
+      for (var i = shapes.length - 1; i >= 0; i--)
+        if (!block.contains(i)) i
+    ];
+    top.insertAll(before == null ? top.length : top.indexOf(before), block);
+    return [for (final i in top.reversed) shapes[i]];
+  }
+
   void showLayers() {
+    final open = <int>{}; // groups shown with all their layers
     sheet((c, setSheet) {
       void refresh(VoidCallback run) {
         run();
@@ -7209,27 +7221,160 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (shapes.isEmpty) {
         return ListTile(title: Text(tr('No layers yet')));
       }
-      return ReorderableListView(
-        shrinkWrap: true,
-        buildDefaultDragHandles: false,
-        onReorderItem: (from, to) => refresh(() {
-          final top = shapes.reversed.toList();
-          final item = top.removeAt(from);
-          top.insert(to, item);
-          picked = {};
-          change(top.reversed.toList());
-        }),
-        children: [
+      // one row for every group; its layers follow when it is opened
+      final members = <int, List<int>>{};
+      for (var i = shapes.length - 1; i >= 0; i--) {
+        if (shapes[i].group != 0) (members[shapes[i].group] ??= []).add(i);
+      }
+      bool shown(int g) => open.contains(g) || g == inside;
+      final rows = <(int, List<int>)>[]; // group row (or 0) and its layers
+      final done = <int>{};
+      for (var i = shapes.length - 1; i >= 0; i--) {
+        final g = shapes[i].group;
+        final all = members[g];
+        if (all == null || all.length < 2) {
+          rows.add((0, [i]));
+        } else if (done.add(g)) {
+          rows.add((g, all));
+          if (shown(g)) {
+            for (final j in all) {
+              rows.add((0, [j]));
+            }
+          }
+        }
+      }
+
+      /// Puts the row [at] in front of the row that is at place [to].
+      void move(int at, int to) {
+        final (g, block) = rows[at];
+        final others = [...rows]..removeAt(at);
+        final before = others
+            .skip(to)
+            .expand((r) => r.$2)
+            .cast<int?>()
+            .firstWhere((j) => !block.contains(j), orElse: () => null);
+        picked = {};
+        change(_moved(block, before));
+      }
+
+      /// The next row in that direction which is not part of this one.
+      int? neighbour(int at, int step) {
+        final block = rows[at].$2;
+        for (var k = at - step; k >= 0 && k < rows.length; k -= step) {
+          if (!rows[k].$2.any(block.contains)) return k;
+        }
+        return null;
+      }
+
+      void stepRow(int at, int step) {
+        final (g, block) = rows[at];
+        final other = rows[neighbour(at, step)!].$2;
+        final rest = [
           for (var i = shapes.length - 1; i >= 0; i--)
-            ListTile(
+            if (!block.contains(i)) i
+        ];
+        int? before;
+        if (step > 0) {
+          before = other.first;
+        } else {
+          final after = rest.indexOf(other.last) + 1;
+          before = after < rest.length ? rest[after] : null;
+        }
+        picked = {};
+        change(_moved(block, before));
+      }
+
+      void setAll(List<int> block, Shape Function(Shape s) edit) {
+        final next = [...shapes];
+        for (final j in block) {
+          next[j] = edit(next[j]);
+        }
+        change(next);
+      }
+
+      Widget groupRow(int at) {
+        final (g, block) = rows[at];
+        final hidden = block.every((j) => shapes[j].hidden);
+        final locked = block.every((j) => shapes[j].locked);
+        return ListTile(
+          key: ValueKey('group $g'),
+          selected: block.every(picked.contains),
+          selectedColor: _orange,
+          contentPadding: const EdgeInsets.only(left: 12, right: 4),
+          horizontalTitleGap: 4,
+          leading: Row(mainAxisSize: MainAxisSize.min, children: [
+            ReorderableDragStartListener(
+                index: at, child: const Icon(Icons.drag_handle)),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(shown(g) ? Icons.expand_more : Icons.chevron_right),
+              onPressed: () => refresh(() {
+                if (!open.remove(g)) open.add(g);
+              }),
+            ),
+            SizedBox(
+                width: 32,
+                height: 32,
+                child: CustomPaint(
+                    painter: _ThumbPainter(shapes[block.first],
+                        [for (final j in block.reversed) shapes[j]]))),
+          ]),
+          title: Text(
+            '${both('Group', 'গ্রুপ')} (${block.length})',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onTap: () => refresh(() => setState(() {
+                tool = 'select';
+                picked = block.toSet();
+                penIndex = -1;
+                nodeMode = false;
+              })),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            for (final (icon, step) in const [
+              (Icons.keyboard_arrow_up, 1),
+              (Icons.keyboard_arrow_down, -1),
+            ])
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(icon),
+                onPressed: neighbour(at, step) == null
+                    ? null
+                    : () => refresh(() => stepRow(at, step)),
+              ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(hidden ? Icons.visibility_off : Icons.visibility),
+              onPressed: () => refresh(() {
+                picked = {};
+                setAll(block, (s) => s.copy(hidden: !hidden));
+              }),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(locked ? Icons.lock : Icons.lock_open),
+              onPressed: () =>
+                  refresh(() => setAll(block, (s) => s.copy(locked: !locked))),
+            ),
+          ]),
+        );
+      }
+
+      Widget layerRow(int at, int i) => ListTile(
               key: ValueKey(i),
               selected: picked.contains(i),
               selectedColor: _orange,
-              contentPadding: const EdgeInsets.only(left: 12, right: 4),
+              // layers of an opened group stand a little to the right
+              contentPadding: EdgeInsets.only(
+                  left: members[shapes[i].group] != null &&
+                          members[shapes[i].group]!.length > 1
+                      ? 36
+                      : 12,
+                  right: 4),
               horizontalTitleGap: 8,
               leading: Row(mainAxisSize: MainAxisSize.min, children: [
                 ReorderableDragStartListener(
-                    index: shapes.length - 1 - i,
+                    index: at,
                     child: const Icon(Icons.drag_handle)),
                 const SizedBox(width: 4),
                 SizedBox(
@@ -7248,7 +7393,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
               },
               onTap: () => refresh(() => setState(() {
                     tool = 'select';
-                    picked = groupOf(i);
+                    // inside an opened group a tap picks just that layer
+                    picked = members[shapes[i].group] != null &&
+                            members[shapes[i].group]!.length > 1
+                        ? {i}
+                        : groupOf(i);
                     penIndex = -1;
                     nodeMode = false;
                   })),
@@ -7295,7 +7444,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   ),
                 ],
               ),
-            ),
+            );
+
+      return ReorderableListView(
+        shrinkWrap: true,
+        buildDefaultDragHandles: false,
+        onReorderItem: (from, to) => refresh(() => move(from, to)),
+        children: [
+          for (var at = 0; at < rows.length; at++)
+            rows[at].$1 != 0 ? groupRow(at) : layerRow(at, rows[at].$2.first),
         ],
       );
     });
@@ -9316,8 +9473,9 @@ void paintSafeArea(Canvas canvas, Size page, double zoom) {
 }
 
 class _ThumbPainter extends CustomPainter {
-  _ThumbPainter(this.shape);
+  _ThumbPainter(this.shape, [this.all]);
   final Shape shape;
+  final List<Shape>? all; // a whole group, back to front
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -9325,17 +9483,25 @@ class _ThumbPainter extends CustomPainter {
         Offset.zero & size, const Radius.circular(6)));
     canvas.drawRect(
         Offset.zero & size, Paint()..color = const Color(0xFFBDBDBD));
-    final r = shape.visual.inflate(shape.width + shape.outline + 1);
+    final list = all ?? [shape];
+    var r = list.first.visual.inflate(list.first.width + list.first.outline + 1);
+    for (final s in list.skip(1)) {
+      r = r.expandToInclude(s.visual.inflate(s.width + s.outline + 1));
+    }
     if (r.longestSide <= 0) return;
     final k = (size.shortestSide - 4) / r.longestSide;
     canvas.translate(size.width / 2, size.height / 2);
     canvas.scale(k);
     canvas.translate(-r.center.dx, -r.center.dy);
-    ArtPainter(const [], -1).drawShape(canvas, shape);
+    final painter = ArtPainter(const [], -1);
+    for (final s in list) {
+      if (all == null || !s.hidden) painter.drawShape(canvas, s);
+    }
   }
 
   @override
-  bool shouldRepaint(_ThumbPainter old) => old.shape != shape;
+  bool shouldRepaint(_ThumbPainter old) =>
+      old.shape != shape || all != null;
 }
 
 /// Draws only the artwork. Used by thumbnails and PNG export too.

@@ -1,4 +1,4 @@
-// VECREAD FILE V2: reads the drawing out of PDF, AI and EPS files.
+// VECREAD FILE V3: reads the drawing out of PDF, AI and EPS files.
 // Paths, colours and letters (as curves) are read. Photos are only counted.
 import 'dart:convert';
 import 'dart:io' show zlib;
@@ -314,6 +314,61 @@ class _Pen {
   void save() => stack.add(g.copy());
   void restore() {
     if (stack.isNotEmpty) g = stack.removeLast();
+  }
+}
+
+/// The edge of one letter as short straight lines.
+class _Ink {
+  _Ink(List<Sub> subs) {
+    for (final s in subs) {
+      var from = s.start;
+      var last = from;
+      for (final c in s.curves) {
+        for (var i = 1; i <= 4; i++) {
+          final t = i / 4, u = 1 - t;
+          final p = from * (u * u * u) +
+              c[0] * (3 * u * u * t) +
+              c[1] * (3 * u * t * t) +
+              c[2] * (t * t * t);
+          lines.add((last, p));
+          left = math.min(left, math.min(last.dx, p.dx));
+          right = math.max(right, math.max(last.dx, p.dx));
+          top = math.min(top, math.min(last.dy, p.dy));
+          bottom = math.max(bottom, math.max(last.dy, p.dy));
+          last = p;
+        }
+        from = c[2];
+      }
+    }
+  }
+  final lines = <(Offset, Offset)>[];
+  double left = double.infinity, top = double.infinity;
+  double right = -double.infinity, bottom = -double.infinity;
+
+  static double _side(Offset a, Offset b, Offset p) =>
+      (b.dx - a.dx) * (p.dy - a.dy) - (b.dy - a.dy) * (p.dx - a.dx);
+
+  bool crosses(_Ink o) {
+    if (left >= o.right ||
+        right <= o.left ||
+        top >= o.bottom ||
+        bottom <= o.top) {
+      return false;
+    }
+    // the same letter written twice on one spot (a fake bold)
+    if ((left - o.left).abs() < 0.5 && (top - o.top).abs() < 0.5) return true;
+    for (final (a, b) in lines) {
+      if (math.max(a.dx, b.dx) < o.left || math.min(a.dx, b.dx) > o.right) {
+        continue;
+      }
+      for (final (c, d) in o.lines) {
+        if (_side(a, b, c) * _side(a, b, d) < 0 &&
+            _side(c, d, a) * _side(c, d, b) < 0) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 }
 
@@ -830,55 +885,63 @@ class _Pdf {
       return;
     }
     final unseen = g.mode == 3 || g.mode == 7;
-    final boxes = <List<double>>[];
-    void flush() {
-      pen.paint(
-          fill: g.mode % 4 == 0 || g.mode % 4 == 2,
-          stroke: g.mode % 4 == 1 || g.mode % 4 == 2);
-      boxes.clear();
-    }
-
-    pen.subs = [];
+    final fill = g.mode % 4 == 0 || g.mode % 4 == 2 ? g.fill : null;
+    final stroke = g.mode % 4 == 1 || g.mode % 4 == 2 ? g.stroke : null;
+    final scale = math.sqrt((g.m[0] * g.m[3] - g.m[1] * g.m[2]).abs());
+    final line = math.max(0.25, g.width) * scale;
+    final paint = '$fill $stroke ${stroke == null ? 0 : line} ${g.fa} ${g.sa}';
     for (final glyph in font.read(text.bytes)) {
       if (!unseen && glyph.rings.isNotEmpty) {
         final m = _times(
             g.m, _times(_tm, [g.size * g.wide, 0, 0, g.size, 0, g.rise]));
         Offset at(Offset p) => Offset(m[0] * p.dx + m[2] * p.dy + m[4],
             m[1] * p.dx + m[3] * p.dy + m[5]);
-        final subs = <Sub>[];
-        var box = [double.infinity, double.infinity, -1e18, -1e18];
-        for (final ring in glyph.rings) {
-          if (ring.isEmpty) continue;
-          final sub = Sub(at(ring.first[0]))..closed = true;
-          for (final c in ring) {
-            sub.curves.add([at(c[1]), at(c[2]), at(c[3])]);
-            for (final p in [at(c[0]), at(c[3])]) {
-              box = [
-                math.min(box[0], p.dx),
-                math.min(box[1], p.dy),
-                math.max(box[2], p.dx),
-                math.max(box[3], p.dy)
-              ];
-            }
-          }
-          subs.add(sub);
-        }
-        // letters on top of each other would cut holes into one another
-        if (boxes.any((b) =>
-            box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) {
-          flush();
-        }
-        boxes.add(box);
-        pen.subs.addAll(subs);
-        out.letters = true;
+        final subs = <Sub>[
+          for (final ring in glyph.rings)
+            if (ring.isNotEmpty)
+              Sub(at(ring.first[0]))
+                ..closed = true
+                ..curves.addAll([
+                  for (final c in ring) [at(c[1]), at(c[2]), at(c[3])]
+                ])
+        ];
+        if (subs.isNotEmpty) _letter(subs, paint, fill, stroke, line);
       }
       _shift((glyph.advance * g.size +
               g.charSpace +
               (glyph.space ? g.wordSpace : 0)) *
           g.wide);
     }
-    flush();
     if (!font.complete) out.texts++;
+  }
+
+  // Letters of one text block share a shape (one layer) as long as their ink
+  // does not cross; crossing letters in one shape would cut holes.
+  final _bins = <(VPath, List<_Ink>)>[];
+  String _binPaint = '';
+  int _binEnd = 0;
+
+  void _letter(
+      List<Sub> subs, String paint, int? fill, int? stroke, double line) {
+    if (fill == null && stroke == null) return;
+    // other drawing or another colour came in between: keep the order
+    if (paint != _binPaint || out.paths.length != _binEnd) _bins.clear();
+    _binPaint = paint;
+    final ink = _Ink(subs);
+    for (final (path, inside) in _bins) {
+      if (inside.any(ink.crosses)) continue;
+      path.subs.addAll(subs);
+      inside.add(ink);
+      out.letters = true;
+      _binEnd = out.paths.length;
+      return;
+    }
+    if (out.paths.length >= 4000) return;
+    final path = VPath([...subs], fill, stroke, line, pen.g.fa, pen.g.sa);
+    out.paths.add(path);
+    _bins.add((path, [ink]));
+    _binEnd = out.paths.length;
+    out.letters = true;
   }
 
   final _profiles = <Object, _Icc?>{};
@@ -941,6 +1004,7 @@ class _Pdf {
         case 'n':
           pen.paint();
         case 'BT':
+          _bins.clear();
           _tm = [1, 0, 0, 1, 0, 0];
           _line = [1, 0, 0, 1, 0, 0];
         case 'Tf':
