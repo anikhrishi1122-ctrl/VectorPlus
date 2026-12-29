@@ -1,4 +1,4 @@
-// EXPORT FILE V23
+// EXPORT FILE V24
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -208,6 +208,12 @@ Future<void> exportVersions(Doc d, double scale) async {
 }
 
 /// The export panel: kind of file, size and what to include.
+/// An Illustrator file. Like Illustrator's own "PDF compatible" files it holds
+/// the drawing as PDF, so the curves stay editable there.
+Future<String> exportAi(Doc d, {bool cmyk = false, bool save = false}) async =>
+    _deliver(await vectorPdf(d, cmyk: cmyk), 'VectorPlus_${d.id}.ai',
+        'application/illustrator', save);
+
 class ExportPanel extends StatefulWidget {
   const ExportPanel(this.doc, this.chosen, this.done,
       {this.start = 'PNG', super.key});
@@ -286,6 +292,8 @@ class _ExportPanelState extends State<ExportPanel> {
         await exportJpg(d, scale: k, quality: quality.round());
       } else if (kind == 'SVG') {
         note = await exportSvg(d, background: !see, save: gallery);
+      } else if (kind == 'AI') {
+        note = await exportAi(d, cmyk: cmyk, save: gallery);
       } else {
         note = await exportPdf(d,
             vector: vector,
@@ -338,7 +346,7 @@ class _ExportPanelState extends State<ExportPanel> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       children: [
         chips([
-          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG'])
+          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG', 'AI'])
             (name, kind == name, () => kind = name),
         ]),
         OutlinedButton.icon(
@@ -384,6 +392,13 @@ class _ExportPanelState extends State<ExportPanel> {
               title: Text(tr('No background')),
               value: clear,
               onChanged: (v) => setState(() => clear = v)),
+        if (kind == 'AI')
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(both('CMYK colour (for printing)',
+                  'CMYK রং (ছাপার জন্য)')),
+              value: cmyk,
+              onChanged: (v) => setState(() => cmyk = v)),
         if (kind == 'PDF') ...[
           SwitchListTile(
               contentPadding: EdgeInsets.zero,

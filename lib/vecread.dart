@@ -1,10 +1,12 @@
-// VECREAD FILE V1: reads the drawing out of PDF, AI and simple EPS files.
-// Paths and their colours are read. Text and photos are only counted.
+// VECREAD FILE V2: reads the drawing out of PDF, AI and EPS files.
+// Paths, colours and letters (as curves) are read. Photos are only counted.
 import 'dart:convert';
 import 'dart:io' show zlib;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset;
+import 'fontfile.dart' show Ring;
+import 'pdffont.dart';
 
 /// One subpath: start, then curves of two handles and an end.
 class Sub {
@@ -26,7 +28,9 @@ class VPath {
 
 class Drawing {
   final paths = <VPath>[];
+  /// [texts]: letters that could not be read; [letters]: text was read.
   int texts = 0, pictures = 0;
+  bool letters = false;
 }
 
 bool looksLikeVector(Uint8List b) {
@@ -58,6 +62,11 @@ class _State {
   int fill = 0, stroke = 0;
   double width = 1, fa = 1, sa = 1;
   bool fillTint = false, strokeTint = false; // one ink: 1 is dark
+  _Icc? fillIcc, strokeIcc; // the colour profile inside the file
+  // how letters are written
+  PdfFont? font;
+  double size = 1, charSpace = 0, wordSpace = 0, wide = 1, leading = 0, rise = 0;
+  int mode = 0; // filled, outlined, both, unseen
   _State copy() => _State()
     ..m = [...m]
     ..fill = fill
@@ -66,7 +75,17 @@ class _State {
     ..fa = fa
     ..sa = sa
     ..fillTint = fillTint
-    ..strokeTint = strokeTint;
+    ..strokeTint = strokeTint
+    ..fillIcc = fillIcc
+    ..strokeIcc = strokeIcc
+    ..font = font
+    ..size = size
+    ..charSpace = charSpace
+    ..wordSpace = wordSpace
+    ..wide = wide
+    ..leading = leading
+    ..rise = rise
+    ..mode = mode;
 }
 
 List<double> _times(List<double> m, List<double> n) => [
@@ -83,12 +102,151 @@ int _rgb(double r, double g, double b) {
   return c(r) << 16 | c(g) << 8 | c(b);
 }
 
+/// Printing inks to screen colour, close to what Illustrator shows.
+/// The numbers are fitted to the usual "SWOP" printing profile.
+int _cmyk(double c, double m, double y, double k) {
+  final v = [c, m, y, k];
+  final terms = <double>[1];
+  void add(int from, double value, int left) {
+    for (var i = from; i < 4; i++) {
+      if (left == 1) {
+        terms.add(value * v[i]);
+      } else {
+        add(i, value * v[i], left - 1);
+      }
+    }
+  }
+
+  for (var n = 1; n <= 4; n++) {
+    add(0, 1, n);
+  }
+  double sum(List<double> f) {
+    var out = 0.0;
+    for (var i = 0; i < f.length; i++) {
+      out += f[i] * terms[i];
+    }
+    return out;
+  }
+
+  return _rgb(sum(_fit[0]), sum(_fit[1]), sum(_fit[2]));
+}
+
+const _fit = [
+  [0.9940, -1.0898, -0.0514, 0.0875, -0.9883, 0.1673, 0.5548, 0.2401, 1.5152, -0.0665, -0.0853, -0.0082, -0.1414, -0.0957, 0.4147, -1.1603, 0.8309, 0.0918, -0.4787, -0.5039, -0.2357, -0.1178, -0.0408, -0.2443, -1.5186, 0.0812, 0.0453, 0.0573, 0.0056, 0.0830, 0.0493, 0.1342, 0.0881, -0.0149, -0.0021, 0.9986, -1.2598, -0.3306, 0.2188, 0.7418, 0.3552, -0.1281, 0.0684, 0.1561, 0.5319, -0.0405, -0.0879, -0.1104, -0.0230, -0.0189, -0.0940, -0.0084, -0.0093, 0.0605, 0.7753, -0.0260, -0.0123, 0.0014, 0.0189, -0.0025, 0.0020, 0.0076, -0.0171, 0.0146, -0.0215, -0.0513, -0.0313, -0.0006, -0.0002, -0.2825],
+  [1.0009, -0.4151, -0.9175, -0.0482, -1.0643, 0.1245, 0.3830, 0.0412, 0.4616, 0.4583, 0.0239, 1.5521, -0.0101, -0.0318, 0.7609, -0.0457, -0.0998, -0.0179, -0.0818, -0.0842, -0.0048, -0.3071, -0.0231, 0.0295, -0.3410, -0.3377, 0.0529, -1.0771, -0.0107, 0.1257, -1.9216, 0.0224, -0.0060, 0.0966, -0.4366, 0.0276, -0.0013, 0.0004, -0.0144, -0.0583, -0.0008, 0.1597, 0.0136, -0.0029, 0.0068, 0.3042, -0.0549, -0.3057, 0.0014, 0.0434, 0.0874, 0.0043, -0.0070, -0.0260, 0.2138, -0.1511, 0.0522, 0.5060, 0.0088, -0.1536, 0.8117, -0.0251, 0.0424, -0.1113, 0.9617, -0.0008, -0.0095, 0.0032, -0.0253, -0.1473],
+  [1.0021, -0.0599, -0.4991, -0.8538, -1.0685, -0.0128, 0.0303, 0.1253, -0.0423, 0.0391, 0.4734, 0.6265, 0.3701, 1.2617, 0.9121, 0.0262, 0.0625, -0.1207, 0.0172, 0.0603, -0.1873, 0.0182, 0.2601, -0.0357, 0.2320, -0.0042, -0.0892, -0.0777, 0.0315, -0.5900, -0.6330, -0.6657, -0.3777, -1.6584, -0.7185, -0.0014, -0.0320, 0.0167, -0.0266, -0.0208, 0.0977, -0.0479, -0.1030, 0.1809, -0.0111, -0.0059, 0.0337, -0.0483, -0.2091, 0.2382, -0.0434, 0.1253, -0.2645, -0.1860, -0.0980, 0.0074, 0.0022, -0.0097, -0.0093, 0.0613, 0.0966, 0.1312, -0.1184, 0.2845, 0.3376, 0.2043, 0.1780, 0.4271, 0.9724, -0.0112],
+];
+
+/// A CMYK colour profile (ICC): the table that leads to real colours.
+class _Icc {
+  _Icc._(this.d, this.wide, this.grid, this.inSize, this.inAt, this.gridAt,
+      this.outSize, this.outAt, this.lab);
+  final ByteData d;
+  final bool wide, lab;
+  final int grid, inSize, inAt, gridAt, outSize, outAt;
+
+  static _Icc? read(Uint8List b) {
+    try {
+      final d = ByteData.sublistView(b);
+      final tags = <int, int>{};
+      for (var i = 0; i < d.getUint32(128); i++) {
+        tags[d.getUint32(132 + i * 12)] = d.getUint32(136 + i * 12);
+      }
+      // 'A2B1' keeps colours as they are, 'A2B0' is the fallback
+      final at = tags[0x41324231] ?? tags[0x41324230];
+      if (at == null) return null;
+      final type = d.getUint32(at);
+      final wide = type == 0x6D667432; // 'mft2'
+      if (!wide && type != 0x6D667431) return null;
+      if (b[at + 8] != 4 || b[at + 9] != 3) return null;
+      final grid = b[at + 10];
+      final inSize = wide ? d.getUint16(at + 48) : 256;
+      final outSize = wide ? d.getUint16(at + 50) : 256;
+      final unit = wide ? 2 : 1;
+      final inAt = at + (wide ? 52 : 48);
+      final gridAt = inAt + 4 * inSize * unit;
+      final outAt = gridAt + grid * grid * grid * grid * 3 * unit;
+      return _Icc._(d, wide, grid, inSize, inAt, gridAt, outSize, outAt,
+          d.getUint32(20) == 0x4C616220);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  double _value(int at, int i) => wide
+      ? d.getUint16(at + i * 2) / 65535
+      : d.getUint8(at + i) / 255;
+
+  double _curve(int at, int size, double v) {
+    final x = v.clamp(0.0, 1.0) * (size - 1);
+    final i = math.min(x.floor(), size - 2);
+    return _value(at, i) + (_value(at, i + 1) - _value(at, i)) * (x - i);
+  }
+
+  /// The brightness of the darkest ink mix.
+  late final double _black = _xyz(const [1, 1, 1, 1])[1].clamp(0.0, 0.1);
+
+  int? colour(List<double> inks) {
+    if (!lab) return null;
+    final v = _xyz(inks);
+    // stretch so that the darkest ink mix becomes real black
+    const white = [0.9642, 1.0, 0.8249];
+    final x = (v[0] - white[0] * _black) / (1 - _black);
+    final y = (v[1] - _black) / (1 - _black);
+    final z = (v[2] - white[2] * _black) / (1 - _black);
+    double screen(double v) => v <= 0.0031308
+        ? 12.92 * v
+        : 1.055 * math.pow(v, 1 / 2.4) - 0.055;
+    return _rgb(
+        screen(3.1338561 * x - 1.6168667 * y - 0.4906146 * z),
+        screen(-0.9787684 * x + 1.9161415 * y + 0.0334540 * z),
+        screen(0.0719453 * x - 0.2289914 * y + 1.4052427 * z));
+  }
+
+  List<double> _xyz(List<double> inks) {
+    final low = <int>[], part = <double>[];
+    for (var c = 0; c < 4; c++) {
+      final x = _curve(inAt + c * inSize * (wide ? 2 : 1), inSize, inks[c]) *
+          (grid - 1);
+      low.add(math.min(x.floor(), grid - 2));
+      part.add(x - low[c]);
+    }
+    final out = [0.0, 0.0, 0.0];
+    for (var corner = 0; corner < 16; corner++) {
+      var weight = 1.0, place = 0;
+      for (var c = 0; c < 4; c++) {
+        final up = corner >> c & 1;
+        weight *= up == 1 ? part[c] : 1 - part[c];
+        place = place * grid + low[c] + up;
+      }
+      for (var j = 0; j < 3; j++) {
+        out[j] += weight * _value(gridAt, place * 3 + j);
+      }
+    }
+    for (var j = 0; j < 3; j++) {
+      out[j] = _curve(outAt + j * outSize * (wide ? 2 : 1), outSize, out[j]);
+    }
+    // Lab (as the profile stores it) to screen colour
+    final full = wide ? 65535 / 65280 : 1.0;
+    final l = out[0] * 100 * full;
+    final a = out[1] * 255 * (wide ? 65535 / 65280 : 1) - 128;
+    final bb = out[2] * 255 * (wide ? 65535 / 65280 : 1) - 128;
+    final fy = (l + 16) / 116;
+    double back(double f) =>
+        f > 6 / 29 ? f * f * f : (f - 4 / 29) * 3 * 36 / 841;
+    return [
+      0.9642 * back(fy + a / 500),
+      back(fy),
+      0.8249 * back(fy - bb / 200)
+    ];
+  }
+}
+
 /// Grey, RGB or CMYK numbers.
 int _colour(List<double> v) {
   if (v.length >= 4) {
-    final k = 1 - v[v.length - 1];
     final a = v.length - 4;
-    return _rgb((1 - v[a]) * k, (1 - v[a + 1]) * k, (1 - v[a + 2]) * k);
+    return _cmyk(v[a], v[a + 1], v[a + 2], v[a + 3]);
   }
   if (v.length == 3) return _rgb(v[0], v[1], v[2]);
   return v.isEmpty ? 0 : _rgb(v[0], v[0], v[0]);
@@ -175,6 +333,11 @@ class _Ref {
   final int id;
 }
 
+class _Str {
+  _Str(this.bytes);
+  final List<int> bytes;
+}
+
 class _Op {
   _Op(this.v);
   final String v;
@@ -216,6 +379,35 @@ class _Words {
     return s.substring(from, i);
   }
 
+  static List<int> _unescape(String t) {
+    final out = <int>[];
+    for (var k = 0; k < t.length; k++) {
+      var c = t.codeUnitAt(k);
+      if (c == 92 && k + 1 < t.length) {
+        c = t.codeUnitAt(++k);
+        const named = {110: 10, 114: 13, 116: 9, 98: 8, 102: 12};
+        if (named[c] != null) {
+          c = named[c]!;
+        } else if (c >= 48 && c < 56) {
+          var v = c - 48;
+          for (var n = 0;
+              n < 2 &&
+                  k + 1 < t.length &&
+                  t.codeUnitAt(k + 1) >= 48 &&
+                  t.codeUnitAt(k + 1) < 56;
+              n++) {
+            v = v * 8 + t.codeUnitAt(++k) - 48;
+          }
+          c = v & 255;
+        } else if (c == 10 || c == 13) {
+          continue; // the line goes on
+        }
+      }
+      out.add(c);
+    }
+    return out;
+  }
+
   /// null at the end of the file.
   Object? next([int depth = 0]) {
     skip();
@@ -238,7 +430,8 @@ class _Words {
         }
       }
       i++;
-      return s.substring(from, math.max(from, math.min(i - 1, s.length)));
+      return _Str(_unescape(
+          s.substring(from, math.max(from, math.min(i - 1, s.length)))));
     }
     if (s.startsWith('<<', i)) {
       i += 2;
@@ -261,8 +454,15 @@ class _Words {
     }
     if (c == '<') {
       final end = s.indexOf('>', i);
+      var hex = s
+          .substring(i + 1, end < 0 ? s.length : end)
+          .replaceAll(RegExp(r'[^0-9a-fA-F]'), '');
       i = end < 0 ? s.length : end + 1;
-      return '';
+      if (hex.length.isOdd) hex = '${hex}0';
+      return _Str([
+        for (var k = 0; k < hex.length; k += 2)
+          int.parse(hex.substring(k, k + 2), radix: 16)
+      ]);
     }
     if (c == '[') {
       i++;
@@ -508,6 +708,188 @@ class _Pdf {
     return out;
   }
 
+  // ----- letters -----
+
+  final _fonts = <Object, PdfFont?>{};
+  List<double> _tm = [1, 0, 0, 1, 0, 0], _line = [1, 0, 0, 1, 0, 0];
+
+  Uint8List? _bytes(Object? v) {
+    final o = get(v);
+    return o is _Stream ? data(o) : null;
+  }
+
+  PdfFont? _font(Object? ref) {
+    if (ref == null) return null;
+    final key = ref is _Ref ? ref.id : ref;
+    if (_fonts.containsKey(key)) return _fonts[key];
+    PdfFont? made;
+    try {
+      made = _makeFont(dict(ref));
+    } catch (_) {}
+    return _fonts[key] = made;
+  }
+
+  PdfFont? _makeFont(Map f) {
+    String name(Object? v) {
+      final o = get(v);
+      return o is _Name ? o.v : '';
+    }
+
+    final widths = <int, double>{};
+    if (name(f['Subtype']) == 'Type0') {
+      final code = name(f['Encoding']);
+      if (code != 'Identity-H' && code != 'Identity-V') return null;
+      final kids = get(f['DescendantFonts']);
+      if (kids is! List || kids.isEmpty) return null;
+      final d = dict(kids.first);
+      final w = get(d['W']);
+      if (w is List) {
+        for (var i = 0; i + 1 < w.length;) {
+          final from = (get(w[i]) as double).toInt();
+          final next = get(w[i + 1]);
+          if (next is List) {
+            for (var k = 0; k < next.length; k++) {
+              widths[from + k] = get(next[k]) as double;
+            }
+            i += 2;
+          } else {
+            final to = math.min((next as double).toInt(), 65535);
+            for (var c = from; c <= to; c++) {
+              widths[c] = get(w[i + 2]) as double;
+            }
+            i += 3;
+          }
+        }
+      }
+      final desc = dict(d['FontDescriptor']);
+      List<Ring>? Function(int)? draw;
+      final glyf = _bytes(desc['FontFile2']);
+      final other = _bytes(desc['FontFile3']) ?? glyf;
+      final cff = other == null ? null : CffFont.read(other);
+      if (cff != null) {
+        draw = cff.byId;
+      } else if (glyf != null) {
+        draw = trueTypeById(glyf, _bytes(d['CIDToGIDMap']));
+      }
+      if (draw == null) return null;
+      return PdfFont(
+          wide: true,
+          outline: draw,
+          widths: widths,
+          other: get(d['DW']) as double? ?? 1000);
+    }
+    final first = (get(f['FirstChar']) as double? ?? 0).toInt();
+    final list = nums(f['Widths']);
+    for (var i = 0; i < list.length; i++) {
+      widths[first + i] = list[i];
+    }
+    // which glyph every code stands for
+    List<String>? names;
+    final code = get(f['Encoding']);
+    final base = code is _Name ? code.v : name(dict(code)['BaseEncoding']);
+    if (base.isNotEmpty) names = baseNames(base == 'MacRomanEncoding');
+    final changes = get(dict(code)['Differences']);
+    if (changes is List) {
+      names ??= baseNames(false);
+      var at = 0;
+      for (final e in changes) {
+        if (e is double) {
+          at = e.toInt();
+        } else if (e is _Name && at < 256) {
+          names[at++] = e.v;
+        }
+      }
+    }
+    final desc = dict(f['FontDescriptor']);
+    final glyf = _bytes(desc['FontFile2']);
+    final other = _bytes(desc['FontFile3']) ?? glyf;
+    final cff = other == null ? null : CffFont.read(other);
+    List<Ring>? Function(int)? draw;
+    if (cff != null) {
+      draw = (c) => cff.byCode(c, names);
+    } else if (glyf != null) {
+      draw = trueTypeByCode(glyf, names);
+    }
+    if (draw == null) return null;
+    return PdfFont(wide: false, outline: draw, widths: widths);
+  }
+
+  void _newLine(double x, double y) {
+    _line = _times(_line, [1, 0, 0, 1, x, y]);
+    _tm = [..._line];
+  }
+
+  void _shift(double x) => _tm = _times(_tm, [1, 0, 0, 1, x, 0]);
+
+  /// Writes a string as curves. Letters that do not touch share one shape.
+  void _show(Object? text) {
+    if (text is! _Str) return;
+    final g = pen.g, font = pen.g.font;
+    if (font == null) {
+      out.texts++;
+      return;
+    }
+    final unseen = g.mode == 3 || g.mode == 7;
+    final boxes = <List<double>>[];
+    void flush() {
+      pen.paint(
+          fill: g.mode % 4 == 0 || g.mode % 4 == 2,
+          stroke: g.mode % 4 == 1 || g.mode % 4 == 2);
+      boxes.clear();
+    }
+
+    pen.subs = [];
+    for (final glyph in font.read(text.bytes)) {
+      if (!unseen && glyph.rings.isNotEmpty) {
+        final m = _times(
+            g.m, _times(_tm, [g.size * g.wide, 0, 0, g.size, 0, g.rise]));
+        Offset at(Offset p) => Offset(m[0] * p.dx + m[2] * p.dy + m[4],
+            m[1] * p.dx + m[3] * p.dy + m[5]);
+        final subs = <Sub>[];
+        var box = [double.infinity, double.infinity, -1e18, -1e18];
+        for (final ring in glyph.rings) {
+          if (ring.isEmpty) continue;
+          final sub = Sub(at(ring.first[0]))..closed = true;
+          for (final c in ring) {
+            sub.curves.add([at(c[1]), at(c[2]), at(c[3])]);
+            for (final p in [at(c[0]), at(c[3])]) {
+              box = [
+                math.min(box[0], p.dx),
+                math.min(box[1], p.dy),
+                math.max(box[2], p.dx),
+                math.max(box[3], p.dy)
+              ];
+            }
+          }
+          subs.add(sub);
+        }
+        // letters on top of each other would cut holes into one another
+        if (boxes.any((b) =>
+            box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) {
+          flush();
+        }
+        boxes.add(box);
+        pen.subs.addAll(subs);
+        out.letters = true;
+      }
+      _shift((glyph.advance * g.size +
+              g.charSpace +
+              (glyph.space ? g.wordSpace : 0)) *
+          g.wide);
+    }
+    flush();
+    if (!font.complete) out.texts++;
+  }
+
+  final _profiles = <Object, _Icc?>{};
+
+  _Icc? _profile(Object? ref) {
+    final key = ref is _Ref ? ref.id : ref ?? 0;
+    if (_profiles.containsKey(key)) return _profiles[key];
+    final b = _bytes(ref);
+    return _profiles[key] = b == null ? null : _Icc.read(b);
+  }
+
   void _run(String content, Map res) {
     final words = _Words(content);
     final args = <Object>[];
@@ -558,14 +940,66 @@ class _Pdf {
           pen.paint(fill: true, stroke: true, close: true);
         case 'n':
           pen.paint();
+        case 'BT':
+          _tm = [1, 0, 0, 1, 0, 0];
+          _line = [1, 0, 0, 1, 0, 0];
+        case 'Tf':
+          if (args.length >= 2 && args[args.length - 2] is _Name) {
+            final key = (args[args.length - 2] as _Name).v;
+            g.font = _font(dict(res['Font'])[key]);
+            g.size = n(1);
+          }
+        case 'Tc':
+          g.charSpace = n(1);
+        case 'Tw':
+          g.wordSpace = n(1);
+        case 'Tz':
+          g.wide = n(1) / 100;
+        case 'TL':
+          g.leading = n(1);
+        case 'Ts':
+          g.rise = n(1);
+        case 'Tr':
+          g.mode = n(1).toInt();
+        case 'Td':
+          _newLine(n(2), n(1));
+        case 'TD':
+          g.leading = -n(1);
+          _newLine(n(2), n(1));
+        case 'Tm':
+          _line = [n(6), n(5), n(4), n(3), n(2), n(1)];
+          _tm = [..._line];
+        case 'T*':
+          _newLine(0, -g.leading);
+        case 'Tj':
+          if (args.isNotEmpty) _show(args.last);
+        case "'" || '"':
+          if (v.v == '"') {
+            g.wordSpace = n(3);
+            g.charSpace = n(2);
+          }
+          _newLine(0, -g.leading);
+          if (args.isNotEmpty) _show(args.last);
+        case 'TJ':
+          if (args.isNotEmpty && args.last is List) {
+            for (final e in args.last as List) {
+              if (e is double) {
+                _shift(-e / 1000 * g.size * g.wide);
+              } else {
+                _show(e);
+              }
+            }
+          }
         case 'w':
           g.width = n(1);
         case 'g' || 'rg' || 'k':
           g.fill = _colour(numbers());
           g.fillTint = false;
+          g.fillIcc = null;
         case 'G' || 'RG' || 'K':
           g.stroke = _colour(numbers());
           g.strokeTint = false;
+          g.strokeIcc = null;
         case 'cs' || 'CS':
           var space = args.isNotEmpty ? args.last : null;
           if (space is _Name) {
@@ -575,11 +1009,19 @@ class _Pdf {
               space.isNotEmpty &&
               (space.first == const _Name('Separation') ||
                   space.first == const _Name('DeviceN'));
+          _Icc? icc;
+          if (space is List &&
+              space.length > 1 &&
+              space.first == const _Name('ICCBased')) {
+            icc = _profile(space[1]);
+          }
           if (v.v == 'cs') {
             g.fillTint = tint;
+            g.fillIcc = icc;
             g.fill = 0;
           } else {
             g.strokeTint = tint;
+            g.strokeIcc = icc;
             g.stroke = 0;
           }
         case 'sc' || 'scn' || 'SC' || 'SCN':
@@ -588,7 +1030,10 @@ class _Pdf {
           if (c.length == 1 && (fill ? g.fillTint : g.strokeTint)) {
             c = [1 - c[0]];
           }
-          final colour = c.isEmpty ? 0x888888 : _colour(c);
+          final icc = fill ? g.fillIcc : g.strokeIcc;
+          final colour = c.isEmpty
+              ? 0x888888
+              : (c.length == 4 ? icc?.colour(c) : null) ?? _colour(c);
           fill ? g.fill = colour : g.stroke = colour;
         case 'gs':
           if (args.isNotEmpty && args.last is _Name) {
@@ -623,8 +1068,6 @@ class _Pdf {
           }
         case 'sh':
           out.pictures++;
-        case 'BT':
-          out.texts++;
         case 'BI':
           // a small picture written inside the page: jump over it
           final end = RegExp(r'\sEI(?=\s|$)')
@@ -649,11 +1092,26 @@ Drawing _eps(String text) {
   final out = Drawing();
   final pen = _Pen(out);
   pen.g.m = [1, 0, 0, -1, 0, 0];
-  // old AI files keep their drawing after the set-up part
-  final setup = text.indexOf('%%EndSetup');
-  if (setup >= 0 && text.contains('Adobe Illustrator')) {
-    text = text.substring(setup);
+  // Illustrator files keep their drawing after the set-up parts
+  if (text.contains('Adobe Illustrator')) {
+    var setup = text.indexOf('%%EndPageSetup');
+    if (setup < 0) setup = text.indexOf('%%EndSetup');
+    if (setup >= 0) {
+      final end = text.indexOf('%%PageTrailer', setup);
+      text = text.substring(setup, end < 0 ? text.length : end);
+    }
   }
+  // photo and gradient data is raw text that must not be read as commands
+  text = text.replaceAllMapped(
+      RegExp(r'%%Begin(Binary|Data)\b[\s\S]*?%%End(Binary|Data)'), (_) {
+    out.pictures++;
+    return '';
+  });
+  text = text
+      .split(RegExp(r'\r\n|\r|\n'))
+      .where((l) =>
+          !l.endsWith('~>') && (l.length < 60 || l.contains(' ')))
+      .join('\n');
   final words = _Words(text);
   final stack = <Object>[];
   final names = <String, Object>{};
@@ -763,6 +1221,32 @@ Drawing _eps(String text) {
         pen.curve(a[0], a[1], a[2], a[3], a[2], a[3]);
       case 'closepath' || 'h' || 'H':
         pen.close();
+      // the short names Illustrator writes into its EPS files
+      case 'mo':
+        final a = take(2);
+        pen.move(a[0], a[1]);
+      case 'li':
+        final a = take(2);
+        pen.line(a[0], a[1]);
+      case 'cv':
+        final a = take(6);
+        pen.curve(a[0], a[1], a[2], a[3], a[4], a[5]);
+      case 'cp':
+        pen.close();
+      case 'ef':
+        pen.paint(fill: true);
+      case '@':
+        pen.paint(stroke: true);
+      case 'np' || 'clp' || 'eclp' || 'clip' || 'eoclip':
+        pen.subs = [];
+      case 'cmyk':
+        g.fill = g.stroke = _colour(take(4));
+      case 'rgb':
+        g.fill = g.stroke = _colour(take(3));
+      case 'gry':
+        g.fill = g.stroke = _colour(take(1));
+      case 'lw':
+        g.width = pop();
       case 'fill' || 'eofill' || 'F':
         pen.paint(fill: true);
       case 'f':
@@ -800,8 +1284,11 @@ Drawing _eps(String text) {
         final a = pop() * math.pi / 180;
         g.m = _times(
             g.m, [math.cos(a), math.sin(a), -math.sin(a), math.cos(a), 0, 0]);
-      case 'concat':
-        final list = stack.whereType<double>().toList();
+      case 'concat' || 'ct':
+        final top = stack.isNotEmpty && stack.last is List
+            ? stack.last as List
+            : stack;
+        final list = top.whereType<double>().toList();
         if (list.length >= 6) {
           g.m = _times(g.m, list.sublist(list.length - 6));
         }
@@ -822,6 +1309,9 @@ Drawing _eps(String text) {
         g.fill = _colour(take(4));
       case 'K':
         g.stroke = _colour(take(4));
+      case 'shfill':
+        out.pictures++;
+        stack.clear();
       case 'show' || 'ashow' || 'xshow':
         out.texts++;
         stack.clear();

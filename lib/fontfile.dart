@@ -1,4 +1,4 @@
-// FONT FILE V1: reads the real letter outlines out of a TrueType (.ttf) file.
+// FONT FILE V2: reads the real letter outlines out of a TrueType (.ttf) file.
 import 'dart:typed_data';
 import 'dart:ui' show Offset;
 
@@ -25,7 +25,8 @@ class FontFile {
         final at = 12 + i * 16;
         f._tables[String.fromCharCodes(bytes, at, at + 4)] = d.getUint32(at + 8);
       }
-      if (!['head', 'maxp', 'cmap', 'loca', 'glyf']
+      // fonts inside a PDF often come without a character table
+      if (!['head', 'maxp', 'loca', 'glyf']
           .every(f._tables.containsKey)) {
         return null;
       }
@@ -50,7 +51,8 @@ class FontFile {
 
   /// The glyph number of a character; 0 when the font does not have it.
   int glyphOf(int rune) {
-    final base = _tables['cmap']!;
+    final base = _tables['cmap'];
+    if (base == null) return 0;
     var best = 0;
     for (var i = 0; i < _d.getUint16(base + 2); i++) {
       final at = base + _d.getUint32(base + 8 + i * 8);

@@ -422,11 +422,15 @@ List<Shape> _fromVector(Uint8List bytes, double width, double height) {
   final drawing = readVector(bytes);
   final lost = [
     if (drawing.texts > 0)
-      both('text (convert it to outlines first)', 'লেখা (আগে outline করে নিন)'),
+      both('some text (its font could not be read)',
+          'কিছু লেখা (ফন্ট পড়া যায়নি)'),
     if (drawing.pictures > 0) both('photos or effects', 'ছবি বা ইফেক্ট'),
   ];
   if (lost.isNotEmpty) {
     importNote = '${both('Not imported', 'আসেনি')}: ${lost.join(', ')}';
+  } else if (drawing.letters) {
+    importNote = both('Text came in as shapes, with the same look',
+        'লেখা একই চেহারায় shape হয়ে এসেছে');
   }
   final points = [
     for (final p in drawing.paths)
