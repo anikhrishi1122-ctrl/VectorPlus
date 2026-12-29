@@ -1,4 +1,4 @@
-// LAB FILE V1: test tools (Low Poly, Fold, Auto Shade).
+// LAB FILE V2: test tools (Low Poly, Fold, Edge Light, Auto Shade).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -12,8 +12,10 @@ extension LabTools on _CanvasScreenState {
   /// Added to the menu of a selection.
   List<(IconData, String, VoidCallback, bool)> get labItems => [
         if (look.lab) ...[
-          if (picked.length == 1)
+          if (picked.length == 1) ...[
             (Icons.flip_to_front, 'Fold', openFold, false),
+            (Icons.flare, 'Edge Light', openEdgeLight, false),
+          ],
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
         ]
       ];
@@ -41,17 +43,8 @@ extension LabTools on _CanvasScreenState {
     final i = picked.first;
     final s = withPoints(old[i]);
     if (s.locked) return message('This shape is locked');
-    var straight = s.type == 'poly';
-    var corners = s.points;
-    if (s.type == 'pen' && s.closed && s.breaks.isEmpty) {
-      final p = s.points;
-      straight = [
-        for (var k = 0; k < p.length; k += 3)
-          (p[k + 1] - p[k]).distance < 0.5 && (p[k + 2] - p[k]).distance < 0.5
-      ].every((v) => v);
-      corners = [for (var k = 0; k < p.length; k += 3) p[k]];
-    }
-    if (!straight || corners.length < 3) {
+    final corners = _straightCorners(s);
+    if (corners == null) {
       return message(both('Fold works on shapes with straight sides',
           'ভাঁজ শুধু সোজা ধারওয়ালা শেপে কাজ করে'));
     }
@@ -70,6 +63,34 @@ extension LabTools on _CanvasScreenState {
     if (next == null || !mounted || !identical(old, shapes)) return;
     change(next);
     setState(() => picked = {i, i + 1});
+  }
+
+  Future<void> openEdgeLight() async {
+    final old = shapes;
+    final i = picked.first;
+    final s = withPoints(old[i]);
+    if (s.locked) return message('This shape is locked');
+    final corners = _straightCorners(s);
+    if (corners == null) {
+      return message(both('Edge Light works on shapes with straight sides',
+          'Edge Light শুধু সোজা ধারওয়ালা শেপে কাজ করে'));
+    }
+    final centre = s.box.center;
+    final next = await Navigator.push<List<Shape>>(
+        context,
+        MaterialPageRoute(
+            builder: (_) => EdgeLightScreen(
+                old,
+                i,
+                s,
+                [for (final p in corners) turn(p, centre, s.angle)],
+                s.group != 0 ? s.group : _newGroup,
+                Size(widget.width, widget.height),
+                clear)));
+    if (next == null || !mounted || !identical(old, shapes)) return;
+    final added = next.length - old.length;
+    change(next);
+    setState(() => picked = {for (var k = i; k <= i + added; k++) k});
   }
 
   /// Light and dark shades for the picked shapes, from one side.
@@ -185,6 +206,25 @@ extension LabTools on _CanvasScreenState {
       }
     });
   }
+}
+
+/// The corners of a closed shape with straight sides, else null.
+List<Offset>? _straightCorners(Shape s) {
+  var corners = s.points;
+  if (s.type == 'pen') {
+    if (!s.closed || s.breaks.isNotEmpty) return null;
+    final p = s.points;
+    for (var k = 0; k < p.length; k += 3) {
+      if ((p[k + 1] - p[k]).distance >= 0.5 ||
+          (p[k + 2] - p[k]).distance >= 0.5) {
+        return null;
+      }
+    }
+    corners = [for (var k = 0; k < p.length; k += 3) p[k]];
+  } else if (s.type != 'poly') {
+    return null;
+  }
+  return corners.length < 3 ? null : corners;
 }
 
 Widget _labSlider(String label, double value, double min, double max,
@@ -591,4 +631,177 @@ class _FoldScreenState extends State<FoldScreen> {
       ])),
     );
   }
+}
+
+/// Tap a side of the shape; a soft light is laid along it.
+class EdgeLightScreen extends StatefulWidget {
+  const EdgeLightScreen(this.shapes, this.index, this.shape, this.corners,
+      this.group, this.page, this.clear,
+      {super.key});
+  final List<Shape> shapes;
+  final int index, group;
+  final Shape shape;
+  final List<Offset> corners; // as seen on the page
+  final Size page;
+  final bool clear;
+
+  @override
+  State<EdgeLightScreen> createState() => _EdgeLightScreenState();
+}
+
+class _EdgeLightScreenState extends State<EdgeLightScreen> {
+  late final Set<int> sides = {top};
+  double wide = 0.15, bright = 0.85;
+  double fit = 1;
+
+  Offset end(int k) => widget.corners[(k + 1) % widget.corners.length];
+
+  /// The side that lies highest on the page.
+  int get top {
+    var best = 0;
+    for (var k = 1; k < widget.corners.length; k++) {
+      if (widget.corners[k].dy + end(k).dy <
+          widget.corners[best].dy + end(best).dy) {
+        best = k;
+      }
+    }
+    return best;
+  }
+
+  /// Unit arrow from side [k] into the shape.
+  Offset inward(int k) {
+    var turning = 0.0;
+    for (var i = 0; i < widget.corners.length; i++) {
+      final p = widget.corners[i], q = end(i);
+      turning += p.dx * q.dy - q.dx * p.dy;
+    }
+    final e = end(k) - widget.corners[k];
+    final n = Offset(-e.dy, e.dx) / math.max(e.distance, 0.001);
+    return turning >= 0 ? n : -n;
+  }
+
+  /// The strip of light along side [k].
+  Shape? band(int k) {
+    final from = widget.corners[k], n = inward(k);
+    double depth(Offset p) => (p - from).dx * n.dx + (p - from).dy * n.dy;
+    final reach = widget.corners.map(depth).reduce(math.max);
+    final width = reach * wide;
+    final out = <Offset>[];
+    for (var i = 0; i < widget.corners.length; i++) {
+      final p = widget.corners[i], q = end(i);
+      final a = width - depth(p), b = width - depth(q);
+      if (a >= 0) out.add(p);
+      if (a * b < 0) out.add(Offset.lerp(p, q, a / (a - b))!);
+    }
+    if (out.length < 3 || width < 1) return null;
+
+    final j = widget.shape.toJson();
+    j['t'] = 'poly';
+    j['z'] = true;
+    j['p'] = [for (final p in out) ...[p.dx, p.dy]];
+    final picture = widget.shape.picture;
+    final strip = Shape.fromJson(
+            j, {if (picture != null) picture.data: picture})
+        .copy(angle: 0, radius: 0);
+
+    final r = strip.box;
+    final length = math.max(r.width, 1.0);
+    final at = (from - r.center).dx * n.dx + (from - r.center).dy * n.dy;
+    final first = (0.5 + at / length).clamp(0.0, 1.0);
+    final last = (0.5 + (at + width) / length).clamp(first, 1.0);
+    final light = Color.lerp(widget.shape.color, Colors.white, 0.5)!
+        .withValues(alpha: 1);
+    final gone = light.withValues(alpha: 0);
+    return strip.copy(
+        color: light,
+        color2: gone,
+        stops: [
+          first,
+          light.toARGB32().toDouble(),
+          last,
+          gone.toARGB32().toDouble()
+        ],
+        turnColor: n.direction * 180 / math.pi,
+        radial: false,
+        width: 0,
+        shadow: 0,
+        blur: 0,
+        opacity: bright * widget.shape.opacity,
+        name: 'Edge light',
+        group: widget.group);
+  }
+
+  List<Shape> get lit => [...widget.shapes]
+    ..[widget.index] = widget.shape.copy(group: widget.group)
+    ..insertAll(widget.index + 1, [
+      for (final k in sides)
+        if (band(k) case final strip?) strip
+    ]);
+
+  void tap(Offset at) {
+    var found = -1;
+    var best = 40 / fit;
+    for (var k = 0; k < widget.corners.length; k++) {
+      final p = widget.corners[k], e = end(k) - p;
+      final t = (((at - p).dx * e.dx + (at - p).dy * e.dy) /
+              math.max(e.distanceSquared, 0.001))
+          .clamp(0.0, 1.0);
+      final far = (at - p - e * t).distance;
+      if (far < best) {
+        best = far;
+        found = k;
+      }
+    }
+    if (found < 0) return;
+    setState(() {
+      if (!sides.remove(found)) sides.add(found);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Edge Light'), actions: [
+          IconButton(
+              onPressed: sides.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, lit),
+              icon: const Icon(Icons.check)),
+        ]),
+        body: SafeArea(
+            child: Column(children: [
+          Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text(both('Tap the side you want lit',
+                  'যে কিনারায় আলো চান, সেখানে চাপ দিন'))),
+          Expanded(
+              child: LayoutBuilder(builder: (context, box) {
+            fit = math.min(box.maxWidth / widget.page.width,
+                box.maxHeight / widget.page.height);
+            return Center(
+                child: FittedBox(
+                    child: GestureDetector(
+                        onTapUp: (d) => tap(d.localPosition),
+                        child: CustomPaint(
+                            size: widget.page,
+                            painter:
+                                _LabPainter(lit, widget.clear, (canvas) {
+                              // dots at the ends of the chosen sides
+                              for (final k in sides) {
+                                for (final p in [widget.corners[k], end(k)]) {
+                                  canvas.drawCircle(p, 6 / fit,
+                                      Paint()..color = look.accent);
+                                }
+                              }
+                            })))));
+          })),
+          Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(children: [
+                _labSlider(both('Width', 'চওড়া'), wide, 0.03, 0.6,
+                    (v) => setState(() => wide = v)),
+                _labSlider(both('Brightness', 'উজ্জ্বলতা'), bright, 0.1, 1,
+                    (v) => setState(() => bright = v)),
+              ])),
+        ])),
+      );
 }

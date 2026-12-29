@@ -1,4 +1,4 @@
-// EDITOR FILE V64
+// EDITOR FILE V65
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -4617,7 +4617,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return 2;
     }
     if (const [
-      'Gradient', 'Border', 'Copy style', 'Paste style', 'Auto Shade' //
+      'Gradient', 'Border', 'Copy style', 'Paste style', 'Auto Shade', 'Edge Light' //
     ].contains(label)) {
       return 3;
     }
