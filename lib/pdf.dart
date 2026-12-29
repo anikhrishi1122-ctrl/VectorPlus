@@ -1,4 +1,4 @@
-// PDF FILE V4: a PDF made of real curves, in RGB or CMYK.
+// PDF FILE V5: PDF and EPS made of real curves, in RGB or CMYK.
 // Photos and soft effects (shadow, blur, glow, pattern) go in as pictures.
 import 'dart:io' show zlib;
 import 'dart:math' as math;
@@ -28,8 +28,9 @@ List<double> _inks(double r, double g, double b) {
 }
 
 class _Pdf {
-  _Pdf(this.cmyk);
+  _Pdf(this.cmyk, {this.eps = false});
   final bool cmyk;
+  final bool eps; // writing an EPS file, which has no see-through
   var body = StringBuffer();
   int groups = 0;
   final objects = <List<int>>[];
@@ -71,6 +72,7 @@ class _Pdf {
 
   /// See-through and blend settings.
   void state(double fill, double line, int blend) {
+    if (eps) return;
     const names = [
       'Normal', 'Multiply', 'Screen', 'Overlay', 'Darken', 'Lighten' //
     ];
@@ -233,6 +235,8 @@ bool textAsCurves(Shape s) =>
 
 /// [shadowOnly]: only the soft shadow; the shape itself follows as curves.
 Future<void> _picture(_Pdf pdf, Shape s, {bool shadowOnly = false}) async {
+  // EPS pictures are made by _epsPatch; this kind would damage the file
+  if (pdf.eps) throw StateError('not for EPS');
   final area = s.visual.inflate(s.width * 2 +
       s.outline +
       s.fx.spread +
@@ -339,6 +343,11 @@ void _gradient(_Pdf pdf, Shape s) {
       ? '/ShadingType 3 /Coords [${_xy(c)} 0 ${_xy(c)} '
           '${_n(r.shortestSide * 0.7)}]'
       : '/ShadingType 2 /Coords [${_xy(c - half)} ${_xy(c + half)}]';
+  if (pdf.eps) {
+    pdf.body.write('<< $where /ColorSpace ${pdf.space} '
+        '/Function $function /Extend [true true] >> shfill\n');
+    return;
+  }
   final id = pdf.add('<< $where /ColorSpace ${pdf.space} '
       '/Function $function /Extend [true true] >>');
   final name = 'S${pdf.shades.length}';
@@ -591,4 +600,206 @@ Future<Uint8List> vectorPdf(Doc d,
           'startxref\n$table\n%%EOF'
       .codeUnits);
   return Uint8List.fromList(out);
+}
+
+// ---------- EPS ----------
+
+/// Does this shape need what lies under it to look right? EPS has no
+/// see-through, so such a shape goes in as a finished picture.
+bool _seeThrough(Shape s) {
+  if (s.frosted || s.opacity < 0.999 || s.blend != 0) return true;
+  final plain = s.copy(shadow: 0, blur: 0);
+  if (s.type == 'text') return !textAsCurves(plain);
+  if (_asPicture(plain)) return true;
+  if (s.type == 'clip' &&
+      s.kids
+          .take(s.kids.length - 1)
+          .any((k) => !k.hidden && (k.hasShadow || _seeThrough(k)))) {
+    return true;
+  }
+  bool thin(Color c) => c.a > 0.001 && c.a < 0.999;
+  if (!s.isLine && s.type != 'clip') {
+    if (s.color2 == null ? thin(s.color) : s.stopList.any((e) => e.$2.a < 0.999)) {
+      return true;
+    }
+  }
+  return (s.isLine || s.width > 0) && thin(s.stroke);
+}
+
+/// Bytes as text (ASCII85), in short lines.
+String _ascii85(List<int> bytes) {
+  final out = StringBuffer();
+  var column = 0;
+  void put(int code) {
+    out.writeCharCode(code);
+    if (++column == 75) {
+      out.write('\n');
+      column = 0;
+    }
+  }
+
+  final five = List.filled(5, 0);
+  for (var i = 0; i < bytes.length; i += 4) {
+    final n = math.min(4, bytes.length - i);
+    var v = 0;
+    for (var j = 0; j < 4; j++) {
+      v = v * 256 + (j < n ? bytes[i + j] : 0);
+    }
+    if (v == 0 && n == 4) {
+      put(122); // z
+      continue;
+    }
+    for (var j = 4; j >= 0; j--) {
+      five[j] = 33 + v % 85;
+      v ~/= 85;
+    }
+    for (var j = 0; j <= n; j++) {
+      put(five[j]);
+    }
+  }
+  out.write('~>');
+  return out.toString();
+}
+
+/// The place of shape [i], with everything under it, as one solid picture.
+Future<void> _epsPatch(_Pdf pdf, Doc d, int i) async {
+  final s = d.shapes[i];
+  final area = s.visual
+      .inflate(s.width * 2 +
+          s.outline +
+          s.fx.spread +
+          s.shadow * 2 +
+          s.blur * 2 +
+          blurReach(s) +
+          (s.type == 'text' ? s.size * 0.3 : 0) +
+          (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0) +
+          (s.deco.warp == 0 ? 0 : s.visual.longestSide * 0.7))
+      .intersect(Offset.zero & Size(d.w, d.h));
+  if (area.width <= 0 || area.height <= 0) return;
+  final k = math.min(1.5, math.sqrt(4000000 / (area.width * area.height)));
+  final w = math.max(1, (area.width * k).ceil());
+  final h = math.max(1, (area.height * k).ceil());
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder)
+    ..scale(k)
+    ..translate(-area.left, -area.top);
+  canvas.drawRect(area.inflate(2), Paint()..color = Colors.white);
+  ArtPainter(d.shapes.sublist(0, i + 1), -1, background: false)
+      .paint(canvas, Size(d.w, d.h));
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(w, h);
+  final data =
+      await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+  image.dispose();
+  picture.dispose();
+  if (data == null) throw StateError('no picture');
+  final rgba = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  final n = pdf.cmyk ? 4 : 3;
+  final colours = Uint8List(w * h * n);
+  for (var p = 0; p < w * h; p++) {
+    final o = p * 4;
+    if (pdf.cmyk) {
+      final v = _inks(rgba[o] / 255, rgba[o + 1] / 255, rgba[o + 2] / 255);
+      for (var c = 0; c < 4; c++) {
+        colours[p * 4 + c] = (v[c] * 255).round().clamp(0, 255);
+      }
+    } else {
+      colours.setRange(p * 3, p * 3 + 3, rgba, o);
+    }
+  }
+  pdf.body
+    ..write('%%BeginData\n')
+    ..write('gsave\n')
+    ..write('${_xy(area.topLeft)} translate ${_n(w / k)} ${_n(h / k)} scale\n')
+    ..write('/Source currentfile /ASCII85Decode filter def\n')
+    ..write('{ $w $h 8 [$w 0 0 $h 0 0] Source /FlateDecode filter '
+        'false $n colorimage Source flushfile } exec\n')
+    ..write('${_ascii85(zlib.encode(colours))}\n')
+    ..write('grestore\n')
+    ..write('%%EndData\n');
+}
+
+/// The short PDF words of [body] written as PostScript words.
+String _postscript(String body) {
+  const words = {
+    'q': 'gsave',
+    'Q': 'grestore',
+    'm': 'moveto',
+    'l': 'lineto',
+    'c': 'curveto',
+    'h': 'closepath',
+    'f': 'fill',
+    'f*': 'eofill',
+    'S': 'stroke',
+    'W': 'clip',
+    'W*': 'eoclip',
+    'n': 'newpath',
+    'w': 'setlinewidth',
+    'M': 'setmiterlimit',
+    'J': 'setlinecap',
+    'j': 'setlinejoin',
+    'd': 'setdash',
+    'k': 'setcmykcolor',
+    'K': 'setcmykcolor',
+    'rg': 'setrgbcolor',
+    'RG': 'setrgbcolor',
+  };
+  var data = false; // picture data is left exactly as it is
+  return body.split('\n').map((line) {
+    if (line == '%%BeginData') data = true;
+    if (line == '%%EndData') data = false;
+    if (data) return line;
+    final parts = line.split(' ');
+    // "a b c d e f cm" is "[a b c d e f] concat"
+    for (var i = 6; i < parts.length; i++) {
+      if (parts[i] == 'cm') {
+        parts[i - 6] = '[${parts[i - 6]}';
+        parts[i - 1] = '${parts[i - 1]}]';
+        parts[i] = 'concat';
+      }
+    }
+    return parts.map((p) => words[p] ?? p).join(' ');
+  }).join('\n');
+}
+
+/// An EPS file of one page. Curves stay curves; see-through things, photos
+/// and soft effects go in as pictures. [background]: white paper.
+Future<Uint8List> vectorEps(Doc d,
+    {bool cmyk = false, bool background = true}) async {
+  final pdf = _Pdf(cmyk, eps: true)..page = Size(d.w, d.h);
+  const unit = 72 / 300;
+  final w = d.w * unit, h = d.h * unit;
+  if (background) {
+    pdf.body.write(pdf.colour(Colors.white));
+    pdf.body.write(_polygon([
+      Offset.zero,
+      Offset(d.w, 0),
+      Offset(d.w, d.h),
+      Offset(0, d.h)
+    ]));
+    pdf.body.write('f\n');
+  }
+  for (var i = 0; i < d.shapes.length; i++) {
+    final s = d.shapes[i];
+    if (s.hidden) continue;
+    final soft = _seeThrough(s);
+    if (soft || s.hasShadow) await _epsPatch(pdf, d, i);
+    // a solid shape with a shadow is drawn again, so its edge stays sharp
+    if (!soft) await _shape(pdf, s.copy(shadow: 0, blur: 0));
+  }
+  final out = '%!PS-Adobe-3.0 EPSF-3.0\n'
+      '%%Creator: VectorPlus\n'
+      '%%BoundingBox: 0 0 ${w.ceil()} ${h.ceil()}\n'
+      '%%HiResBoundingBox: 0 0 ${_n(w)} ${_n(h)}\n'
+      '%%LanguageLevel: 3\n'
+      '%%Pages: 1\n'
+      '%%EndComments\n'
+      '%%Page: 1 1\n'
+      'gsave\n'
+      '[$unit 0 0 -$unit 0 ${_n(h)}] concat\n'
+      '${_postscript(pdf.body.toString())}'
+      'grestore\n'
+      'showpage\n'
+      '%%EOF\n';
+  return Uint8List.fromList(out.codeUnits);
 }

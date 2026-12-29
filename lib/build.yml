@@ -1,0 +1,245 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+
+      - name: Use the same app signature every time
+        env:
+          APP_KEY_B64: ${{ secrets.APP_KEY_B64 }}
+        run: |
+          if [ -z "$APP_KEY_B64" ]; then
+            echo "::error::Secret APP_KEY_B64 is missing"
+            exit 1
+          fi
+          KEY_DIR="${ANDROID_USER_HOME:-$HOME/.android}"
+          mkdir -p "$KEY_DIR"
+          printf '%s' "$APP_KEY_B64" | base64 -d > "$KEY_DIR/debug.keystore"
+
+      - name: Download fonts
+        run: |
+          mkdir -p fonts
+          # get the font files with git (raw downloads often answer "503")
+          REF=ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
+          git init -q /tmp/gf
+          git -C /tmp/gf remote add origin https://github.com/google/fonts
+          fetch() { git -C /tmp/gf fetch -q --depth 1 --filter=blob:none origin $REF; }
+          fetch || { sleep 60; fetch; } || { sleep 180; fetch; }
+          get() {
+            path=$(printf '%b' "${1//%/\\x}")
+            git -C /tmp/gf show "$REF:$path" > "fonts/$2" ||
+              { sleep 60; git -C /tmp/gf show "$REF:$path" > "fonts/$2"; }
+            test -s "fonts/$2"
+          }
+          get ofl/hindsiliguri/HindSiliguri-Regular.ttf HindSiliguri-Regular.ttf
+          get ofl/hindsiliguri/HindSiliguri-Bold.ttf HindSiliguri-Bold.ttf
+          get ofl/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf NotoSansBengali-Regular.ttf
+          get ofl/galada/Galada-Regular.ttf Galada-Regular.ttf
+          get ofl/tirobangla/TiroBangla-Regular.ttf TiroBangla-Regular.ttf
+          get ofl/tirobangla/TiroBangla-Italic.ttf TiroBangla-Italic.ttf
+          get ofl/mina/Mina-Regular.ttf Mina-Regular.ttf
+          get ofl/mina/Mina-Bold.ttf Mina-Bold.ttf
+          get ofl/anton/Anton-Regular.ttf Anton-Regular.ttf
+          get ofl/bebasneue/BebasNeue-Regular.ttf BebasNeue-Regular.ttf
+          get ofl/montserrat/Montserrat%5Bwght%5D.ttf Montserrat-Regular.ttf
+          get ofl/oswald/Oswald%5Bwght%5D.ttf Oswald-Regular.ttf
+          get ofl/poppins/Poppins-Regular.ttf Poppins-Regular.ttf
+          get ofl/poppins/Poppins-Bold.ttf Poppins-Bold.ttf
+          get ofl/archivoblack/ArchivoBlack-Regular.ttf ArchivoBlack-Regular.ttf
+          get ofl/bangers/Bangers-Regular.ttf Bangers-Regular.ttf
+          get apache/luckiestguy/LuckiestGuy-Regular.ttf LuckiestGuy-Regular.ttf
+          get ofl/pacifico/Pacifico-Regular.ttf Pacifico-Regular.ttf
+
+      - name: Create Android folder
+        run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
+
+      # VectorPlus shows up in "Open with" and receives the chosen file
+      - name: Open files with VectorPlus
+        run: |
+          cat > android/app/src/main/kotlin/com/vectorplus/vector_plus/MainActivity.kt <<'EOF'
+          package com.vectorplus.vector_plus
+
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Bundle
+          import android.provider.OpenableColumns
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {
+              private var channel: MethodChannel? = null
+              private var waiting: Uri? = null
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  // not again when the app is brought back from Recents
+                  val old = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
+                  if (savedInstanceState == null && old == 0) waiting = intent.data
+                  super.onCreate(savedInstanceState)
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  val uri = intent.data ?: return
+                  waiting = uri
+                  channel?.invokeMethod("arrived", null)
+              }
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "vectorplus/open")
+                  channel?.setMethodCallHandler { call, result ->
+                      if (call.method != "take") {
+                          result.notImplemented()
+                      } else {
+                          val uri = waiting
+                          waiting = null
+                          if (uri == null) result.success(null) else read(uri, result)
+                      }
+                  }
+              }
+
+              private fun read(uri: Uri, result: MethodChannel.Result) {
+                  Thread {
+                      try {
+                          var name = uri.lastPathSegment ?: "file"
+                          if (uri.scheme == "content") {
+                              contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                  if (it.moveToFirst()) name = it.getString(0) ?: name
+                              }
+                          }
+                          val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                          runOnUiThread { result.success(mapOf("name" to name, "bytes" to bytes)) }
+                      } catch (e: Throwable) {
+                          runOnUiThread { result.error("open", e.toString(), null) }
+                      }
+                  }.start()
+              }
+          }
+          EOF
+          python3 - <<'EOF'
+          path = 'android/app/src/main/AndroidManifest.xml'
+          text = open(path).read()
+          types = ['application/pdf', 'application/postscript', 'application/illustrator',
+                   'application/vnd.adobe.illustrator', 'application/eps', 'application/x-eps',
+                   'image/x-eps', 'image/svg+xml', 'application/json', 'image/png',
+                   'image/jpeg', 'application/octet-stream']
+          extra = ('<meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>'
+                   '<intent-filter>'
+                   '<action android:name="android.intent.action.VIEW"/>'
+                   '<category android:name="android.intent.category.DEFAULT"/>'
+                   '<data android:scheme="content"/>'
+                   + ''.join('<data android:mimeType="%s"/>' % t for t in types)
+                   + '</intent-filter>')
+          assert text.count('</activity>') == 1 and 'android:launchMode="singleTop"' in text
+          text = text.replace('</activity>', extra + '</activity>')
+          # one copy of the app only, so two windows never save over each other
+          text = text.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')
+          open(path, 'w').write(text)
+          EOF
+
+      - name: Set app name and icon
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="vector_plus"/android:label="VectorPlus"/' $MANIFEST
+          sed -i 's#@mipmap/ic_launcher#@drawable/app_icon#' $MANIFEST
+          cp app_icon.xml android/app/src/main/res/drawable/app_icon.xml
+          # Android 8 and newer: the phone cuts the icon to its own shape
+          if [ -f app_icon_fg.xml ]; then
+            cp app_icon_fg.xml android/app/src/main/res/drawable/app_icon_fg.xml
+            mkdir -p android/app/src/main/res/drawable-anydpi-v26
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="utf-8"?>' \
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">' \
+              '  <background><shape><solid android:color="#1C1C20"/></shape></background>' \
+              '  <foreground android:drawable="@drawable/app_icon_fg"/>' \
+              '</adaptive-icon>' \
+              > android/app/src/main/res/drawable-anydpi-v26/app_icon.xml
+          fi
+
+      - name: Let the app paste images
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</application>#<provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.provider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/provider_paths"/></provider></application>#' $MANIFEST
+          mkdir -p android/app/src/main/res/xml
+          echo '<paths xmlns:android="http://schemas.android.com/apk/res/android"><cache-path name="cache" path="."/></paths>' > android/app/src/main/res/xml/provider_paths.xml
+
+      - name: Skip the Android lint check (it crashes the build)
+        run: |
+          echo 'allprojects { tasks.configureEach { if (name.startsWith("lint")) enabled = false } }' >> android/build.gradle.kts
+
+      - name: Remember downloaded Android files
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('pubspec.yaml') }}
+          restore-keys: gradle-
+
+      - name: Download from a copy of Maven Central
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/mirror.gradle" <<'EOF'
+          // Maven Central often answers GitHub with "429 Too Many Requests".
+          // Google keeps a copy of it, so downloads go there first.
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+          // only changes the address of a repository that is already there
+          def swap = { repos ->
+              repos.configureEach { repo ->
+                  if (repo instanceof MavenArtifactRepository &&
+                          repo.url.toString().contains('repo.maven.apache.org')) {
+                      repo.url = mirror
+                  }
+              }
+          }
+
+          beforeSettings { settings ->
+              // build plugins: the copy is asked before the plugin portal
+              settings.pluginManagement.repositories {
+                  maven { url = mirror }
+                  google()
+                  gradlePluginPortal()
+              }
+              swap(settings.pluginManagement.repositories)
+              swap(settings.buildscript.repositories)
+              swap(settings.dependencyResolutionManagement.repositories)
+          }
+
+          allprojects {
+              swap(buildscript.repositories)
+              swap(repositories)
+          }
+          EOF
+
+      - name: Build APK
+        # try again later if a download server says "too many requests"
+        run: |
+          build() { flutter build apk --release --target-platform android-arm64; }
+          build || { sleep 120; build; } || { sleep 300; build; }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VectorPlus-APK
+          path: build/app/outputs/flutter-apk/app-release.apk

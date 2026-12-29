@@ -1,6 +1,9 @@
-// FILES FILE V1: the app's own folder, seen in any file manager.
+// FILES FILE V2: the app's own folder, seen in any file manager.
 //   Documents/VectorPlus/Images    PNG and JPG
-//   Documents/VectorPlus/Projects  AI, PDF, SVG and backups
+//   Documents/VectorPlus/EPS       EPS
+//   Documents/VectorPlus/PDF       PDF
+//   Documents/VectorPlus/SVG       SVG
+//   Documents/VectorPlus/Projects  AI and backups
 // Android 11 and newer let an app write its own files there without asking.
 // Where that is not allowed, [keepFile] gives null and the caller uses the
 // phone's "Save to" window as before.
@@ -33,8 +36,14 @@ Future<String> exportName(String id, String kind, {String extra = ''}) async {
 Future<String?> keepFile(Uint8List bytes, String name) async {
   if (!Platform.isAndroid) return null;
   final kind = name.substring(name.lastIndexOf('.') + 1).toLowerCase();
-  final folder = 'Documents/VectorPlus/'
-      '${const ['png', 'jpg'].contains(kind) ? 'Images' : 'Projects'}';
+  const places = {
+    'png': 'Images',
+    'jpg': 'Images',
+    'eps': 'EPS',
+    'pdf': 'PDF',
+    'svg': 'SVG',
+  };
+  final folder = 'Documents/VectorPlus/${places[kind] ?? 'Projects'}';
   try {
     await Directory('$_root/$folder').create(recursive: true);
     final dot = name.lastIndexOf('.');

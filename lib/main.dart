@@ -1,5 +1,6 @@
-// VERSION 47
+// VERSION 48
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
@@ -72,12 +73,26 @@ String stamp() {
   return '${t.substring(0, 10)}_${t.substring(11, 13)}${t.substring(14, 16)}';
 }
 
-Future<void> shareJson(String text, String name) async {
-  // a copy stays in Documents/VectorPlus/Projects
-  await keepFile(utf8.encode(text), name);
-  await SharePlus.instance.share(ShareParams(
-    files: [XFile.fromData(utf8.encode(text), mimeType: 'application/json')],
-    fileNameOverrides: [name],
+/// Saves a backup in Documents/VectorPlus/Projects and says where it is.
+/// The share window opens only from the "Share" button of that note, or when
+/// the phone does not let the app write the file.
+Future<void> saveJson(BuildContext context, String text, String name) async {
+  final bytes = utf8.encode(text);
+  Future<void> share() async {
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile.fromData(bytes, mimeType: 'application/json')],
+      fileNameOverrides: [name],
+    ));
+  }
+
+  final kept = await keepFile(bytes, name);
+  if (kept == null) return share();
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    content: Text('${both('Saved', 'সেভ হয়েছে')}: $kept'),
+    duration: const Duration(seconds: 6),
+    persist: false,
+    action: SnackBarAction(label: both('Share', 'শেয়ার'), onPressed: share),
   ));
 }
 
@@ -100,12 +115,30 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     refresh();
+    // a file picked with "Open with" while the app is running
+    _opened.setMethodCallHandler((_) => takeOpened());
+    WidgetsBinding.instance.addPostFrameCallback((_) => takeOpened());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final prefs = await Store.getInstance();
       if (prefs.containsKey('seen_guide') || !mounted) return;
       await showGuide(context);
       await prefs.setString('seen_guide', '1');
     });
+  }
+
+  static const _opened = MethodChannel('vectorplus/open');
+
+  /// The file that "Open with" sent to the app, if there is one.
+  Future<void> takeOpened() async {
+    try {
+      final got = await _opened.invokeMapMethod<String, dynamic>('take');
+      if (got == null || !mounted) return;
+      await openBytes(got['name'] as String, got['bytes'] as Uint8List);
+    } on MissingPluginException {
+      // built without the Android part of "Open with"
+    } on PlatformException {
+      say(both('This file could not be opened', 'এই ফাইলটি খোলা গেল না'));
+    }
   }
 
   Future<void> refresh() async {
@@ -227,8 +260,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> backupProject(Doc d) async {
     try {
       final prefs = await Store.getInstance();
-      await shareJson(packProject(allSaved(prefs), d.id),
-          'VectorPlus_project_${stamp()}.json');
+      final text = packProject(allSaved(prefs), d.id);
+      if (!mounted) return;
+      await saveJson(context, text, 'VectorPlus_project_${stamp()}.json');
     } catch (_) {
       say('Could not make the backup file');
     }
@@ -238,12 +272,31 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final file = await openFile();
       if (file == null) return;
-      final bytes = await file.readAsBytes();
+      await openBytes(file.name, await file.readAsBytes());
+    } catch (_) {
+      say('Not a project file. For a full backup use Settings > Restore');
+    }
+  }
+
+  /// Opens any file the app knows: a project backup, AI, PDF, EPS, SVG,
+  /// PNG or JPG.
+  Future<void> openBytes(String file, Uint8List bytes) async {
+    try {
+      final png = bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50;
+      final jpg = bytes.length > 8 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+      if (png || jpg) {
+        await openPicture(file, bytes);
+        return;
+      }
       if (looksLikeVector(bytes)) {
-        await openVectorFile(file.name, bytes);
+        await openVectorFile(file, bytes);
         return;
       }
       final text = utf8.decode(bytes);
+      if (text.trimLeft().replaceFirst('\uFEFF', '').startsWith('<')) {
+        await openVectorFile(file, bytes);
+        return;
+      }
       final prefs = await Store.getInstance();
       final items = unpackProject(text, prefs.getKeys(),
           DateTime.now().millisecondsSinceEpoch, Shape.fromJson);
@@ -255,7 +308,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// An AI, PDF or EPS file becomes a design of its own, artboard size kept.
+  /// An AI, PDF, EPS or SVG file becomes a design of its own, size kept.
   Future<void> openVectorFile(String file, Uint8List bytes) async {
     try {
       final (w, h, made) = openArtboard(bytes);
@@ -265,25 +318,57 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       // one group: one row in Layers, opened with its arrow
       final shapes = [for (final s in made) s.copy(group: 1)];
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final prefs = await Store.getInstance();
-      await prefs.setString(
-          'doc_$now',
-          jsonEncode({
-            'w': w,
-            'h': h,
-            'time': now,
-            's': [for (final s in shapes) s.toJson()],
-          }));
-      final name = file.replaceFirst(RegExp(r'\.[^.]*$'), '');
-      if (name.isNotEmpty) await prefs.setString('name_$now', name);
-      await refresh();
-      if (!mounted) return;
       if (importNote.isNotEmpty) say(importNote);
-      await openCanvas(w, h, Doc('$now', w, h, now, shapes));
+      await openNew(file, w, h, shapes);
     } catch (_) {
       say(both('This file could not be opened', 'এই ফাইলটি খোলা গেল না'));
     }
+  }
+
+  /// A photo becomes a design with a page of the same shape.
+  Future<void> openPicture(String file, Uint8List bytes) async {
+    try {
+      var image =
+          (await (await ui.instantiateImageCodec(bytes)).getNextFrame()).image;
+      var data = bytes;
+      // very large photos make the app slow
+      if (image.width > 2400 || image.height > 2400) {
+        final wide = image.width >= image.height;
+        final codec = await ui.instantiateImageCodec(bytes,
+            targetWidth: wide ? 2400 : null, targetHeight: wide ? null : 2400);
+        image = (await codec.getNextFrame()).image;
+        final small = await image.toByteData(format: ui.ImageByteFormat.png);
+        data = small!.buffer.asUint8List();
+      }
+      final w = image.width.toDouble(), h = image.height.toDouble();
+      final picture = await Picture.load(base64Encode(data));
+      await openNew(file, w, h, [
+        Shape('image', [Offset.zero, Offset(w, h)], Colors.white,
+            width: 0, picture: picture)
+      ]);
+    } catch (_) {
+      say(both('This file could not be opened', 'এই ফাইলটি খোলা গেল না'));
+    }
+  }
+
+  /// Stores a new design named after the file, then opens it.
+  Future<void> openNew(
+      String file, double w, double h, List<Shape> shapes) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final prefs = await Store.getInstance();
+    await prefs.setString(
+        'doc_$now',
+        jsonEncode({
+          'w': w,
+          'h': h,
+          'time': now,
+          's': [for (final s in shapes) s.toJson()],
+        }));
+    final name = file.replaceFirst(RegExp(r'\.[^.]*$'), '');
+    if (name.isNotEmpty) await prefs.setString('name_$now', name);
+    await refresh();
+    if (!mounted) return;
+    await openCanvas(w, h, Doc('$now', w, h, now, shapes));
   }
 
   Future<void> showMenuFor(Doc d) async {
@@ -1004,8 +1089,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       for (final e in allSaved(prefs).entries)
         if (_ours(e.key)) e.key: e.value
     };
-    await shareJson(
-        jsonEncode({'vectorplus': data}), 'VectorPlus_backup_${stamp()}.json');
+    if (!mounted) return;
+    await saveJson(context, jsonEncode({'vectorplus': data}),
+        'VectorPlus_backup_${stamp()}.json');
   }
 
   Future<void> restore(BuildContext context) async {

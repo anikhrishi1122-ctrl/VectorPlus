@@ -1,4 +1,4 @@
-// EXPORT FILE V25
+// EXPORT FILE V26
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -221,6 +221,11 @@ Future<String> exportAi(Doc d, {bool cmyk = false, bool save = false}) async =>
     _deliver(await vectorPdf(d, cmyk: cmyk), await exportName(d.id, 'ai'),
         'application/illustrator', save);
 
+Future<String> exportEps(Doc d,
+        {bool cmyk = false, bool background = true, bool save = false}) async =>
+    _deliver(await vectorEps(d, cmyk: cmyk, background: background),
+        await exportName(d.id, 'eps'), 'application/postscript', save);
+
 class ExportPanel extends StatefulWidget {
   const ExportPanel(this.doc, this.chosen, this.done,
       {this.start = 'PNG', super.key});
@@ -301,6 +306,9 @@ class _ExportPanelState extends State<ExportPanel> {
         note = await exportSvg(d, background: !see, save: gallery);
       } else if (kind == 'AI') {
         note = await exportAi(d, cmyk: cmyk, save: gallery);
+      } else if (kind == 'EPS') {
+        note = await exportEps(d,
+            cmyk: cmyk, background: !see, save: gallery);
       } else {
         note = await exportPdf(d,
             vector: vector,
@@ -353,7 +361,7 @@ class _ExportPanelState extends State<ExportPanel> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       children: [
         chips([
-          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG', 'AI'])
+          for (final name in const ['PNG', 'JPG', 'PDF', 'SVG', 'AI', 'EPS'])
             (name, kind == name, () => kind = name),
         ]),
         OutlinedButton.icon(
@@ -393,13 +401,13 @@ class _ExportPanelState extends State<ExportPanel> {
                     value: quality,
                     onChanged: (v) => setState(() => quality = v))),
           ]),
-        if (kind == 'PNG' || kind == 'SVG')
+        if (kind == 'PNG' || kind == 'SVG' || kind == 'EPS')
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr('No background')),
               value: clear,
               onChanged: (v) => setState(() => clear = v)),
-        if (kind == 'AI')
+        if (kind == 'AI' || kind == 'EPS')
           SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(both('CMYK colour (for printing)',

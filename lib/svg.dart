@@ -421,6 +421,7 @@ String importNote = '';
 /// file's artboard and everything stands where it stood there.
 (double, double, List<Shape>) openArtboard(Uint8List bytes) {
   importNote = '';
+  if (!looksLikeVector(bytes)) return _svgArtboard(bytes);
   final drawing = readVector(bytes);
   final page = drawing.page;
   if (page == null || page.width <= 0 || page.height <= 0) {
@@ -530,9 +531,42 @@ Future<List<Shape>?> importSvg(double width, double height) async {
   if (file == null) return null;
   final bytes = await file.readAsBytes();
   if (looksLikeVector(bytes)) return _fromVector(bytes, width, height);
-  final text = utf8
-      .decode(bytes, allowMalformed: true)
-      .replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+  return _fromSvg(_svgText(bytes), width, height);
+}
+
+String _svgText(Uint8List bytes) => utf8
+    .decode(bytes, allowMalformed: true)
+    .replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+
+/// An SVG file as a whole new design, with the page size written in the file.
+(double, double, List<Shape>) _svgArtboard(Uint8List bytes) {
+  final text = _svgText(bytes);
+  final root = RegExp(r'<svg\b[^>]*>').firstMatch(text)?[0];
+  if (root == null) throw const FormatException('not svg');
+  var box = _nums(
+      RegExp(r'''viewBox\s*=\s*[\"']([^\"']*)''').firstMatch(root)?[1]);
+  if (box.length != 4) {
+    double side(String name) {
+      final n = _nums(RegExp('\\s$name\\s*=\\s*["\']([^"\'%]*)["\']')
+          .firstMatch(root)?[1]);
+      return n.isEmpty ? 1080 : n[0];
+    }
+
+    box = [0, 0, side('width'), side('height')];
+  }
+  final page = Rect.fromLTWH(box[0], box[1], box[2], box[3]);
+  if (page.width <= 0 || page.height <= 0) {
+    throw const FormatException('no page');
+  }
+  final k = math.min(1.0, 16000 / page.longestSide);
+  final width = math.max(16.0, (page.width * k).roundToDouble());
+  final height = math.max(16.0, (page.height * k).roundToDouble());
+  return (width, height, _fromSvg(text, width, height, page));
+}
+
+/// [page]: everything stays where it stands on that page. Without it the
+/// drawing is put in the middle, at 80% of the size.
+List<Shape> _fromSvg(String text, double width, double height, [Rect? page]) {
   final classes = <String, Map<String, String>>{};
   for (final r in RegExp(r'([^{}<>]+)\{([^}]*)\}').allMatches(text)) {
     for (final name in r[1]!.split(',')) {
@@ -723,8 +757,12 @@ Future<List<Shape>?> importSvg(double width, double height) async {
   final all =
       found.map(boundsOf).reduce((a, b) => a.expandToInclude(b));
   if (all.longestSide <= 0) return [];
-  final k = math.min(width, height) * 0.8 / all.longestSide;
-  final move = Offset(width / 2, height / 2) - all.center * k;
+  final k = page == null
+      ? math.min(width, height) * 0.8 / all.longestSide
+      : width / page.width;
+  final move = page == null
+      ? Offset(width / 2, height / 2) - all.center * k
+      : -page.topLeft * k;
 
   final out = <Shape>[];
   for (final (path, wording, style, m, local) in found) {
