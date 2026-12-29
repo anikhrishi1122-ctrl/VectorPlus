@@ -22,6 +22,8 @@ dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - lib/proof.frag
   fonts:
     - family: HindSiliguri
       fonts:
