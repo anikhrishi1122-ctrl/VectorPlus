@@ -1,4 +1,4 @@
-// EDITOR FILE V71
+// EDITOR FILE V72
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -3093,36 +3093,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   // ---------------- actions ----------------
 
-  void traceSheet() {
-    var level = 0.5, used = 0.5;
-    final photo = shapes[picked.first];
-    final group = newGroup();
-    previewSheet(
-      // the photo stays; the drawing goes on top of it
-      make: (old, ids) {
-        try {
-          final made = traceImage(photo, used);
-          if (made.isEmpty) return null;
-          return [...old, for (final x in made) x.copy(group: group)];
-        } catch (_) {
-          return null;
-        }
-      },
-      failed: both('Nothing found. Move the slider and try again',
-          'কিছু পাওয়া গেল না। স্লাইডার সরিয়ে আবার দেখুন'),
-      // tracing is slow, so it runs when the finger is lifted
-      controls: (redo, refresh) => [
-        _slider('Detail ${(level * 100).round()}', level, 0.1, 0.9, (v) {
-          level = v;
-          refresh();
-        }, onEnd: (v) {
-          used = v;
-          redo();
-        }),
-      ],
-    );
-  }
-
   /// Text becomes curves that Direct Select can edit.
   /// The text itself stays in Layers, hidden.
   Future<void> textToOutline() async {
@@ -5995,8 +5965,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.crop, 'Crop', cropPhoto, false),
         (Icons.portrait, 'Remove BG', removeBackground, false),
         (Icons.cleaning_services, 'Eraser', erasePhoto, false),
-        if (one?.picture != null)
-          (Icons.image_search, 'Photo trace', traceSheet, false),
       ],
       if (one?.type == 'text')
         (Icons.polyline, 'To Outline', textToOutline, false),

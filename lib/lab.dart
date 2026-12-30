@@ -1,4 +1,4 @@
-// LAB FILE V12: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill, Multi Trace (test).
+// LAB FILE V13: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -19,7 +19,7 @@ extension LabTools on _CanvasScreenState {
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
         if (look.lab && picked.length > 1)
           (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
-        if (look.lab && picked.any((i) => shapes[i].type == 'image'))
+        if (picked.any((i) => shapes[i].type == 'image'))
           (Icons.auto_fix_high, 'Multi Trace', pngToShape, false),
       ];
 

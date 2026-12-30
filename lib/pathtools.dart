@@ -1,4 +1,4 @@
-// PATH TOOLS V5: knife, scissors, join, smooth, offset, shear, spiral, grid
+// PATH TOOLS V6: knife, scissors, join, smooth, offset, shear, spiral, grid
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -553,10 +553,16 @@ Shape smoothShape(Shape x, double level, [double round = 0]) {
     final size = box.longestSide;
     if (isClosed && size > 0) {
       // gentle at first, stronger with every step
-      final made = traceCurve([
-        for (final p in smoothLine(line, true, level, round))
-          (p - box.topLeft) * (1000 / size)
-      ], level * 0.12, round > 0);
+      // several passes in one: more of them as the slider goes up
+      final times = math.max(1, ((level + 1) / 2.2).ceil());
+      var next = line;
+      for (var k = 0; k < times; k++) {
+        next = smoothLine(next, true, level, k == times - 1 ? round : 0);
+      }
+      final made = traceCurve(
+          [for (final p in next) (p - box.topLeft) * (1000 / size)],
+          math.min(level * 0.12, 3),
+          round > 0);
       parts.add([for (final p in made) p * (size / 1000) + box.topLeft]);
     } else {
       parts.add(fit(smoothLine(line, isClosed, level, round), isClosed,
