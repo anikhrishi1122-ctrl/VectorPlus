@@ -1,4 +1,4 @@
-// EDITOR FILE V75
+// EDITOR FILE V76
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -9135,6 +9135,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() {});
   }
 
+  /// The drawing as it was when - or + was first held.
+  List<Shape>? holdFrom;
+
   Widget styleBar() {
     final s = picked.isEmpty ? null : shapes[picked.first];
     final width = s?.width ?? lineWidth;
@@ -9178,10 +9181,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ),
         );
 
-    Widget step(IconData icon, double by) => InkResponse(
-        radius: 20,
-        onTap: () => setWidth(width + by),
-        child: SizedBox(width: 30, height: 36, child: Icon(icon, size: 18)));
+    Widget step(IconData icon, double by) => _HoldStep(
+        icon: icon,
+        onStep: () => setWidth(width + by),
+        onStart: () => holdFrom = picked.isEmpty ? null : shapes,
+        onEnd: () {
+          // keep only the step from before the hold
+          final from = holdFrom;
+          holdFrom = null;
+          if (from == null) return;
+          final i = undoList.lastIndexOf(from);
+          if (i >= 0) undoList.removeRange(i + 1, undoList.length);
+        });
 
     final boxed = BoxDecoration(
         color: _panel,
@@ -9289,58 +9300,91 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ),
       );
 
-  /// Shift and Alt on the left, Done and Multi on the right.
+  /// In one-hand mode the top buttons come down; the pen bar needs the
+  /// bottom, so for the pen they stay up.
+  bool get lowButtons => look.oneHand && tool != 'pen';
+
+  Widget smallButton(IconData icon, VoidCallback onTap, {Color? color}) =>
+      IconButton(
+          padding: EdgeInsets.zero,
+          iconSize: 22,
+          constraints: const BoxConstraints.tightFor(width: 44, height: 40),
+          icon: Icon(icon, color: color),
+          onPressed: onTap);
+
+  /// Shift and Alt on the left, Done and Multi on the right. In one-hand
+  /// mode Multi sits beside Alt, with Layers, Export and Menu above them.
   Widget floatingButtons() {
+    final canMany =
+        picked.isNotEmpty || (tool == 'select' && shapes.isNotEmpty);
+    Widget done() => smallButton(
+        Icons.check,
+        () => setState(() {
+              picked = {};
+              nodeMode = false;
+              many = false;
+            }),
+        color: Colors.greenAccent);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        key('Shift', shift, () => shift = !shift),
-        const SizedBox(width: 6),
-        key('Alt', alt, () => alt = !alt),
+        Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (lowButtons)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Material(
+                    color: _panel,
+                    shape: const StadiumBorder(
+                        side: BorderSide(color: Colors.white12)),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      smallButton(Icons.layers_outlined, showLayers),
+                      smallButton(Icons.ios_share, exportSheet),
+                      smallButton(Icons.more_vert, topMenu),
+                    ]),
+                  ),
+                ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                key('Shift', shift, () => shift = !shift),
+                const SizedBox(width: 6),
+                key('Alt', alt, () => alt = !alt),
+                if (look.oneHand && canMany) ...[
+                  const SizedBox(width: 6),
+                  key(tr('Multi'), many, () => many = !many),
+                ],
+              ]),
+            ]),
         const Spacer(),
         Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              // one-hand mode: undo and redo come down here
-              if (look.oneHand && tool != 'pen')
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: floating([
-                    IconButton(
-                        padding: EdgeInsets.zero,
-                        iconSize: 22,
-                        icon: const Icon(Icons.undo),
-                        onPressed: () => history(undoList, redoList)),
-                    IconButton(
-                        padding: EdgeInsets.zero,
-                        iconSize: 22,
-                        icon: const Icon(Icons.redo),
-                        onPressed: () => history(redoList, undoList)),
-                  ]),
-                ),
-              if (picked.isNotEmpty || (tool == 'select' && shapes.isNotEmpty))
-                Padding(
-                  padding: EdgeInsets.only(top: look.oneHand ? 6 : 0),
-                  child: floating([
-            if (picked.isNotEmpty) IconButton(
-                padding: EdgeInsets.zero,
-                iconSize: 20,
-                icon: const Icon(Icons.check, color: Colors.greenAccent),
-                onPressed: () => setState(() {
-                      picked = {};
-                      nodeMode = false;
-                      many = false;
-                    })),
-            TextButton.icon(
-                style: TextButton.styleFrom(
-                    foregroundColor: many ? _orange : Colors.white,
-                    textStyle: const TextStyle(fontSize: 12)),
-                onPressed: () => setState(() => many = !many),
-                icon: const Icon(Icons.library_add_check_outlined, size: 18),
-                label: Text(tr('Multi'))),
-                  ]),
-                ),
+              if (look.oneHand) ...[
+                if (picked.isNotEmpty) floating([done()]),
+                if (lowButtons)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: floating([
+                      smallButton(
+                          Icons.undo, () => history(undoList, redoList)),
+                      smallButton(
+                          Icons.redo, () => history(redoList, undoList)),
+                    ]),
+                  ),
+              ] else if (canMany)
+                floating([
+                  if (picked.isNotEmpty) done(),
+                  TextButton.icon(
+                      style: TextButton.styleFrom(
+                          foregroundColor: many ? _orange : Colors.white,
+                          textStyle: const TextStyle(fontSize: 12)),
+                      onPressed: () => setState(() => many = !many),
+                      icon: const Icon(Icons.library_add_check_outlined,
+                          size: 18),
+                      label: Text(tr('Multi'))),
+                ]),
             ]),
       ],
     );
@@ -9354,7 +9398,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       appBar: AppBar(
         actions: [
           // the pen bar covers the bottom, so they stay up here for the pen
-          if (!look.oneHand || tool == 'pen') ...[
+          if (!lowButtons) ...[
             IconButton(
                 icon: const Icon(Icons.undo),
                 onPressed: () => history(undoList, redoList)),
@@ -9362,11 +9406,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 icon: const Icon(Icons.redo),
                 onPressed: () => history(redoList, undoList)),
           ],
-          IconButton(
-              icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
-          IconButton(
-              icon: const Icon(Icons.ios_share), onPressed: exportSheet),
-          IconButton(icon: const Icon(Icons.more_vert), onPressed: topMenu),
+          if (!lowButtons) ...[
+            IconButton(
+                icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
+            IconButton(
+                icon: const Icon(Icons.ios_share), onPressed: exportSheet),
+            IconButton(icon: const Icon(Icons.more_vert), onPressed: topMenu),
+          ],
         ],
       ),
       body: Column(children: [
@@ -9532,11 +9578,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         );
       })),
         // one-hand mode: these sit under the canvas instead of over it
-        if (look.oneHand) styleBar(),
         if (look.oneHand && picked.isNotEmpty && tool != 'pen')
           Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
               child: selectionBar()),
+        if (look.oneHand) styleBar(),
       ]),
       bottomNavigationBar: ColoredBox(
         color: _panel,
@@ -9544,6 +9590,57 @@ class _CanvasScreenState extends State<CanvasScreen> {
       ),
     );
   }
+}
+
+/// - or + : a tap makes one step, holding it keeps stepping.
+class _HoldStep extends StatefulWidget {
+  const _HoldStep(
+      {required this.icon,
+      required this.onStep,
+      required this.onStart,
+      required this.onEnd});
+  final IconData icon;
+  final VoidCallback onStep, onStart, onEnd;
+
+  @override
+  State<_HoldStep> createState() => _HoldStepState();
+}
+
+class _HoldStepState extends State<_HoldStep> {
+  Timer? timer;
+
+  void start() {
+    widget.onStart();
+    widget.onStep();
+    timer?.cancel();
+    timer = Timer.periodic(
+        const Duration(milliseconds: 90), (_) => widget.onStep());
+  }
+
+  void stop() {
+    if (timer == null) return;
+    timer!.cancel();
+    timer = null;
+    widget.onEnd();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        onPointerUp: (_) => stop(),
+        onPointerCancel: (_) => stop(),
+        child: InkResponse(
+            radius: 20,
+            onTap: widget.onStep,
+            onLongPress: start,
+            child: SizedBox(
+                width: 30, height: 36, child: Icon(widget.icon, size: 18))),
+      );
 }
 
 /// Draws the page plus selection box, points and guide lines.
