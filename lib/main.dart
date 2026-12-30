@@ -1,4 +1,4 @@
-// VERSION 52
+// VERSION 53
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -1194,6 +1194,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     'Immersive mode (ফোনের বার লুকান)'),
                 look.immersive,
                 (v) => keep(() => look.immersive = v)),
+            row(Icons.back_hand_outlined,
+                both('One-hand mode', 'ওয়ান হ্যান্ড মোড'),
+                note: both('Editor buttons near your thumb',
+                    'দরকারি বোতাম নিচে, বুড়ো আঙুলের নাগালে'),
+                onTap: () => keep(() => look.oneHand = !look.oneHand),
+                end: Switch(
+                    value: look.oneHand,
+                    onChanged: (v) => keep(() => look.oneHand = v))),
           ]),
           section(both('EDITOR', 'এডিটর'), [
             toggle(

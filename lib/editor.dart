@@ -1,4 +1,4 @@
-// EDITOR FILE V74
+// EDITOR FILE V75
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -9183,17 +9183,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
         onTap: () => setWidth(width + by),
         child: SizedBox(width: 30, height: 36, child: Icon(icon, size: 18)));
 
-    return Container(
-      height: 52,
-      margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(
-          color: _panel,
-          border: Border.all(color: Colors.white12),
-          borderRadius: BorderRadius.circular(18)),
-      child: Row(
-        children: [
-          // left: how the shape looks
+    final boxed = BoxDecoration(
+        color: _panel,
+        border: Border.all(color: Colors.white12),
+        borderRadius: BorderRadius.circular(18));
+    // left: how the shape looks
+    final looks = <Widget>[
           swatch('Fill', s?.color ?? fill, false, 0),
           swatch('Border', s?.stroke ?? stroke, true, 1),
           const SizedBox(width: 4),
@@ -9214,20 +9209,53 @@ class _CanvasScreenState extends State<CanvasScreen> {
               step(Icons.add, 1),
             ]),
           ),
+    ];
+    // right: the three shortcuts
+    final shortcuts = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(children: [for (var i = 0; i < 3; i++) quickButton(i)]),
+    );
+
+    // one-hand mode: two boxes near the bottom, without a divider
+    if (look.oneHand) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+        child: SizedBox(
+          height: 56,
+          child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: boxed,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: looks),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    alignment: Alignment.center,
+                    decoration: boxed,
+                    child: shortcuts,
+                  ),
+                ),
+              ]),
+        ),
+      );
+    }
+    return Container(
+      height: 52,
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: boxed,
+      child: Row(
+        children: [
+          ...looks,
           Container(
               width: 1,
               height: 28,
               margin: const EdgeInsets.symmetric(horizontal: 6),
               color: Colors.white24),
-          // right: the three shortcuts
-          Expanded(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(children: [
-                for (var i = 0; i < 3; i++) quickButton(i)
-              ]),
-            ),
-          ),
+          Expanded(child: shortcuts),
         ],
       ),
     );
@@ -9270,8 +9298,31 @@ class _CanvasScreenState extends State<CanvasScreen> {
         const SizedBox(width: 6),
         key('Alt', alt, () => alt = !alt),
         const Spacer(),
-        if (picked.isNotEmpty || (tool == 'select' && shapes.isNotEmpty))
-          floating([
+        Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              // one-hand mode: undo and redo come down here
+              if (look.oneHand && tool != 'pen')
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: floating([
+                    IconButton(
+                        padding: EdgeInsets.zero,
+                        iconSize: 22,
+                        icon: const Icon(Icons.undo),
+                        onPressed: () => history(undoList, redoList)),
+                    IconButton(
+                        padding: EdgeInsets.zero,
+                        iconSize: 22,
+                        icon: const Icon(Icons.redo),
+                        onPressed: () => history(redoList, undoList)),
+                  ]),
+                ),
+              if (picked.isNotEmpty || (tool == 'select' && shapes.isNotEmpty))
+                Padding(
+                  padding: EdgeInsets.only(top: look.oneHand ? 6 : 0),
+                  child: floating([
             if (picked.isNotEmpty) IconButton(
                 padding: EdgeInsets.zero,
                 iconSize: 20,
@@ -9288,7 +9339,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 onPressed: () => setState(() => many = !many),
                 icon: const Icon(Icons.library_add_check_outlined, size: 18),
                 label: Text(tr('Multi'))),
-          ]),
+                  ]),
+                ),
+            ]),
       ],
     );
   }
@@ -9300,12 +9353,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
       resizeToAvoidBottomInset: false,
       appBar: AppBar(
         actions: [
-          IconButton(
-              icon: const Icon(Icons.undo),
-              onPressed: () => history(undoList, redoList)),
-          IconButton(
-              icon: const Icon(Icons.redo),
-              onPressed: () => history(redoList, undoList)),
+          // the pen bar covers the bottom, so they stay up here for the pen
+          if (!look.oneHand || tool == 'pen') ...[
+            IconButton(
+                icon: const Icon(Icons.undo),
+                onPressed: () => history(undoList, redoList)),
+            IconButton(
+                icon: const Icon(Icons.redo),
+                onPressed: () => history(redoList, undoList)),
+          ],
           IconButton(
               icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
           IconButton(
@@ -9314,7 +9370,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ],
       ),
       body: Column(children: [
-        styleBar(),
+        if (!look.oneHand) styleBar(),
         Expanded(
             child: LayoutBuilder(builder: (context, limits) {
         final size = limits.biggest;
@@ -9373,7 +9429,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             Positioned(
                 left: 8,
                 right: 8,
-                bottom: picked.isEmpty ? 6 : 66,
+                bottom: picked.isEmpty || look.oneHand ? 6 : 66,
                 child: floatingButtons()),
             if (inside != 0)
               Positioned(
@@ -9391,7 +9447,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
             if (tool == 'pencil')
               Positioned(
                   right: 8,
-                  bottom: 8,
+                  // above undo / redo (and Multi) in one-hand mode
+                  bottom: !look.oneHand ? 8 : (picked.isEmpty ? 52 : 94),
                   child: penChip('Auto join', Icons.link,
                       () => setState(() => autoJoin = !autoJoin), autoJoin)),
             // what is selected; touches go through to the canvas
@@ -9468,12 +9525,18 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 tool != 'pen')
               Positioned(left: 6, right: 6, top: 6, child: pointBar()),
             // lies over the canvas, so the canvas never changes size
-            if (picked.isNotEmpty && tool != 'pen')
+            if (!look.oneHand && picked.isNotEmpty && tool != 'pen')
               Positioned(
                   left: 6, right: 6, bottom: 6, child: selectionBar()),
           ],
         );
       })),
+        // one-hand mode: these sit under the canvas instead of over it
+        if (look.oneHand) styleBar(),
+        if (look.oneHand && picked.isNotEmpty && tool != 'pen')
+          Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              child: selectionBar()),
       ]),
       bottomNavigationBar: ColoredBox(
         color: _panel,

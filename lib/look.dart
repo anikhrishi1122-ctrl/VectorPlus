@@ -1,4 +1,4 @@
-// VERSION 38
+// VERSION 39
 // The app's look and the person's own settings.
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -74,6 +74,7 @@ class Look {
   bool marks = false; // bleed and crop marks in PDF
   bool proof = false; // the editor shows print (CMYK) colours
   bool lab = true; // tools being tried out
+  bool oneHand = false; // editor buttons sit near the thumb
   List<String> quick = ['opacity', 'eye', 'lock']; // top bar buttons
 
   Color get accent => Color(accentValue);
@@ -94,6 +95,7 @@ class Look {
         'marks': marks,
         'proof': proof,
         'lab': lab,
+        'oneHand': oneHand,
         'outside': outside,
         'quick': quick,
       });
@@ -118,6 +120,7 @@ class Look {
       marks = j['marks'] == true;
       proof = j['proof'] == true;
       lab = j['lab'] != false;
+      oneHand = j['oneHand'] == true;
       outside = j['outside'] == true;
       final q = j['quick'];
       if (q is List && q.length == 3) quick = [for (final v in q) '$v'];
