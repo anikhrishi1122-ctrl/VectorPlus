@@ -1,4 +1,4 @@
-// EDITOR FILE V69
+// EDITOR FILE V70
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -3584,16 +3584,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
       ]);
 
   void smoothSheet() {
-    var level = 4.0;
+    var level = 2.0, round = 2.0;
     previewSheet(
       keepPicked: true,
       make: (old, ids) => [
         for (var i = 0; i < old.length; i++)
-          ids.contains(i) && canEdit(old[i]) ? smoothShape(old[i], level) : old[i]
+          ids.contains(i) && canEdit(old[i])
+              ? smoothShape(old[i], level, round)
+              : old[i]
       ],
       controls: (redo, refresh) => [
-        _slider('Smooth ${level.round()}', level, 1, 10, (v) {
-          level = v;
+        _slider('${both('Smooth', 'মসৃণ')} ${level.round()}', level, 0, 10, (v) {
+          level = v.roundToDouble();
+          redo();
+        }),
+        _slider('${both('Round', 'কোনা গোল')} ${round.round()}', round, 0, 10,
+            (v) {
+          round = v.roundToDouble();
           redo();
         }),
       ],

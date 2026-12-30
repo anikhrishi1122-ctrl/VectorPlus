@@ -1,4 +1,4 @@
-// PATH TOOLS V3: knife, scissors, join, smooth, offset, shear, spiral, grid
+// PATH TOOLS V4: knife, scissors, join, smooth, offset, shear, spiral, grid
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -297,20 +297,176 @@ Shape joinLines(Shape a, Shape b) {
 
 // ---------- smooth ----------
 
-/// [level] 1..10. Shaky parts are smoothed and sharp corners are rounded (a
-/// higher level rounds more). Straight sides and clean curves stay.
-Shape smoothShape(Shape x, double level) {
+/// Even steps along an outline.
+List<Offset> _even(List<Offset> line, bool closed) {
+  final pts = [...line, if (closed) line.first];
+  var length = 0.0;
+  var minX = pts.first.dx, maxX = minX, minY = pts.first.dy, maxY = minY;
+  for (var i = 1; i < pts.length; i++) {
+    length += (pts[i] - pts[i - 1]).distance;
+    minX = math.min(minX, pts[i].dx);
+    maxX = math.max(maxX, pts[i].dx);
+    minY = math.min(minY, pts[i].dy);
+    maxY = math.max(maxY, pts[i].dy);
+  }
+  if (length == 0) return line;
+  final size = math.max(maxX - minX, maxY - minY);
+  final n = (length / math.max(size * 0.004, 0.01)).round().clamp(32, 1600);
+  final step = length / (closed ? n : n - 1);
+  final out = <Offset>[];
+  var i = 1;
+  var done = 0.0;
+  for (var k = 0; k < n; k++) {
+    final want = k * step;
+    while (i < pts.length - 1 && done + (pts[i] - pts[i - 1]).distance < want) {
+      done += (pts[i] - pts[i - 1]).distance;
+      i++;
+    }
+    final d = (pts[i] - pts[i - 1]).distance;
+    out.add(d == 0
+        ? pts[i]
+        : pts[i - 1] + (pts[i] - pts[i - 1]) * ((want - done) / d).clamp(0.0, 1.0));
+  }
+  return out;
+}
+
+/// [level] 0..10 removes jags, a little at 1 and more at every step.
+/// [round] 0..10 is the radius given to real corners. The points returned are
+/// evenly spaced; [size] is the longest side of the outline.
+List<Offset> smoothLine(
+    List<Offset> line, bool closed, double level, double round) {
+  if (line.length < 3) return line;
+  final p = _even(line, closed);
+  final n = p.length;
+  var minX = p.first.dx, maxX = minX, minY = p.first.dy, maxY = minY;
+  var length = 0.0;
+  for (var i = 0; i < n; i++) {
+    minX = math.min(minX, p[i].dx);
+    maxX = math.max(maxX, p[i].dx);
+    minY = math.min(minY, p[i].dy);
+    maxY = math.max(maxY, p[i].dy);
+    if (i > 0) length += (p[i] - p[i - 1]).distance;
+  }
+  final size = math.max(maxX - minX, maxY - minY);
+  final step = length / (n - 1);
+  if (step == 0) return line;
+  int wrap(int i) => (i % n + n) % n;
+
+  // real corners: a sharp turn seen from far enough that jags do not count
+  final w = math.max(3, (size * 0.05 / step).round());
+  final bend = List<double>.filled(n, 0);
+  for (var i = 0; i < n; i++) {
+    if (!closed && (i < w || i >= n - w)) continue;
+    final u = p[i] - p[wrap(i - w)], v = p[wrap(i + w)] - p[i];
+    final d = u.distance * v.distance;
+    if (d > 0) {
+      bend[i] = math.acos(((u.dx * v.dx + u.dy * v.dy) / d).clamp(-1.0, 1.0));
+    }
+  }
+  final corners = <int>[];
+  final order = [for (var i = 0; i < n; i++) if (bend[i] > 0.85) i]
+    ..sort((a, b) => bend[b].compareTo(bend[a]));
+  for (final i in order) {
+    final near = corners.any((c) {
+      final d = (c - i).abs();
+      return (closed ? math.min(d, n - d) : d) <= w;
+    });
+    if (!near) corners.add(i);
+  }
+  corners.sort();
+
+  // smooth each side on its own, so corners stay in place
+  final sigma = size * 0.0028 * level / step;
+  final out = [...p];
+  if (sigma > 0.2) {
+    final reach = (sigma * 3).ceil();
+    final weights = [
+      for (var k = 0; k <= reach; k++) math.exp(-k * k / (2 * sigma * sigma))
+    ];
+    final ends = closed ? [...corners] : <int>{0, ...corners, n - 1}.toList();
+    void side(int from, int length) {
+      Offset at(int k) {
+        // past an end the side carries on, mirrored through the end point
+        if (k < 0) return p[wrap(from)] * 2 - p[wrap(from + math.min(-k, length))];
+        if (k > length) {
+          return p[wrap(from + length)] * 2 -
+              p[wrap(from + math.max(0, 2 * length - k))];
+        }
+        return p[wrap(from + k)];
+      }
+
+      for (var i = 1; i < length; i++) {
+        var sum = at(i);
+        var total = 1.0;
+        for (var k = 1; k <= reach; k++) {
+          sum += (at(i - k) + at(i + k)) * weights[k];
+          total += 2 * weights[k];
+        }
+        out[wrap(from + i)] = sum / total;
+      }
+    }
+
+    if (ends.isEmpty) {
+      for (var i = 0; i < n; i++) {
+        var sum = p[i];
+        var total = 1.0;
+        for (var k = 1; k <= reach; k++) {
+          sum += (p[wrap(i - k)] + p[wrap(i + k)]) * weights[k];
+          total += 2 * weights[k];
+        }
+        out[i] = sum / total;
+      }
+    } else {
+      for (var c = 0; c < (closed ? ends.length : ends.length - 1); c++) {
+        final from = ends[c];
+        var span = ends[(c + 1) % ends.length] - from;
+        if (span <= 0) span += n;
+        side(from, span);
+      }
+    }
+  }
+
+  // give the corners a radius
+  if (round > 0) {
+    final flat = [...out];
+    for (var c = 0; c < corners.length; c++) {
+      var room = n ~/ 3;
+      for (final other in corners) {
+        var d = (other - corners[c]).abs();
+        if (closed) d = math.min(d, n - d);
+        if (d > 0) room = math.min(room, (d * 0.48).floor());
+      }
+      final at = corners[c];
+      if (!closed) room = math.min(room, math.min(at, n - 1 - at));
+      final r = math.min(room, (size * 0.012 * round / step).round());
+      if (r < 2) continue;
+      final a = flat[wrap(at - r)], b = flat[at], e = flat[wrap(at + r)];
+      for (var k = -r; k <= r; k++) {
+        final t = (k + r) / (2 * r);
+        out[wrap(at + k)] =
+            a * ((1 - t) * (1 - t)) + b * (2 * t * (1 - t)) + e * (t * t);
+      }
+    }
+  }
+  return out;
+}
+
+/// Smooths every outline of [x]; see [smoothLine].
+Shape smoothShape(Shape x, double level, [double round = 0]) {
+  if (level <= 0 && round <= 0) return x;
   final parts = <List<Offset>>[];
   var closed = !x.isLine;
-  var changed = false;
   for (final (line, isClosed) in contoursOf(x.worldPath)) {
     closed = isClosed;
-    final smooth = smoothRough(line, isClosed, level);
-    final round = roundCorners(smooth ?? line, isClosed, level);
-    if (smooth != null || round != null) changed = true;
-    parts.add(fit(round ?? smooth ?? line, isClosed, tol: 0.9, sharp: 45));
+    final next = smoothLine(line, isClosed, level, round);
+    var bounds = Rect.fromPoints(next.first, next.first);
+    for (final p in next) {
+      bounds = bounds.expandToInclude(Rect.fromPoints(p, p));
+    }
+    parts.add(fit(next, isClosed,
+        tol: math.max(0.05, bounds.longestSide * 0.0015), sharp: 60));
   }
-  return changed ? penFrom(x, parts, closed) : x;
+  return penFrom(x, parts, closed);
 }
 
 // ---- rough parts (plain geometry) ----
