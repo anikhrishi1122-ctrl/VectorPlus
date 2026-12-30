@@ -1,4 +1,4 @@
-// LAB FILE V6: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill (test).
+// LAB FILE V9: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill, Multi Trace (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -19,6 +19,8 @@ extension LabTools on _CanvasScreenState {
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
         if (look.lab && picked.length > 1)
           (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
+        if (look.lab && picked.any((i) => shapes[i].type == 'image'))
+          (Icons.auto_fix_high, 'Multi Trace', pngToShape, false),
       ];
 
   /// Fill the biggest selected shape with copies of the other ones.
@@ -151,6 +153,163 @@ extension LabTools on _CanvasScreenState {
       } else {
         shapes = old;
         picked = chosen;
+      }
+    });
+  }
+
+  /// The main colour of the parts of a photo that become the shape.
+  Future<Color> _inkOf(Shape photo, double level) async {
+    final image = photo.picture?.image;
+    final data = await image?.toByteData();
+    if (image == null || data == null) return Colors.black;
+    var r = 0, g = 0, b = 0, n = 0;
+    final crop = photo.crop;
+    final step = math.max(1, image.width ~/ 150);
+    for (var y = (crop.top * image.height).floor();
+        y < (crop.bottom * image.height).floor();
+        y += step) {
+      for (var x = (crop.left * image.width).floor();
+          x < (crop.right * image.width).floor();
+          x += step) {
+        final at = (y * image.width + x) * 4;
+        final red = data.getUint8(at),
+            green = data.getUint8(at + 1),
+            blue = data.getUint8(at + 2);
+        if (data.getUint8(at + 3) < 200 ||
+            0.299 * red + 0.587 * green + 0.114 * blue >= level * 255) {
+          continue;
+        }
+        r += red;
+        g += green;
+        b += blue;
+        n++;
+      }
+    }
+    return n == 0 ? Colors.black : Color.fromARGB(255, r ~/ n, g ~/ n, b ~/ n);
+  }
+
+  /// Join all the pieces of one traced icon into one shape, and round it.
+  Shape _oneShape(List<Shape> pieces, double smooth) {
+    final points = <Offset>[];
+    final breaks = <int>[];
+    for (final piece in pieces) {
+      final marks = piece.type == 'pen'
+          ? [0, ...piece.breaks, piece.points.length ~/ 3]
+          : [0, piece.points.length];
+      final step = piece.type == 'pen' ? 3 : 1;
+      for (var m = 0; m + 1 < marks.length; m++) {
+        final ring = [
+          for (var k = marks[m]; k < marks[m + 1]; k++) piece.points[k * step]
+        ];
+        if (ring.length < 3) continue;
+        if (points.isNotEmpty) breaks.add(points.length ~/ 3);
+        for (var k = 0; k < ring.length; k++) {
+          final a = ring[(k - 1 + ring.length) % ring.length],
+              p = ring[k],
+              b = ring[(k + 1) % ring.length];
+          final u = p - a, v = b - p;
+          // a sharp turn stays a sharp corner
+          final sharp =
+              u.dx * v.dx + u.dy * v.dy < 0.5 * u.distance * v.distance;
+          var h = Offset.zero;
+          if (!sharp && b != a) {
+            h = (b - a) /
+                (b - a).distance *
+                (math.min(u.distance, v.distance) * 0.4 * smooth);
+          }
+          points.addAll([p, p - h, p + h]);
+        }
+      }
+    }
+    return Shape('pen', points, Colors.black,
+        width: 0, closed: true, breaks: breaks);
+  }
+
+  /// Turn every selected picture into one vector shape.
+  Future<void> pngToShape() async {
+    final old = shapes, chosen = picked;
+    final ids = [
+      for (final i in chosen.toList()..sort())
+        if (old[i].type == 'image' && !old[i].locked) i
+    ];
+    if (ids.isEmpty) return;
+    var level = 0.9, smooth = 0.7;
+    var colour = true, run = 0, done = 0;
+
+    Future<void> build() async {
+      final mine = ++run;
+      final made = <int, Shape>{};
+      // copies of the same picture share one colour
+      final inks = <String, Color>{};
+      for (final i in ids) {
+        final photo = old[i];
+        final pieces = traceImage(photo, level);
+        if (pieces.isNotEmpty) {
+          var ink = Colors.black as Color;
+          if (colour) {
+            ink = inks[photo.picture!.data] ??= await _inkOf(photo, level);
+          }
+          made[i] = _oneShape(pieces, smooth)
+              .copy(color: ink, group: photo.group, opacity: photo.opacity);
+        }
+        // let the screen breathe between pictures
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted || mine != run) return;
+      }
+      done = made.length;
+      setState(() => shapes = [
+            for (var i = 0; i < old.length; i++) made[i] ?? old[i]
+          ]);
+    }
+
+    await build();
+    if (!mounted) return;
+    final keep = await showModalBottomSheet<bool>(
+        context: context,
+        barrierColor: Colors.transparent,
+        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+              Future<void> again() async {
+                await build();
+                if (c.mounted) redraw(() {});
+              }
+
+              return SafeArea(
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text('${both('Shapes', 'শেপ')}: $done / ${ids.length}'),
+                        Text(both('Sensitivity', 'সংবেদনশীলতা')),
+                        Slider(
+                            min: 0.2,
+                            max: 1,
+                            value: level,
+                            onChanged: (v) => redraw(() => level = v),
+                            onChangeEnd: (_) => again()),
+                        Text(both('Smoothness', 'মসৃণতা')),
+                        Slider(
+                            value: smooth,
+                            onChanged: (v) => redraw(() => smooth = v),
+                            onChangeEnd: (_) => again()),
+                        SwitchListTile(
+                            title: Text(both('Keep main colour', 'আসল রং রাখুন')),
+                            value: colour,
+                            onChanged: (v) {
+                              redraw(() => colour = v);
+                              again();
+                            }),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: Text(both('Apply', 'রাখুন'))),
+                      ])));
+            }));
+    run++; // stop any work still going
+    if (!mounted) return;
+    setState(() {
+      picked = chosen;
+      if (keep == true && done > 0) {
+        commit(old);
+      } else {
+        shapes = old;
       }
     });
   }
