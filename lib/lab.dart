@@ -1,4 +1,4 @@
-// LAB FILE V5: Low Poly and Edge Light (main app); Fold, Auto Shade (test).
+// LAB FILE V6: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -17,7 +17,143 @@ extension LabTools on _CanvasScreenState {
         ],
         if (look.lab)
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
+        if (look.lab && picked.length > 1)
+          (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
       ];
+
+  /// Fill the biggest selected shape with copies of the other ones.
+  Future<void> shapeFill() async {
+    final old = shapes, chosen = picked;
+    final ids = chosen.toList()..sort();
+    if (ids.any((i) => old[i].locked)) {
+      message(both('Unlock first', 'আগে lock খুলুন'));
+      return;
+    }
+    // a group counts as one icon
+    final units = <Object, List<Shape>>{};
+    for (final i in ids) {
+      units
+          .putIfAbsent(old[i].group != 0 ? 'g${old[i].group}' : i, () => [])
+          .add(old[i]);
+    }
+    Rect boxOf(List<Shape> u) => u
+        .map((s) => s.worldPath.getBounds())
+        .reduce((a, b) => a.expandToInclude(b));
+    double area(List<Shape> u) => boxOf(u).width * boxOf(u).height;
+    final list = units.values.toList()
+      ..sort((a, b) => area(b).compareTo(area(a)));
+    if (list.length < 2 || list.first.length != 1 || list.first[0].type == 'text') {
+      message(both('Select one big shape and some icons (text: To Outline first)',
+          'একটা বড় শেপ আর কয়েকটা আইকন বাছুন (লেখা হলে আগে To Outline)'));
+      return;
+    }
+    final target = list.first[0];
+    final icons = list.sublist(1);
+    final area0 = target.worldPath, box = area0.getBounds();
+    var big = 0.2, small = 0.05, gap = 0.01, tries = 0.5, spin = 45.0;
+    var seed = 1, keepGuide = true, count = 0;
+
+    List<Shape> build() {
+      final random = math.Random(seed);
+      final side = box.shortestSide;
+      final placed = <(Offset, double)>[];
+      final made = <Shape>[];
+      var group = _newGroup;
+      var r = math.max(big, small) * side / 2;
+      final least = small * side / 2;
+      while (r >= least * 0.99 && placed.length < 250) {
+        for (var n = 0; n < 150 + tries * 850 && placed.length < 250; n++) {
+          final c = Offset(box.left + random.nextDouble() * box.width,
+              box.top + random.nextDouble() * box.height);
+          if (!area0.contains(c) ||
+              placed.any((p) => (p.$1 - c).distance < p.$2 + r + gap * side)) {
+            continue;
+          }
+          var inside = true;
+          for (var a = 0; a < 16 && inside; a++) {
+            inside = area0.contains(c + Offset.fromDirection(a * math.pi / 8, r));
+          }
+          if (!inside) continue;
+          final unit = icons[placed.length % icons.length];
+          final from = boxOf(unit);
+          final k = 2 * r / (Offset(from.width, from.height).distance * 0.85);
+          final turned =
+              (random.nextDouble() * 2 - 1) * spin * math.pi / 180;
+          final g = unit.length > 1 ? group++ : 0;
+          for (final s in unit) {
+            made.add(scaled(s, k, from.center, c)
+                .spin(c, turned)
+                .copy(group: g));
+          }
+          placed.add((c, r));
+        }
+        r *= 0.82;
+      }
+      count = placed.length;
+      return [
+        for (var i = 0; i < old.length; i++)
+          if (!chosen.contains(i) || (keepGuide && identical(old[i], target)))
+            old[i],
+        ...made,
+      ];
+    }
+
+    var result = build();
+    setState(() {
+      picked = {};
+      shapes = result;
+    });
+    final keep = await showModalBottomSheet<bool>(
+        context: context,
+        barrierColor: Colors.transparent,
+        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+              void apply(VoidCallback set) {
+                set();
+                result = build();
+                redraw(() {});
+                setState(() => shapes = result);
+              }
+
+              return SafeArea(
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text('${both('Icons', 'আইকন')}: $count'),
+                        _labSlider(both('Largest', 'সবচেয়ে বড়'), big, 0.05, 0.4,
+                            (v) => apply(() => big = v)),
+                        _labSlider(both('Smallest', 'সবচেয়ে ছোট'), small, 0.02,
+                            0.2, (v) => apply(() => small = v)),
+                        _labSlider(both('Gap', 'ফাঁক'), gap, 0, 0.05,
+                            (v) => apply(() => gap = v)),
+                        _labSlider(both('Density', 'ঘনত্ব'), tries, 0, 1,
+                            (v) => apply(() => tries = v)),
+                        _labSlider(both('Rotation', 'ঘোরানো'), spin, 0, 180,
+                            (v) => apply(() => spin = v)),
+                        SwitchListTile(
+                            title: Text(both('Keep big shape', 'বড় শেপ রাখুন')),
+                            value: keepGuide,
+                            onChanged: (v) => apply(() => keepGuide = v)),
+                        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          OutlinedButton(
+                              onPressed: () => apply(() => seed++),
+                              child: Text(both('Shuffle', 'আবার সাজাও'))),
+                          const SizedBox(width: 12),
+                          FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: Text(both('Apply', 'রাখুন'))),
+                        ]),
+                      ])));
+            }));
+    if (!mounted) return;
+    setState(() {
+      if (keep == true && count > 0) {
+        commit(old);
+      } else {
+        shapes = old;
+        picked = chosen;
+      }
+    });
+  }
 
   int get _newGroup =>
       shapes.fold(0, (m, s) => math.max(m, s.group)) + 1;
