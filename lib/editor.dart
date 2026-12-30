@@ -88,6 +88,11 @@ class Picture {
 
   static final _cache = <String, Picture>{};
 
+  /// Forgets every other photo. Nothing is disposed here: a shape that
+  /// still has one keeps it, and the phone frees the rest.
+  static void keepOnly(Set<String> used) =>
+      _cache.removeWhere((data, _) => !used.contains(data));
+
   static Future<Picture> load(String data) async {
     final old = _cache[data];
     if (old != null) return old;
@@ -1123,6 +1128,15 @@ Future<List<Doc>> loadDocs() async {
   damagedDocs = bad;
   docs.sort((a, b) => b.time.compareTo(a.time));
   return docs;
+}
+
+/// The photo data of these shapes and of the shapes inside them.
+Iterable<String> picturesIn(List<Shape> shapes) sync* {
+  for (final s in shapes) {
+    final picture = s.picture;
+    if (picture != null) yield picture.data;
+    yield* picturesIn(s.kids);
+  }
 }
 
 Future<Doc> readDoc(String id, String text) async {

@@ -1,4 +1,4 @@
-// VERSION 53
+// VERSION 54
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -18,8 +18,48 @@ import 'look.dart';
 import 'newdoc.dart';
 import 'templates.dart';
 
+final _messenger = GlobalKey<ScaffoldMessengerState>();
+DateTime? _lastProblem;
+
+/// An error nobody caught is shown with a way to copy it, so it can be
+/// reported. At most one note every 30 seconds.
+void _problem(Object error, StackTrace? stack) {
+  final now = DateTime.now();
+  final last = _lastProblem;
+  if (last != null && now.difference(last).inSeconds < 30) return;
+  _lastProblem = now;
+  final full = 'VectorPlus 54\n$error\n${stack ?? ''}';
+  final report = full.length > 3000 ? full.substring(0, 3000) : full;
+  // the error may come while the screen is being built, so the note waits
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    _messenger.currentState?.showSnackBar(SnackBar(
+      content: Text(both('Something went wrong', 'একটি সমস্যা হয়েছে')),
+      duration: const Duration(seconds: 8),
+      persist: false,
+      action: SnackBarAction(
+          label: both('Copy', 'কপি'),
+          onPressed: () => Clipboard.setData(ClipboardData(text: report))),
+    ));
+  });
+  WidgetsBinding.instance.ensureVisualUpdate();
+}
+
+void _watchErrors() {
+  final before = FlutterError.onError;
+  FlutterError.onError = (details) {
+    before?.call(details);
+    if (!details.silent) _problem(details.exception, details.stack);
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('$error\n$stack');
+    _problem(error, stack);
+    return true;
+  };
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  _watchErrors();
   await loadLook();
   applyBars();
   // the phone may bring the bars back, so they are hidden again
@@ -33,6 +73,7 @@ Future<void> main() async {
     valueListenable: lookChanged,
     builder: (context, _, __) => MaterialApp(
       title: 'VectorPlus',
+      scaffoldMessengerKey: _messenger,
       debugShowCheckedModeBanner: false,
       theme: appTheme(),
       // in immersive mode the empty strip left for the status bar is used too
@@ -145,6 +186,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> refresh() async {
     final list = await loadDocs();
+    // photos that no design uses any more are let go
+    Picture.keepOnly({for (final d in list) ...picturesIn(d.shapes)});
     final own = await loadMine();
     final prefs = await Store.getInstance();
     if (mounted) {
