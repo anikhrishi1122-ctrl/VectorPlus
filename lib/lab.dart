@@ -1,4 +1,4 @@
-// LAB FILE V15: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Ink Line (test).
+// LAB FILE V18: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Fan Rays (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -15,256 +15,185 @@ extension LabTools on _CanvasScreenState {
           if (look.lab) (Icons.flip_to_front, 'Fold', openFold, false),
           (Icons.flare, 'Edge Light', openEdgeLight, false),
           if (look.lab) (Icons.water, 'Wave Lines', waveLines, false),
+          if (look.lab) (Icons.wb_twilight, 'Fan Rays', fanRays, false),
         ],
         if (look.lab)
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
-        if (look.lab && picked.any((i) => _inkable(shapes[i])))
-          (Icons.brush, 'Ink Line', inkLine, false),
         if (look.lab && picked.length > 1)
           (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
         if (picked.any((i) => shapes[i].type == 'image'))
           (Icons.auto_fix_high, 'Multi Trace', pngToShape, false),
       ];
 
-  bool _inkable(Shape x) =>
-      !const ['text', 'image', 'clip', 'combo'].contains(x.type);
-
-  /// Give all the selected lines and borders the same look in one go.
-  Future<void> inkLine() async {
-    final old = shapes, chosen = picked;
-    final ids = [
-      for (final i in chosen.toList()..sort())
-        if (_inkable(old[i]) && !old[i].locked) i
-    ];
-    if (ids.isEmpty) {
+  /// Can lines be drawn inside this shape? Says why when not.
+  bool _canFill(Shape x) {
+    if (x.locked) {
       message(both('Unlock first', 'আগে lock খুলুন'));
-      return;
+      return false;
     }
-    final first = old[ids.first];
-    var width = first.width > 0 ? first.width.clamp(1.0, 40.0).toDouble() : 6.0;
-    var smooth = 0.0, profile = 0, ink = 0;
-
-    // smoothing is slow, so it is done again only when its slider moves
-    var smoothed = [for (final i in ids) old[i]];
-    void soften() {
-      smoothed = [for (final i in ids) smoothShape(old[i], smooth)];
+    if (const ['text', 'image', 'clip'].contains(x.type) || x.isLine) {
+      message(both('Select a closed shape (text: To Outline first)',
+          'একটা বন্ধ আকার বাছুন (লেখা হলে আগে To Outline)'));
+      return false;
     }
-
-    List<Shape> build() {
-      final next = [...old];
-      for (var k = 0; k < ids.length; k++) {
-        final x = smoothed[k];
-        final colour = [
-          x.stroke,
-          Colors.black,
-          const Color(0xFF14508C),
-          Colors.white
-        ][ink];
-        next[ids[k]] = x.copy(
-            width: width,
-            stroke: colour,
-            cap: 0,
-            // thin ends are for open lines; a closed border stays even
-            profile: x.isLine ? profile : 0);
-      }
-      return next;
-    }
-
-    var result = build();
-    setState(() {
-      picked = {};
-      shapes = result;
-    });
-    final keep = await showModalBottomSheet<bool>(
-        context: context,
-        barrierColor: Colors.transparent,
-        builder: (c) => StatefulBuilder(builder: (c, redraw) {
-              void apply(VoidCallback set) {
-                set();
-                result = build();
-                redraw(() {});
-                setState(() => shapes = result);
-              }
-
-              return SafeArea(
-                  child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        Text('${both('Lines', 'রেখা')}: ${ids.length}'),
-                        _labSlider(both('Thickness', 'মোটা'), width, 1, 40,
-                            (v) => apply(() => width = v)),
-                        _labSlider(
-                            both('Smooth', 'মসৃণ'),
-                            smooth,
-                            0,
-                            10,
-                            (v) => apply(() {
-                                  smooth = v;
-                                  soften();
-                                })),
-                        Wrap(spacing: 8, children: [
-                          for (final (i, label) in [
-                            both('Even', 'সমান'),
-                            both('Both ends thin', 'দুই আগা সরু'),
-                            both('Start thin', 'শুরু সরু'),
-                            both('End thin', 'শেষ সরু'),
-                          ].indexed)
-                            ChoiceChip(
-                                label: Text(label),
-                                showCheckmark: false,
-                                selected: profile == i,
-                                onSelected: (_) => apply(() => profile = i)),
-                        ]),
-                        Wrap(spacing: 8, children: [
-                          for (final (i, label) in [
-                            both('Same colour', 'আগের রং'),
-                            both('Black', 'কালো'),
-                            both('Blue', 'নীল'),
-                            both('White', 'সাদা'),
-                          ].indexed)
-                            ChoiceChip(
-                                label: Text(label),
-                                showCheckmark: false,
-                                selected: ink == i,
-                                onSelected: (_) => apply(() => ink = i)),
-                        ]),
-                        const SizedBox(height: 8),
-                        FilledButton(
-                            onPressed: () => Navigator.pop(c, true),
-                            child: Text(both('Apply', 'রাখুন'))),
-                      ])));
-            }));
-    if (!mounted) return;
-    setState(() {
-      if (keep == true) {
-        commit(old);
-      } else {
-        shapes = old;
-      }
-      picked = chosen;
-    });
+    return true;
   }
+
+  /// [drawing] cut to the shape number [at], as one new layer above it.
+  /// Null when nothing of it falls inside.
+  List<Shape>? _putInside(List<Shape> old, int at, Shape drawing, Color colour,
+      bool keepBase, String name) {
+    final target = old[at];
+    final r = combinePaths([drawing, target], 2).getBounds();
+    if (r.isEmpty) return null;
+    final made = Shape('combo', [r.topLeft, r.bottomRight],
+        keepBase ? colour : target.color,
+        width: 0,
+        name: name,
+        kids: [drawing, target.copy(group: 0)],
+        op: 2,
+        source: r);
+    return [
+      for (var i = 0; i < old.length; i++) ...[
+        if (i != at || keepBase) old[i],
+        if (i == at) made,
+      ]
+    ];
+  }
+
+  /// On and off buttons of a pop-up.
+  Widget _toggles(List<(String, bool, VoidCallback)> list) => Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            for (final (label, on, tap) in list)
+              FilterChip(
+                  label: Text(label),
+                  showCheckmark: false,
+                  selected: on,
+                  onSelected: (_) => tap()),
+          ]);
 
   /// Even wavy lines that stay inside the selected shape.
   Future<void> waveLines() async {
-    final old = shapes, chosen = picked;
-    final at = chosen.first;
-    final target = old[at];
-    if (target.locked) {
-      message(both('Unlock first', 'আগে lock খুলুন'));
-      return;
-    }
-    if (target.type == 'text' ||
-        target.type == 'image' ||
-        target.type == 'clip' ||
-        target.isLine) {
-      message(both('Select a closed shape (text: To Outline first)',
-          'একটা বন্ধ আকার বাছুন (লেখা হলে আগে To Outline)'));
-      return;
-    }
-    final box = target.worldPath.getBounds();
+    if (!_canFill(shapes[picked.first])) return;
     var count = 7.0, thick = 0.5, height = 0.04, waves = 2.0;
-    var upright = true, mirror = true, keepBase = true, ink = 0;
-    var made = false;
+    var upright = true, mirror = true, keepBase = true;
+    var ink = Colors.white;
+    await previewSheet(
+      make: (old, ids) {
+        final box = old[ids.first].worldPath.getBounds();
+        final band = _waveBands(
+            box, count.round(), thick, height, waves, upright, mirror);
+        return _putInside(old, ids.first, band, ink, keepBase, 'Wave Lines');
+      },
+      controls: (redo, refresh) {
+        void apply(VoidCallback set) {
+          set();
+          redo();
+        }
 
-    List<Shape> build() {
-      final band = _waveBands(
-          box, count.round(), thick, height, waves, upright, mirror);
-      final r = combinePaths([band, target], 2).getBounds();
-      made = !r.isEmpty;
-      if (!made) return old;
-      final colour =
-          [Colors.white, Colors.black, target.color][ink];
-      final lines = Shape('combo', [r.topLeft, r.bottomRight], colour,
-          width: 0,
-          name: 'Wave Lines',
-          kids: [band, target.copy(group: 0)],
-          op: 2,
-          source: r);
-      return [
-        for (var i = 0; i < old.length; i++) ...[
-          if (i != at || keepBase) old[i],
-          if (i == at) lines,
-        ]
-      ];
-    }
+        return [
+          _slider('${both('Lines', 'রেখা')} ${count.round()}', count, 2, 20,
+              (v) => apply(() => count = v)),
+          _slider(both('Thickness', 'মোটা'), thick, 0.1, 0.9,
+              (v) => apply(() => thick = v)),
+          _slider(both('Height', 'উচ্চতা'), height, 0, 0.12,
+              (v) => apply(() => height = v)),
+          _slider(both('Waves', 'ঢেউ'), waves, 0.5, 5,
+              (v) => apply(() => waves = v)),
+          _toggles([
+            (both('Upright', 'খাড়া'), upright,
+                () => apply(() => upright = !upright)),
+            (both('Mirror', 'আয়না'), mirror,
+                () => apply(() => mirror = !mirror)),
+            (both('Keep shape', 'আকার রাখুন'), keepBase,
+                () => apply(() => keepBase = !keepBase)),
+          ]),
+          if (keepBase) colourRow(ink, (c) => apply(() => ink = c)),
+        ];
+      },
+    );
+  }
 
-    var result = build();
-    setState(() {
-      picked = {};
-      shapes = result;
-    });
-    final keep = await showModalBottomSheet<bool>(
-        context: context,
-        barrierColor: Colors.transparent,
-        builder: (c) => StatefulBuilder(builder: (c, redraw) {
-              void apply(VoidCallback set) {
-                set();
-                result = build();
-                redraw(() {});
-                setState(() => shapes = result);
-              }
+  /// Rays that open like a fan from one point, inside the selected shape.
+  Future<void> fanRays() async {
+    if (!_canFill(shapes[picked.first])) return;
+    var count = 9.0, spread = 140.0, thick = 0.35;
+    var start = 0.2, low = 0.9, lean = 0.0;
+    var pointed = true, keepBase = true;
+    var ink = Colors.white;
+    await previewSheet(
+      make: (old, ids) {
+        final box = old[ids.first].worldPath.getBounds();
+        final rays = _rays(box, count.round(), spread, thick, start, low,
+            lean, pointed);
+        return _putInside(old, ids.first, rays, ink, keepBase, 'Fan Rays');
+      },
+      controls: (redo, refresh) {
+        void apply(VoidCallback set) {
+          set();
+          redo();
+        }
 
-              return SafeArea(
-                  child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        _labSlider(
-                            '${both('Lines', 'রেখা')} ${count.round()}',
-                            count,
-                            2,
-                            20,
-                            (v) => apply(() => count = v)),
-                        _labSlider(both('Thickness', 'মোটা'), thick, 0.1, 0.9,
-                            (v) => apply(() => thick = v)),
-                        _labSlider(both('Height', 'ঢেউয়ের উচ্চতা'), height, 0,
-                            0.12, (v) => apply(() => height = v)),
-                        _labSlider(both('Waves', 'ঢেউয়ের ঘনত্ব'), waves, 0.5, 5,
-                            (v) => apply(() => waves = v)),
-                        SwitchListTile(
-                            title: Text(both('Upright lines', 'খাড়া রেখা')),
-                            value: upright,
-                            onChanged: (v) => apply(() => upright = v)),
-                        SwitchListTile(
-                            title: Text(
-                                both('Mirror both sides', 'দুই পাশে আয়না')),
-                            value: mirror,
-                            onChanged: (v) => apply(() => mirror = v)),
-                        SwitchListTile(
-                            title: Text(
-                                both('Keep the shape below', 'নিচের আকার রাখুন')),
-                            value: keepBase,
-                            onChanged: (v) => apply(() {
-                                  keepBase = v;
-                                  ink = v ? 0 : 2;
-                                })),
-                        Wrap(spacing: 8, children: [
-                          for (final (i, label) in [
-                            both('White', 'সাদা'),
-                            both('Black', 'কালো'),
-                            both('Shape colour', 'আকারের রং'),
-                          ].indexed)
-                            ChoiceChip(
-                                label: Text(label),
-                                showCheckmark: false,
-                                selected: ink == i,
-                                onSelected: (_) => apply(() => ink = i)),
-                        ]),
-                        const SizedBox(height: 8),
-                        FilledButton(
-                            onPressed: () => Navigator.pop(c, true),
-                            child: Text(both('Apply', 'রাখুন'))),
-                      ])));
-            }));
-    if (!mounted) return;
-    setState(() {
-      if (keep == true && made) {
-        commit(old);
-      } else {
-        shapes = old;
-        picked = chosen;
+        return [
+          _slider('${both('Rays', 'রশ্মি')} ${count.round()}', count, 2, 30,
+              (v) => apply(() => count = v)),
+          _slider('${both('Spread', 'ছড়ানো')} ${spread.round()}°', spread, 20,
+              360, (v) => apply(() => spread = v)),
+          _slider(both('Thickness', 'মোটা'), thick, 0.05, 0.9,
+              (v) => apply(() => thick = v)),
+          _slider(both('Start', 'শুরুর দূরত্ব'), start, 0, 0.7,
+              (v) => apply(() => start = v)),
+          _slider(both('Centre', 'কেন্দ্র'), low, 0, 1.4,
+              (v) => apply(() => low = v)),
+          _slider('${both('Turn', 'ঘোরানো')} ${lean.round()}°', lean, -180, 180,
+              (v) => apply(() => lean = v)),
+          _toggles([
+            (both('Pointed', 'গোড়া সরু'), pointed,
+                () => apply(() => pointed = !pointed)),
+            (both('Keep shape', 'আকার রাখুন'), keepBase,
+                () => apply(() => keepBase = !keepBase)),
+          ]),
+          if (keepBase) colourRow(ink, (c) => apply(() => ink = c)),
+        ];
+      },
+    );
+  }
+
+  /// All the rays as one pen shape. [low] says how far down the centre is:
+  /// 0 the top of the box, 1 its bottom.
+  Shape _rays(Rect box, int count, double spread, double thick, double start,
+      double low, double lean, bool pointed) {
+    final centre = Offset(box.center.dx, box.top + box.height * low);
+    final reach = [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight]
+            .map((p) => (p - centre).distance)
+            .reduce(math.max) *
+        1.2;
+    final round = spread >= 359;
+    final step = spread / (round ? count : count - 1);
+    final first = -90 + lean - (round ? 0 : spread / 2);
+    // never so wide that two rays touch
+    final half = math.min(step * thick / 2, 40.0) * math.pi / 180;
+    final near = reach * start;
+
+    final points = <Offset>[];
+    final breaks = <int>[];
+    for (var i = 0; i < count; i++) {
+      final a = (first + step * i) * math.pi / 180;
+      Offset at(double angle, double far) =>
+          centre + Offset.fromDirection(angle, far);
+      if (points.isNotEmpty) breaks.add(points.length ~/ 3);
+      for (final q in [
+        if (pointed) at(a, near) else ...[at(a + half, near), at(a - half, near)],
+        at(a - half, reach),
+        at(a + half, reach),
+      ]) {
+        points.addAll([q, q, q]); // straight edges
       }
-    });
+    }
+    return Shape('pen', points, Colors.black,
+        width: 0, closed: true, breaks: breaks);
   }
 
   /// All the wavy bands as one pen shape. [height] is a part of the width
@@ -429,10 +358,8 @@ extension LabTools on _CanvasScreenState {
       picked = {};
       shapes = result;
     });
-    final keep = await showModalBottomSheet<bool>(
-        context: context,
-        barrierColor: Colors.transparent,
-        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+    var keep = false;
+    await sheet((c, redraw) {
               void apply(VoidCallback set) {
                 set();
                 result = build();
@@ -445,31 +372,34 @@ extension LabTools on _CanvasScreenState {
                       padding: const EdgeInsets.all(12),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
                         Text('${both('Icons', 'আইকন')}: $count'),
-                        _labSlider(both('Largest', 'সবচেয়ে বড়'), big, 0.05, 0.4,
+                        _slider(both('Largest', 'সবচেয়ে বড়'), big, 0.05, 0.4,
                             (v) => apply(() => big = v)),
-                        _labSlider(both('Smallest', 'সবচেয়ে ছোট'), small, 0.02,
+                        _slider(both('Smallest', 'সবচেয়ে ছোট'), small, 0.02,
                             0.2, (v) => apply(() => small = v)),
-                        _labSlider(both('Gap', 'ফাঁক'), gap, 0, 0.05,
+                        _slider(both('Gap', 'ফাঁক'), gap, 0, 0.05,
                             (v) => apply(() => gap = v)),
-                        _labSlider(both('Density', 'ঘনত্ব'), tries, 0, 1,
+                        _slider(both('Density', 'ঘনত্ব'), tries, 0, 1,
                             (v) => apply(() => tries = v)),
-                        _labSlider(both('Rotation', 'ঘোরানো'), spin, 0, 180,
+                        _slider(both('Rotation', 'ঘোরানো'), spin, 0, 180,
                             (v) => apply(() => spin = v)),
-                        SwitchListTile(
-                            title: Text(both('Keep big shape', 'বড় শেপ রাখুন')),
-                            value: keepGuide,
-                            onChanged: (v) => apply(() => keepGuide = v)),
+                        _toggles([
+                          (both('Keep big shape', 'বড় শেপ রাখুন'), keepGuide,
+                              () => apply(() => keepGuide = !keepGuide)),
+                        ]),
                         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                           OutlinedButton(
                               onPressed: () => apply(() => seed++),
                               child: Text(both('Shuffle', 'আবার সাজাও'))),
                           const SizedBox(width: 12),
                           FilledButton(
-                              onPressed: () => Navigator.pop(c, true),
-                              child: Text(both('Apply', 'রাখুন'))),
+                              onPressed: () {
+                              keep = true;
+                              Navigator.pop(c);
+                            },
+                              child: Text(both('Apply', 'প্রয়োগ করুন'))),
                         ]),
                       ])));
-            }));
+    });
     if (!mounted) return;
     setState(() {
       if (keep == true && count > 0) {
@@ -596,10 +526,8 @@ extension LabTools on _CanvasScreenState {
 
     await build();
     if (!mounted) return;
-    final keep = await showModalBottomSheet<bool>(
-        context: context,
-        barrierColor: Colors.transparent,
-        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+    var keep = false;
+    await sheet((c, redraw) {
               Future<void> again() async {
                 await build();
                 if (c.mounted) redraw(() {});
@@ -610,31 +538,26 @@ extension LabTools on _CanvasScreenState {
                       padding: const EdgeInsets.all(12),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
                         Text('${both('Shapes', 'শেপ')}: $done / ${ids.length}'),
-                        Text(both('Sensitivity', 'সংবেদনশীলতা')),
-                        Slider(
-                            min: 0.2,
-                            max: 1,
-                            value: level,
-                            onChanged: (v) => redraw(() => level = v),
-                            onChangeEnd: (_) => again()),
-                        Text(both('Smoothness', 'মসৃণতা')),
-                        Slider(
-                            max: 3,
-                            value: smooth,
-                            onChanged: (v) => redraw(() => smooth = v),
-                            onChangeEnd: (_) => again()),
-                        SwitchListTile(
-                            title: Text(both('Keep main colour', 'আসল রং রাখুন')),
-                            value: colour,
-                            onChanged: (v) {
-                              redraw(() => colour = v);
-                              again();
-                            }),
+                        _slider(both('Sensitivity', 'সংবেদনশীলতা'), level, 0.2,
+                            1, (v) => redraw(() => level = v),
+                            onEnd: (_) => again()),
+                        _slider(both('Smoothness', 'মসৃণতা'), smooth, 0, 3,
+                            (v) => redraw(() => smooth = v),
+                            onEnd: (_) => again()),
+                        _toggles([
+                          (both('Keep main colour', 'আসল রং রাখুন'), colour, () {
+                            redraw(() => colour = !colour);
+                            again();
+                          }),
+                        ]),
                         FilledButton(
-                            onPressed: () => Navigator.pop(c, true),
-                            child: Text(both('Apply', 'রাখুন'))),
+                            onPressed: () {
+                              keep = true;
+                              Navigator.pop(c);
+                            },
+                            child: Text(both('Apply', 'প্রয়োগ করুন'))),
                       ])));
-            }));
+    });
     run++; // stop any work still going
     if (!mounted) return;
     setState(() {
@@ -708,10 +631,8 @@ extension LabTools on _CanvasScreenState {
         [for (final p in corners) turn(p, centre, s.angle)],
         s.group != 0 ? s.group : _newGroup);
     setState(() => shapes = e.lit);
-    final keep = await showModalBottomSheet<bool>(
-        context: context,
-        barrierColor: Colors.transparent,
-        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+    var keep = false;
+    await sheet((c, redraw) {
               void apply(VoidCallback set) {
                 redraw(set);
                 setState(() => shapes = e.lit);
@@ -740,19 +661,22 @@ extension LabTools on _CanvasScreenState {
                           for (var k = 0; k < corners.length; k++)
                             chip(both('Side ${k + 1}', 'ধার ${k + 1}'), {k}),
                         ]),
-                        _labSlider(both('Width', 'চওড়া'), e.wide, 0.03, 0.6,
+                        _slider(both('Width', 'চওড়া'), e.wide, 0.03, 0.6,
                             (v) => apply(() => e.wide = v)),
-                        _labSlider(both('Brightness', 'উজ্জ্বলতা'), e.bright,
+                        _slider(both('Brightness', 'উজ্জ্বলতা'), e.bright,
                             0.1, 1, (v) => apply(() => e.bright = v)),
-                        _labSlider(both('Softness', 'নরম ভাব'), e.soft, 0.05, 1,
+                        _slider(both('Softness', 'নরম ভাব'), e.soft, 0.05, 1,
                             (v) => apply(() => e.soft = v)),
-                        _labSlider(both('Whiteness', 'সাদা ভাব'), e.white, 0, 1,
+                        _slider(both('Whiteness', 'সাদা ভাব'), e.white, 0, 1,
                             (v) => apply(() => e.white = v)),
                         FilledButton(
-                            onPressed: () => Navigator.pop(c, true),
-                            child: Text(both('Apply', 'রাখুন'))),
+                            onPressed: () {
+                              keep = true;
+                              Navigator.pop(c);
+                            },
+                            child: Text(both('Apply', 'প্রয়োগ করুন'))),
                       ])));
-            }));
+    });
     if (!mounted) return;
     final added = e.lit.length - old.length;
     setState(() {
@@ -827,10 +751,8 @@ extension LabTools on _CanvasScreenState {
     }
 
     setState(() => shapes = shaded());
-    final keep = await showModalBottomSheet<bool>(
-        context: context,
-        barrierColor: Colors.transparent,
-        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+    var keep = false;
+    await sheet((c, redraw) {
               void apply(VoidCallback set) {
                 redraw(set);
                 setState(() => shapes = shaded());
@@ -853,22 +775,25 @@ extension LabTools on _CanvasScreenState {
                           : null));
 
               return SafeArea(
-                  child: Padding(
+                  child: SingleChildScrollView(
                       padding: const EdgeInsets.all(12),
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
                         Wrap(spacing: 8, runSpacing: 8, children: [
                           dot(null),
                           for (final x in colours) dot(x)
                         ]),
-                        _labSlider(both('Light', 'আলোর দিক'), light, 0, 360,
+                        _slider(both('Light', 'আলোর দিক'), light, 0, 360,
                             (v) => apply(() => light = v)),
-                        _labSlider(both('Strength', 'গভীরতা'), strength, 0,
+                        _slider(both('Strength', 'গভীরতা'), strength, 0,
                             0.45, (v) => apply(() => strength = v)),
                         FilledButton(
-                            onPressed: () => Navigator.pop(c, true),
-                            child: Text(both('Apply', 'রাখুন'))),
+                            onPressed: () {
+                              keep = true;
+                              Navigator.pop(c);
+                            },
+                            child: Text(both('Apply', 'প্রয়োগ করুন'))),
                       ])));
-            }));
+    });
     if (!mounted) return;
     setState(() {
       if (keep == true) {
@@ -899,7 +824,7 @@ List<Offset>? _straightCorners(Shape s) {
   return corners.length < 3 ? null : corners;
 }
 
-Widget _labSlider(String label, double value, double min, double max,
+Widget _slider(String label, double value, double min, double max,
         ValueChanged<double> onChanged) =>
     Row(children: [
       SizedBox(
