@@ -1,4 +1,4 @@
-// EDITOR FILE V78
+// EDITOR FILE V81
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -9345,9 +9345,29 @@ class _CanvasScreenState extends State<CanvasScreen> {
   bool get pointsShown =>
       nodeMode && picked.length == 1 && penIndex == -1 && tool != 'pen';
 
-  /// In one-hand mode the top buttons come down; the pen bar needs the
-  /// bottom, so for the pen they stay up.
+  /// In one-hand mode the top buttons come down; the pen has its own row
+  /// of them above the pen bar.
   bool get lowButtons => look.oneHand && tool != 'pen';
+
+  /// One-hand mode: Back, Layers, Export and Menu stay hidden until asked.
+  bool thumbOpen = false;
+
+  Widget thumbToggle() => smallButton(thumbOpen ? Icons.close : Icons.apps,
+      () => setState(() => thumbOpen = !thumbOpen));
+
+  /// Choosing one of them hides them all again.
+  List<Widget> thumbMenu() => [
+        for (final (icon, run) in <(IconData, VoidCallback)>[
+          (Icons.arrow_back, () => Navigator.maybePop(context)),
+          (Icons.layers_outlined, showLayers),
+          (Icons.ios_share, exportSheet),
+          (Icons.more_vert, topMenu),
+        ])
+          smallButton(icon, () {
+            setState(() => thumbOpen = false);
+            run();
+          }),
+      ];
 
   Widget smallButton(IconData icon, VoidCallback onTap, {Color? color}) =>
       IconButton(
@@ -9385,9 +9405,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     shape: const StadiumBorder(
                         side: BorderSide(color: Colors.white12)),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      smallButton(Icons.layers_outlined, showLayers),
-                      smallButton(Icons.ios_share, exportSheet),
-                      smallButton(Icons.more_vert, topMenu),
+                      // the icon stays at the bottom, the rest open above it
+                      if (thumbOpen) ...thumbMenu(),
+                      thumbToggle(),
                     ]),
                   ),
                 ),
@@ -9444,27 +9464,33 @@ class _CanvasScreenState extends State<CanvasScreen> {
     picked.removeWhere((i) => i >= shapes.length);
     return Scaffold(
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(
-        actions: [
-          if (!look.oneHand) ...[
-            IconButton(
-                icon: const Icon(Icons.undo),
-                onPressed: () => history(undoList, redoList)),
-            IconButton(
-                icon: const Icon(Icons.redo),
-                onPressed: () => history(redoList, undoList)),
-          ],
-          // the pen bar needs the room below, so these stay up for the pen
-          if (!lowButtons) ...[
-            IconButton(
-                icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
-            IconButton(
-                icon: const Icon(Icons.ios_share), onPressed: exportSheet),
-            IconButton(icon: const Icon(Icons.more_vert), onPressed: topMenu),
-          ],
-        ],
-      ),
-      body: Column(children: [
+      // one-hand mode has no top bar: the canvas gets that room, and
+      // Back, Layers, Export and Menu sit near the thumb
+      appBar: look.oneHand
+          ? null
+          : AppBar(
+              actions: [
+                IconButton(
+                    icon: const Icon(Icons.undo),
+                    onPressed: () => history(undoList, redoList)),
+                IconButton(
+                    icon: const Icon(Icons.redo),
+                    onPressed: () => history(redoList, undoList)),
+                IconButton(
+                    icon: const Icon(Icons.layers_outlined),
+                    onPressed: showLayers),
+                IconButton(
+                    icon: const Icon(Icons.ios_share), onPressed: exportSheet),
+                IconButton(
+                    icon: const Icon(Icons.more_vert), onPressed: topMenu),
+              ],
+            ),
+      body: SafeArea(
+          top: look.oneHand,
+          bottom: false,
+          left: false,
+          right: false,
+          child: Column(children: [
         if (!look.oneHand) styleBar(),
         Expanded(
             child: LayoutBuilder(builder: (context, limits) {
@@ -9507,15 +9533,28 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       // one-hand mode: undo / redo sit just above the pen bar
                       : Column(mainAxisSize: MainAxisSize.min, children: [
                           ...thumbChips(),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: floating([
+                          Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                            Material(
+                              color: _panel,
+                              shape: const StadiumBorder(
+                                  side: BorderSide(color: Colors.white12)),
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (thumbOpen) ...thumbMenu(),
+                                    thumbToggle(),
+                                  ]),
+                            ),
+                            const Spacer(),
+                            floating([
                               smallButton(Icons.undo,
                                   () => history(undoList, redoList)),
                               smallButton(Icons.redo,
                                   () => history(redoList, undoList)),
                             ]),
-                          ),
+                          ]),
                           const SizedBox(height: 6),
                           penBar(),
                         ])),
@@ -9620,7 +9659,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
               child: selectionBar()),
         if (look.oneHand) styleBar(),
-      ]),
+      ])),
       bottomNavigationBar: ColoredBox(
         color: _panel,
         child: SafeArea(child: toolBar()),
