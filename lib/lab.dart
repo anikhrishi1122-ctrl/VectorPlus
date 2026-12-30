@@ -1,4 +1,4 @@
-// LAB FILE V11: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill, Multi Trace (test).
+// LAB FILE V12: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill, Multi Trace (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -188,92 +188,6 @@ extension LabTools on _CanvasScreenState {
     return n == 0 ? Colors.black : Color.fromARGB(255, r ~/ n, g ~/ n, b ~/ n);
   }
 
-  /// Take the pixel steps out of one outline and turn it into curves.
-  List<Offset> _curve(List<Offset> ring, double smooth) {
-    // points at even distances along the outline
-    var p = <Offset>[];
-    for (var i = 0; i < ring.length; i++) {
-      final a = ring[i], b = ring[(i + 1) % ring.length];
-      final n = math.max(1, ((b - a).distance / 5).round());
-      for (var k = 0; k < n; k++) {
-        p.add(a + (b - a) * (k / n));
-      }
-    }
-    final n = p.length;
-    if (n < 12) smooth = 0;
-    Offset at(List<Offset> list, int i) => list[(i % n + n) % n];
-    double bend(int i) {
-      final u = at(p, i) - at(p, i - 5), v = at(p, i + 5) - at(p, i);
-      final size = u.distance * v.distance;
-      return size == 0
-          ? 0
-          : math.acos(((u.dx * v.dx + u.dy * v.dy) / size).clamp(-1.0, 1.0));
-    }
-
-    final bends = [for (var i = 0; i < n; i++) n < 12 ? 2.0 : bend(i)];
-    // real corners stay where they are
-    final fixed = <int>{
-      for (var i = 0; i < n; i++)
-        if (bends[i] > 0.9 &&
-            [for (var k = -5; k <= 5; k++) bends[(i + k + n) % n]]
-                    .reduce(math.max) ==
-                bends[i])
-          i
-    };
-    for (var pass = 0; pass < (smooth * 20).round(); pass++) {
-      p = [
-        for (var i = 0; i < n; i++)
-          fixed.contains(i)
-              ? p[i]
-              : p[i] * 0.5 + (at(p, i - 1) + at(p, i + 1)) * 0.25
-      ];
-    }
-    // drop the points that add nothing
-    final kept = <int>{0, n ~/ 2, ...fixed};
-    final slack = 0.8 + smooth * 0.6;
-    void split(int from, int to) {
-      final a = at(p, from), d = at(p, to) - a;
-      var far = 0.0;
-      var best = from;
-      for (var i = from + 1; i < to; i++) {
-        final v = at(p, i) - a;
-        final away = d.distance == 0
-            ? v.distance
-            : (v.dx * d.dy - v.dy * d.dx).abs() / d.distance;
-        if (away > far) {
-          far = away;
-          best = i;
-        }
-      }
-      if (far > slack) {
-        kept.add(best);
-        split(from, best);
-        split(best, to);
-      }
-    }
-
-    final marks = kept.toList()..sort();
-    for (var i = 0; i < marks.length; i++) {
-      split(marks[i], i + 1 < marks.length ? marks[i + 1] : marks[0] + n);
-    }
-    final order = {for (final k in kept) k % n}.toList()..sort();
-    final out = <Offset>[];
-    for (var i = 0; i < order.length; i++) {
-      final here = p[order[i]],
-          before = p[order[(i - 1 + order.length) % order.length]],
-          after = p[order[(i + 1) % order.length]];
-      var h = Offset.zero;
-      if (smooth > 0 && !fixed.contains(order[i]) && after != before) {
-        h = (after - before) /
-            (after - before).distance *
-            (math.min((here - before).distance, (after - here).distance) *
-                0.35);
-      }
-      out.addAll([here, here - h, here + h]);
-    }
-    return out;
-  }
-
   /// Join all the pieces of one traced icon into one smooth shape.
   Shape _oneShape(List<Shape> pieces, double smooth) {
     final points = <Offset>[];
@@ -290,7 +204,7 @@ extension LabTools on _CanvasScreenState {
         ];
         if (ring.length < 3) continue;
         if (points.isNotEmpty) breaks.add(points.length ~/ 3);
-        points.addAll(_curve(ring, smooth));
+        points.addAll(traceCurve(ring, smooth));
       }
     }
     return Shape('pen', points, Colors.black,

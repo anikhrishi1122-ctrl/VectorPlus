@@ -1,4 +1,4 @@
-// PATH TOOLS V4: knife, scissors, join, smooth, offset, shear, spiral, grid
+// PATH TOOLS V5: knife, scissors, join, smooth, offset, shear, spiral, grid
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -451,20 +451,117 @@ List<Offset> smoothLine(
   return out;
 }
 
-/// Smooths every outline of [x]; see [smoothLine].
+/// Take the pixel steps out of one outline and turn it into curves.
+/// The outline is 1000 units across. With [soft], corners get curves too.
+List<Offset> traceCurve(List<Offset> ring, double smooth, [bool soft = false]) {
+  // points at even distances along the outline
+  var p = <Offset>[];
+  for (var i = 0; i < ring.length; i++) {
+    final a = ring[i], b = ring[(i + 1) % ring.length];
+    final n = math.max(1, ((b - a).distance / 5).round());
+    for (var k = 0; k < n; k++) {
+      p.add(a + (b - a) * (k / n));
+    }
+  }
+  final n = p.length;
+  if (n < 12) smooth = 0;
+  Offset at(List<Offset> list, int i) => list[(i % n + n) % n];
+  double bend(int i) {
+    final u = at(p, i) - at(p, i - 5), v = at(p, i + 5) - at(p, i);
+    final size = u.distance * v.distance;
+    return size == 0
+        ? 0
+        : math.acos(((u.dx * v.dx + u.dy * v.dy) / size).clamp(-1.0, 1.0));
+  }
+
+  final bends = [for (var i = 0; i < n; i++) n < 12 ? 2.0 : bend(i)];
+  // real corners stay where they are
+  final fixed = <int>{
+    for (var i = 0; i < n; i++)
+      if (bends[i] > 0.9 &&
+          [for (var k = -5; k <= 5; k++) bends[(i + k + n) % n]]
+                  .reduce(math.max) ==
+              bends[i])
+        i
+  };
+  for (var pass = 0; pass < (smooth * 20).round(); pass++) {
+    p = [
+      for (var i = 0; i < n; i++)
+        fixed.contains(i)
+            ? p[i]
+            : p[i] * 0.5 + (at(p, i - 1) + at(p, i + 1)) * 0.25
+    ];
+  }
+  // drop the points that add nothing
+  final kept = <int>{0, n ~/ 2, ...fixed};
+  final slack = 0.8 + smooth * 0.6;
+  void split(int from, int to) {
+    final a = at(p, from), d = at(p, to) - a;
+    var far = 0.0;
+    var best = from;
+    for (var i = from + 1; i < to; i++) {
+      final v = at(p, i) - a;
+      final away = d.distance == 0
+          ? v.distance
+          : (v.dx * d.dy - v.dy * d.dx).abs() / d.distance;
+      if (away > far) {
+        far = away;
+        best = i;
+      }
+    }
+    if (far > slack) {
+      kept.add(best);
+      split(from, best);
+      split(best, to);
+    }
+  }
+
+  final marks = kept.toList()..sort();
+  for (var i = 0; i < marks.length; i++) {
+    split(marks[i], i + 1 < marks.length ? marks[i + 1] : marks[0] + n);
+  }
+  final order = {for (final k in kept) k % n}.toList()..sort();
+  final out = <Offset>[];
+  for (var i = 0; i < order.length; i++) {
+    final here = p[order[i]],
+        before = p[order[(i - 1 + order.length) % order.length]],
+        after = p[order[(i + 1) % order.length]];
+    var h = Offset.zero;
+    if ((soft || (smooth > 0 && !fixed.contains(order[i]))) &&
+        after != before) {
+      h = (after - before) /
+          (after - before).distance *
+          (math.min((here - before).distance, (after - here).distance) *
+              0.35);
+    }
+    out.addAll([here, here - h, here + h]);
+  }
+  return out;
+}
+
+/// Smooths every outline of [x], closed ones the way Multi Trace does it.
 Shape smoothShape(Shape x, double level, [double round = 0]) {
   if (level <= 0 && round <= 0) return x;
   final parts = <List<Offset>>[];
   var closed = !x.isLine;
   for (final (line, isClosed) in contoursOf(x.worldPath)) {
     closed = isClosed;
-    final next = smoothLine(line, isClosed, level, round);
-    var bounds = Rect.fromPoints(next.first, next.first);
-    for (final p in next) {
-      bounds = bounds.expandToInclude(Rect.fromPoints(p, p));
+    var box = Rect.fromPoints(line.first, line.first);
+    for (final p in line) {
+      box = box.expandToInclude(Rect.fromPoints(p, p));
     }
-    parts.add(fit(next, isClosed,
-        tol: math.max(0.05, bounds.longestSide * 0.0015), sharp: 60));
+    final size = box.longestSide;
+    if (isClosed && size > 0) {
+      // gentle at first, stronger with every step
+      final made = traceCurve([
+        for (final p in smoothLine(line, true, level, round))
+          (p - box.topLeft) * (1000 / size)
+      ], level * 0.12, round > 0);
+      parts.add([for (final p in made) p * (size / 1000) + box.topLeft]);
+    } else {
+      parts.add(fit(smoothLine(line, isClosed, level, round), isClosed,
+          tol: math.max(0.05, size * 0.0015), sharp: 60));
+    }
   }
   return penFrom(x, parts, closed);
 }

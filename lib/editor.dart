@@ -1,4 +1,4 @@
-// EDITOR FILE V70
+// EDITOR FILE V71
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -1231,6 +1231,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   bool shift = false; // keep ratio / straight
   bool alt = false; // from center / drag a copy
   Set<int> dragSet = {};
+  Set<int> unpick = {}; // let go on a tap, kept on a drag (Multi)
   int picking = -1; // eyedropper: which part gets the colour
 
   // style for new shapes
@@ -1936,7 +1937,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     final i = shapes.lastIndexWhere((s) =>
         (inside == 0 || s.group == inside) && s.hit(start, 10 / zoom));
+    unpick = {};
     if (i == -1) {
+      // with Multi on, a drag between the chosen shapes moves them all
+      if (many &&
+          picked.isNotEmpty &&
+          picked
+              .map((k) => shapes[k].visual)
+              .reduce((a, b) => a.expandToInclude(b))
+              .contains(start)) {
+        unpick = {...picked};
+        dragSet = {...picked};
+        drag = 'move';
+        return;
+      }
       // with Multi on, a drag over empty space draws a selection box
       drag = many ? 'box' : 'pan';
       boxTo = start;
@@ -1958,10 +1972,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return;
     }
     if (many) {
-      picked = picked.contains(i)
-          ? picked.difference(found)
-          : picked.union(found);
-      drag = picked.contains(i) ? 'move' : '';
+      // a chosen shape can be dragged; only a tap takes it out
+      if (picked.contains(i)) {
+        unpick = found;
+      } else {
+        picked = picked.union(found);
+      }
+      drag = 'move';
     } else {
       if (!picked.contains(i)) picked = found;
       drag = 'move';
@@ -2989,6 +3006,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         e is PointerUpEvent && !moved && drag == 'gradient' ? node : -1;
     setState(() {
       guideX = guideY = null;
+      if (drag == 'move' && !moved) picked = picked.difference(unpick);
+      unpick = {};
       if (drag == 'box') {
         final area = Rect.fromPoints(start, boxTo);
         for (var i = 0; i < shapes.length; i++) {
