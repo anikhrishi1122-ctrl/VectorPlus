@@ -1,4 +1,4 @@
-// LAB FILE V13: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill (test).
+// LAB FILE V15: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Ink Line (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -14,14 +14,338 @@ extension LabTools on _CanvasScreenState {
         if (picked.length == 1) ...[
           if (look.lab) (Icons.flip_to_front, 'Fold', openFold, false),
           (Icons.flare, 'Edge Light', openEdgeLight, false),
+          if (look.lab) (Icons.water, 'Wave Lines', waveLines, false),
         ],
         if (look.lab)
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
+        if (look.lab && picked.any((i) => _inkable(shapes[i])))
+          (Icons.brush, 'Ink Line', inkLine, false),
         if (look.lab && picked.length > 1)
           (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
         if (picked.any((i) => shapes[i].type == 'image'))
           (Icons.auto_fix_high, 'Multi Trace', pngToShape, false),
       ];
+
+  bool _inkable(Shape x) =>
+      !const ['text', 'image', 'clip', 'combo'].contains(x.type);
+
+  /// Give all the selected lines and borders the same look in one go.
+  Future<void> inkLine() async {
+    final old = shapes, chosen = picked;
+    final ids = [
+      for (final i in chosen.toList()..sort())
+        if (_inkable(old[i]) && !old[i].locked) i
+    ];
+    if (ids.isEmpty) {
+      message(both('Unlock first', 'আগে lock খুলুন'));
+      return;
+    }
+    final first = old[ids.first];
+    var width = first.width > 0 ? first.width.clamp(1.0, 40.0).toDouble() : 6.0;
+    var smooth = 0.0, profile = 0, ink = 0;
+
+    // smoothing is slow, so it is done again only when its slider moves
+    var smoothed = [for (final i in ids) old[i]];
+    void soften() {
+      smoothed = [for (final i in ids) smoothShape(old[i], smooth)];
+    }
+
+    List<Shape> build() {
+      final next = [...old];
+      for (var k = 0; k < ids.length; k++) {
+        final x = smoothed[k];
+        final colour = [
+          x.stroke,
+          Colors.black,
+          const Color(0xFF14508C),
+          Colors.white
+        ][ink];
+        next[ids[k]] = x.copy(
+            width: width,
+            stroke: colour,
+            cap: 0,
+            // thin ends are for open lines; a closed border stays even
+            profile: x.isLine ? profile : 0);
+      }
+      return next;
+    }
+
+    var result = build();
+    setState(() {
+      picked = {};
+      shapes = result;
+    });
+    final keep = await showModalBottomSheet<bool>(
+        context: context,
+        barrierColor: Colors.transparent,
+        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+              void apply(VoidCallback set) {
+                set();
+                result = build();
+                redraw(() {});
+                setState(() => shapes = result);
+              }
+
+              return SafeArea(
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text('${both('Lines', 'রেখা')}: ${ids.length}'),
+                        _labSlider(both('Thickness', 'মোটা'), width, 1, 40,
+                            (v) => apply(() => width = v)),
+                        _labSlider(
+                            both('Smooth', 'মসৃণ'),
+                            smooth,
+                            0,
+                            10,
+                            (v) => apply(() {
+                                  smooth = v;
+                                  soften();
+                                })),
+                        Wrap(spacing: 8, children: [
+                          for (final (i, label) in [
+                            both('Even', 'সমান'),
+                            both('Both ends thin', 'দুই আগা সরু'),
+                            both('Start thin', 'শুরু সরু'),
+                            both('End thin', 'শেষ সরু'),
+                          ].indexed)
+                            ChoiceChip(
+                                label: Text(label),
+                                showCheckmark: false,
+                                selected: profile == i,
+                                onSelected: (_) => apply(() => profile = i)),
+                        ]),
+                        Wrap(spacing: 8, children: [
+                          for (final (i, label) in [
+                            both('Same colour', 'আগের রং'),
+                            both('Black', 'কালো'),
+                            both('Blue', 'নীল'),
+                            both('White', 'সাদা'),
+                          ].indexed)
+                            ChoiceChip(
+                                label: Text(label),
+                                showCheckmark: false,
+                                selected: ink == i,
+                                onSelected: (_) => apply(() => ink = i)),
+                        ]),
+                        const SizedBox(height: 8),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: Text(both('Apply', 'রাখুন'))),
+                      ])));
+            }));
+    if (!mounted) return;
+    setState(() {
+      if (keep == true) {
+        commit(old);
+      } else {
+        shapes = old;
+      }
+      picked = chosen;
+    });
+  }
+
+  /// Even wavy lines that stay inside the selected shape.
+  Future<void> waveLines() async {
+    final old = shapes, chosen = picked;
+    final at = chosen.first;
+    final target = old[at];
+    if (target.locked) {
+      message(both('Unlock first', 'আগে lock খুলুন'));
+      return;
+    }
+    if (target.type == 'text' ||
+        target.type == 'image' ||
+        target.type == 'clip' ||
+        target.isLine) {
+      message(both('Select a closed shape (text: To Outline first)',
+          'একটা বন্ধ আকার বাছুন (লেখা হলে আগে To Outline)'));
+      return;
+    }
+    final box = target.worldPath.getBounds();
+    var count = 7.0, thick = 0.5, height = 0.04, waves = 2.0;
+    var upright = true, mirror = true, keepBase = true, ink = 0;
+    var made = false;
+
+    List<Shape> build() {
+      final band = _waveBands(
+          box, count.round(), thick, height, waves, upright, mirror);
+      final r = combinePaths([band, target], 2).getBounds();
+      made = !r.isEmpty;
+      if (!made) return old;
+      final colour =
+          [Colors.white, Colors.black, target.color][ink];
+      final lines = Shape('combo', [r.topLeft, r.bottomRight], colour,
+          width: 0,
+          name: 'Wave Lines',
+          kids: [band, target.copy(group: 0)],
+          op: 2,
+          source: r);
+      return [
+        for (var i = 0; i < old.length; i++) ...[
+          if (i != at || keepBase) old[i],
+          if (i == at) lines,
+        ]
+      ];
+    }
+
+    var result = build();
+    setState(() {
+      picked = {};
+      shapes = result;
+    });
+    final keep = await showModalBottomSheet<bool>(
+        context: context,
+        barrierColor: Colors.transparent,
+        builder: (c) => StatefulBuilder(builder: (c, redraw) {
+              void apply(VoidCallback set) {
+                set();
+                result = build();
+                redraw(() {});
+                setState(() => shapes = result);
+              }
+
+              return SafeArea(
+                  child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        _labSlider(
+                            '${both('Lines', 'রেখা')} ${count.round()}',
+                            count,
+                            2,
+                            20,
+                            (v) => apply(() => count = v)),
+                        _labSlider(both('Thickness', 'মোটা'), thick, 0.1, 0.9,
+                            (v) => apply(() => thick = v)),
+                        _labSlider(both('Height', 'ঢেউয়ের উচ্চতা'), height, 0,
+                            0.12, (v) => apply(() => height = v)),
+                        _labSlider(both('Waves', 'ঢেউয়ের ঘনত্ব'), waves, 0.5, 5,
+                            (v) => apply(() => waves = v)),
+                        SwitchListTile(
+                            title: Text(both('Upright lines', 'খাড়া রেখা')),
+                            value: upright,
+                            onChanged: (v) => apply(() => upright = v)),
+                        SwitchListTile(
+                            title: Text(
+                                both('Mirror both sides', 'দুই পাশে আয়না')),
+                            value: mirror,
+                            onChanged: (v) => apply(() => mirror = v)),
+                        SwitchListTile(
+                            title: Text(
+                                both('Keep the shape below', 'নিচের আকার রাখুন')),
+                            value: keepBase,
+                            onChanged: (v) => apply(() {
+                                  keepBase = v;
+                                  ink = v ? 0 : 2;
+                                })),
+                        Wrap(spacing: 8, children: [
+                          for (final (i, label) in [
+                            both('White', 'সাদা'),
+                            both('Black', 'কালো'),
+                            both('Shape colour', 'আকারের রং'),
+                          ].indexed)
+                            ChoiceChip(
+                                label: Text(label),
+                                showCheckmark: false,
+                                selected: ink == i,
+                                onSelected: (_) => apply(() => ink = i)),
+                        ]),
+                        const SizedBox(height: 8),
+                        FilledButton(
+                            onPressed: () => Navigator.pop(c, true),
+                            child: Text(both('Apply', 'রাখুন'))),
+                      ])));
+            }));
+    if (!mounted) return;
+    setState(() {
+      if (keep == true && made) {
+        commit(old);
+      } else {
+        shapes = old;
+        picked = chosen;
+      }
+    });
+  }
+
+  /// All the wavy bands as one pen shape. [height] is a part of the width
+  /// that the bands are spread over.
+  Shape _waveBands(Rect box, int count, double thick, double height,
+      double waves, bool upright, bool mirror) {
+    // "along" runs down a line, "across" goes from one line to the next
+    final acrossFrom = upright ? box.left : box.top;
+    final acrossSize = upright ? box.width : box.height;
+    final alongSize = upright ? box.height : box.width;
+    final alongFrom =
+        (upright ? box.top : box.left) - alongSize * 0.05;
+    final length = alongSize * 1.1;
+    final middle =
+        upright ? box.center.dx : box.center.dy;
+    // upright + mirror: draw the left half, then copy it to the right
+    final halves = upright && mirror;
+    // lying + mirror: the wave turns back at the middle of each line
+    final folded = !upright && mirror;
+
+    final step = (halves ? acrossSize / 2 : acrossSize) / count;
+    final half = step * thick / 2;
+    final amp = acrossSize * height;
+    final extra = (amp / step).ceil();
+    final pieces = math.max(4, (waves * 4).ceil()) * (folded ? 2 : 1);
+    // an even number, so that one point falls exactly in the middle
+    final n = pieces.isOdd ? pieces + 1 : pieces;
+
+    final points = <Offset>[];
+    final breaks = <int>[];
+    Offset place(double across, double along) =>
+        upright ? Offset(across, along) : Offset(along, across);
+
+    void ring(double centre, bool flipped) {
+      if (points.isNotEmpty) breaks.add(points.length ~/ 3);
+      double fix(double a) {
+        if (!halves) return a;
+        final left = math.min(a, middle);
+        return flipped ? 2 * middle - left : left;
+      }
+
+      // where the line is at [u] (0..1) and which way it leans
+      (double, double) wave(double u, int side) {
+        var v = u, turn = 1.0;
+        if (folded) {
+          v = (u - 0.5).abs();
+          turn = u > 0.5 || (u == 0.5 && side > 0) ? 1 : -1;
+        }
+        final a = 2 * math.pi * waves * v;
+        return (
+          amp * math.sin(a),
+          amp * 2 * math.pi * waves * math.cos(a) * turn
+        );
+      }
+
+      // one long edge of the band, and back along the other
+      for (final (edge, way) in [(-half, 1), (half, -1)]) {
+        for (var k = 0; k <= n; k++) {
+          final j = way > 0 ? k : n - k;
+          final u = j / n;
+          Offset at(double du, double slope) => place(
+              fix(centre + edge + wave(u, 0).$1 + slope * du),
+              alongFrom + (u + du) * length);
+          final here = at(0, 0);
+          final third = way / n / 3;
+          points.add(here);
+          // handle coming in, handle going out; straight at both ends
+          points.add(k == 0 ? here : at(-third, wave(u, -way).$2));
+          points.add(k == n ? here : at(third, wave(u, way).$2));
+        }
+      }
+    }
+
+    for (var k = -extra; k < count + (halves ? 0 : extra); k++) {
+      final centre = acrossFrom + (k + 0.5) * step;
+      ring(centre, false);
+      if (halves) ring(centre, true);
+    }
+    return Shape('pen', points, Colors.black,
+        width: 0, closed: true, breaks: breaks);
+  }
 
   /// Fill the biggest selected shape with copies of the other ones.
   Future<void> shapeFill() async {
