@@ -1,4 +1,4 @@
-// EDITOR FILE V76
+// EDITOR FILE V78
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -9300,6 +9300,51 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ),
       );
 
+  /// The Done (or cancel) button of the tool in use, if it has one.
+  Widget? doneChip() {
+    if (tool == 'knife' || tool == 'scissors' || tool == 'builder') {
+      return FilledButton(
+          onPressed: () => choose('select'), child: Text(tr('Done')));
+    }
+    if (picking != -1) {
+      return FilledButton.icon(
+          onPressed: () => setState(() => picking = -1),
+          icon: const Icon(Icons.close),
+          label: Text(tr('Tap a colour on the page')));
+    }
+    if (gradOn) {
+      return FilledButton(
+          onPressed: () => setState(() => gradAt = -1),
+          child: Text(tr('Done')));
+    }
+    return null;
+  }
+
+  Widget exitChip() => FilledButton.icon(
+      onPressed: () => setState(() {
+            isolated = 0;
+            picked = {};
+          }),
+      icon: const Icon(Icons.close),
+      label: Text(both('Exit group', 'গ্রুপ থেকে বের হন')));
+
+  Widget proofChip() => ActionChip(
+      label: Text(viewRgb ? 'RGB' : 'CMYK'),
+      onPressed: () => setState(() => viewRgb = !viewRgb));
+
+  /// The same buttons, one over another, for one-hand mode.
+  List<Widget> thumbChips() => [
+        for (final chip in [
+          if (look.proof) proofChip(),
+          if (inside != 0) exitChip(),
+          if (doneChip() case final done?) done,
+        ])
+          Padding(padding: const EdgeInsets.only(bottom: 6), child: chip),
+      ];
+
+  bool get pointsShown =>
+      nodeMode && picked.length == 1 && penIndex == -1 && tool != 'pen';
+
   /// In one-hand mode the top buttons come down; the pen bar needs the
   /// bottom, so for the pen they stay up.
   bool get lowButtons => look.oneHand && tool != 'pen';
@@ -9354,6 +9399,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   const SizedBox(width: 6),
                   key(tr('Multi'), many, () => many = !many),
                 ],
+                // the tick stays with Multi
+                if (look.oneHand && picked.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  floating([done()]),
+                ],
               ]),
             ]),
         const Spacer(),
@@ -9362,7 +9412,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               if (look.oneHand) ...[
-                if (picked.isNotEmpty) floating([done()]),
                 if (lowButtons)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -9397,8 +9446,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       resizeToAvoidBottomInset: false,
       appBar: AppBar(
         actions: [
-          // the pen bar covers the bottom, so they stay up here for the pen
-          if (!lowButtons) ...[
+          if (!look.oneHand) ...[
             IconButton(
                 icon: const Icon(Icons.undo),
                 onPressed: () => history(undoList, redoList)),
@@ -9406,6 +9454,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 icon: const Icon(Icons.redo),
                 onPressed: () => history(redoList, undoList)),
           ],
+          // the pen bar needs the room below, so these stay up for the pen
           if (!lowButtons) ...[
             IconButton(
                 icon: const Icon(Icons.layers_outlined), onPressed: showLayers),
@@ -9439,62 +9488,51 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 ),
               ),
             ),
-            if (tool == 'knife' || tool == 'scissors')
-              Positioned(
-                top: 8,
-                left: 8,
-                child: FilledButton(
-                    onPressed: () => choose('select'),
-                    child: Text(tr('Done'))),
-              ),
-            if (tool == 'builder')
-              Positioned(
-                top: 8,
-                left: 8,
-                child: FilledButton(
-                    onPressed: () => choose('select'),
-                    child: Text(tr('Done'))),
-              ),
-            if (gradOn)
-              Positioned(
-                top: 8,
-                left: 8,
-                child: FilledButton(
-                    onPressed: () => setState(() => gradAt = -1),
-                    child: Text(tr('Done'))),
-              ),
-            if (picking != -1)
-              Positioned(
-                top: 8,
-                left: 8,
-                child: FilledButton.icon(
-                    onPressed: () => setState(() => picking = -1),
-                    icon: const Icon(Icons.close),
-                    label: Text(tr('Tap a colour on the page'))),
-              ),
+            if (!look.oneHand && doneChip() != null)
+              Positioned(top: 8, left: 8, child: doneChip()!),
             Positioned(
                 left: 8,
                 right: 8,
                 bottom: picked.isEmpty || look.oneHand ? 6 : 66,
                 child: floatingButtons()),
-            if (inside != 0)
-              Positioned(
-                  right: 8,
-                  top: 26,
-                  child: FilledButton.icon(
-                      onPressed: () => setState(() {
-                            isolated = 0;
-                            picked = {};
-                          }),
-                      icon: const Icon(Icons.close),
-                      label: Text(both('Exit group', 'গ্রুপ থেকে বের হন')))),
+            if (!look.oneHand && inside != 0)
+              Positioned(right: 8, top: 26, child: exitChip()),
             if (tool == 'pen')
-              Positioned(left: 6, right: 6, bottom: 6, child: penBar()),
+              Positioned(
+                  left: 6,
+                  right: 6,
+                  bottom: 6,
+                  child: !look.oneHand
+                      ? penBar()
+                      // one-hand mode: undo / redo sit just above the pen bar
+                      : Column(mainAxisSize: MainAxisSize.min, children: [
+                          ...thumbChips(),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: floating([
+                              smallButton(Icons.undo,
+                                  () => history(undoList, redoList)),
+                              smallButton(Icons.redo,
+                                  () => history(redoList, undoList)),
+                            ]),
+                          ),
+                          const SizedBox(height: 6),
+                          penBar(),
+                        ])),
+            // one-hand mode: Done, Exit group and CMYK come down here
+            if (look.oneHand && tool != 'pen')
+              Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 48,
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: thumbChips())),
             if (tool == 'pencil')
               Positioned(
                   right: 8,
-                  // above undo / redo (and Multi) in one-hand mode
-                  bottom: !look.oneHand ? 8 : (picked.isEmpty ? 52 : 94),
+                  // above undo / redo in one-hand mode
+                  bottom: look.oneHand ? 52 : 8,
                   child: penChip('Auto join', Icons.link,
                       () => setState(() => autoJoin = !autoJoin), autoJoin)),
             // what is selected; touches go through to the canvas
@@ -9506,8 +9544,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               Positioned(
                   left: 0,
                   right: 0,
-                  // below "Exit group" when it is shown
-                  top: inside != 0 ? 72 : 8,
+                  // below "Exit group" when it is shown up here
+                  top: inside != 0 && !look.oneHand ? 72 : 8,
                   child: IgnorePointer(
                     child: Center(
                       child: Container(
@@ -9527,7 +9565,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     ),
                   )),
             // says which colours are shown; a tap compares the two
-            if (look.proof)
+            if (look.proof && !look.oneHand)
               Positioned(
                   right: 8,
                   // below the point bar or "Exit group" when they are shown
@@ -9539,9 +9577,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       : inside != 0
                           ? 80
                           : 8,
-                  child: ActionChip(
-                      label: Text(viewRgb ? 'RGB' : 'CMYK'),
-                      onPressed: () => setState(() => viewRgb = !viewRgb))),
+                  child: proofChip()),
             if (loupe != null && tool == 'pen')
               Positioned(
                   top: 26,
@@ -9565,10 +9601,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                           child: Icon(Icons.add, size: 18, color: _orange)),
                     ),
                   )),
-            if (nodeMode &&
-                picked.length == 1 &&
-                penIndex == -1 &&
-                tool != 'pen')
+            if (!look.oneHand && pointsShown)
               Positioned(left: 6, right: 6, top: 6, child: pointBar()),
             // lies over the canvas, so the canvas never changes size
             if (!look.oneHand && picked.isNotEmpty && tool != 'pen')
@@ -9578,6 +9611,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         );
       })),
         // one-hand mode: these sit under the canvas instead of over it
+        if (look.oneHand && pointsShown)
+          Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+              child: pointBar()),
         if (look.oneHand && picked.isNotEmpty && tool != 'pen')
           Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
