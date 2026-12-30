@@ -1,7 +1,9 @@
-// STORE FILE V2
+// STORE FILE V3
 // Keeps everything the app saves, one file for each item.
 // Older versions kept it all in the phone's settings; that is copied once
 // and the old copy is left there untouched.
+// Older copies of designs (ver_) are big: they are not read when the app
+// starts, only when [read] asks for one.
 import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
@@ -13,6 +15,9 @@ class Store {
   final Directory? _dir; // null: files cannot be used, stay with settings
   final SharedPreferences? _old;
   final Map<String, String> _all;
+  // saved in a file, but not read when the app started
+  final _onDisk = <String>{};
+  static bool _onDemand(String key) => key.startsWith('ver_');
   Future<void> _queue = Future.value();
   // items with a write already waiting: that write takes the newest value
   final _waiting = <String, Future<bool>>{};
@@ -47,8 +52,15 @@ class Store {
       });
     }
     final all = <String, String>{};
+    final later = <String>{};
     await for (final item in dir.list()) {
       if (item is! File || item.path.endsWith('.tmp')) continue;
+      // the file's name tells what it holds, without opening it
+      final key = _keyOf(item);
+      if (key != null && _onDemand(key)) {
+        later.add(key);
+        continue;
+      }
       try {
         final text = await item.readAsString();
         final cut = text.indexOf('\n');
@@ -57,7 +69,15 @@ class Store {
         // one damaged file must not hide the others
       }
     }
-    return Store._(dir, null, all);
+    return Store._(dir, null, all).._onDisk.addAll(later);
+  }
+
+  static String? _keyOf(File file) {
+    try {
+      return utf8.decode(base64Url.decode(file.uri.pathSegments.last));
+    } catch (_) {
+      return null; // a shortened name: the file is read to know it
+    }
   }
 
   static File _file(Directory dir, String key) {
@@ -88,25 +108,45 @@ class Store {
     return done;
   }
 
-  Set<String> getKeys() => {..._all.keys};
+  Set<String> getKeys() => {..._all.keys, ..._onDisk};
   String? getString(String key) => _all[key];
   Object? get(String key) => _all[key];
-  bool containsKey(String key) => _all.containsKey(key);
+  bool containsKey(String key) =>
+      _all.containsKey(key) || _onDisk.contains(key);
+
+  /// Like [getString], and also reads what was left in its file. Throws when
+  /// the file is there but cannot be read, so that it is not written over.
+  Future<String?> read(String key) async {
+    final dir = _dir;
+    if (dir == null || !_onDemand(key)) return _all[key];
+    await _queue; // after the changes already asked for
+    final held = _all[key];
+    if (held != null || !_onDisk.contains(key)) return held;
+    final text = await _file(dir, key).readAsString();
+    final cut = text.indexOf('\n');
+    return cut > 0 ? text.substring(cut + 1) : null;
+  }
 
   Future<bool> setString(String key, String value) {
     _all[key] = value;
     final dir = _dir;
     if (dir == null) return _old!.setString(key, value);
+    if (_onDemand(key)) _onDisk.add(key);
     // many changes in a row: only the newest one is written
     return _waiting[key] ??= _later(() async {
       _waiting.remove(key);
       final newest = _all[key];
-      if (newest != null) await _write(dir, key, newest);
+      if (newest == null) return;
+      await _write(dir, key, newest);
+      if (!_onDemand(key)) return;
+      // written: the memory is freed, unless it changed again meanwhile
+      if (!_waiting.containsKey(key)) _all.remove(key);
     });
   }
 
   Future<bool> remove(String key) {
     _all.remove(key);
+    _onDisk.remove(key);
     final dir = _dir;
     if (dir == null) return _old!.remove(key);
     _waiting.remove(key); // a later change must be written after this

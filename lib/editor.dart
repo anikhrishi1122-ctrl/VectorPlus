@@ -1,4 +1,4 @@
-// EDITOR FILE V82
+// EDITOR FILE V83
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -1428,7 +1428,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final job = _versionQueue.then((_) async {
       // the heavy work is done away from the screen
       final next = await compute(
-          _withVersion, (prefs.getString(key), data, now, label));
+          _withVersion, (await prefs.read(key), data, now, label));
       if (next != null) await prefs.setString(key, next);
     });
     _versionQueue = job.catchError((Object _) {});
@@ -1438,7 +1438,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> versionSheet() async {
     final prefs = await Store.getInstance();
     Future<List<(Map<String, dynamic>, Doc)>> load() async => [
-          for (final v in readVersions(prefs.getString('ver_$id')))
+          for (final v in readVersions(await prefs.read('ver_$id')))
             (v, await readDoc(id, v['d'] as String))
         ];
     var list = await load();
