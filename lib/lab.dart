@@ -1,4 +1,4 @@
-// LAB FILE V9: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill, Multi Trace (test).
+// LAB FILE V10: Low Poly, Edge Light (main app); Fold, Auto Shade, Shape Fill, Multi Trace (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -236,6 +236,9 @@ extension LabTools on _CanvasScreenState {
     var level = 0.9, smooth = 0.7;
     var colour = true, run = 0, done = 0;
 
+    // copies of one picture are traced once and then only moved into place
+    final traced = <String, List<Shape>>{};
+
     Future<void> build() async {
       final mine = ++run;
       final made = <int, Shape>{};
@@ -243,7 +246,29 @@ extension LabTools on _CanvasScreenState {
       final inks = <String, Color>{};
       for (final i in ids) {
         final photo = old[i];
-        final pieces = traceImage(photo, level);
+        final key = '${photo.picture!.data.hashCode} ${photo.crop} $level';
+        var flat = traced[key];
+        if (flat == null) {
+          // let the screen breathe before the slow part
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          if (!mounted || mine != run) return;
+          flat = traced[key] = traceImage(
+              photo.copy(
+                  points: const [Offset.zero, Offset(1000, 1000)], angle: 0),
+              level);
+        }
+        final box = photo.box;
+        final pieces = [
+          for (final piece in flat)
+            piece.copy(points: [
+              for (final p in piece.points)
+                turn(
+                    Offset(box.left + p.dx / 1000 * box.width,
+                        box.top + p.dy / 1000 * box.height),
+                    box.center,
+                    photo.angle)
+            ])
+        ];
         if (pieces.isNotEmpty) {
           var ink = Colors.black as Color;
           if (colour) {
@@ -252,8 +277,6 @@ extension LabTools on _CanvasScreenState {
           made[i] = _oneShape(pieces, smooth)
               .copy(color: ink, group: photo.group, opacity: photo.opacity);
         }
-        // let the screen breathe between pictures
-        await Future<void>.delayed(Duration.zero);
         if (!mounted || mine != run) return;
       }
       done = made.length;
