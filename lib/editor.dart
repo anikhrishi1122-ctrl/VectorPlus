@@ -1,4 +1,4 @@
-// EDITOR FILE V73
+// EDITOR FILE V74
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -8538,13 +8538,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
     for (final (english, inBangla) in [
       ...selectionTools,
       ('Edge Light', 'Edge Light'),
-      if (look.lab) ...const [
-        ('Fold', 'ভাঁজ'),
-        ('Auto Shade', 'Auto Shade'),
-        ('Shape Fill', 'Shape Fill'),
-        ('Wave Lines', 'Wave Lines'),
-        ('Fan Rays', 'Fan Rays'),
-      ],
+      ('Auto Shade', 'Auto Shade'),
+      ('Shape Fill', 'Shape Fill'),
+      ('Wave Lines', 'Wave Lines'),
+      ('Fan Rays', 'Fan Rays'),
+      if (look.lab) ('Fold', 'ভাঁজ'),
     ]) {
       if (have.contains(english)) continue;
       tools.add((
@@ -8839,7 +8837,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Widget selectionBar() {
     return Material(
       color: _panel,
-      borderRadius: BorderRadius.circular(16),
+      shape: RoundedRectangleBorder(
+          side: BorderSide(color: _orange.withValues(alpha: 0.55)),
+          borderRadius: BorderRadius.circular(16)),
       child: Row(children: [
         for (final (icon, label, run) in <(IconData, String, VoidCallback)>[
           (Icons.copy, 'Copy', duplicate),
@@ -8932,10 +8932,69 @@ class _CanvasScreenState extends State<CanvasScreen> {
       onTap: () => quickRun(id),
       onLongPress: () => quickChoose(slot),
       child: SizedBox(
-          width: 36,
-          height: 40,
-          child: Icon(icon, size: 20, color: on ? _orange : Colors.white)),
+          width: 40,
+          height: 44,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 20, color: on ? _orange : Colors.white),
+            const SizedBox(height: 2),
+            SizedBox(
+              height: 13,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(quickLabel(id, on),
+                    style: TextStyle(
+                        fontSize: 10,
+                        color: on ? _orange : Colors.white70)),
+              ),
+            ),
+          ])),
     );
+  }
+
+  /// The short word under a shortcut: what a tap will do.
+  String quickLabel(String id, bool on) => switch (id) {
+        'eye' => on ? both('Show', 'দেখান') : both('Hide', 'লুকান'),
+        'lock' => on ? both('Unlock', 'আনলক') : both('Lock', 'লক'),
+        'opacity' => both('Opacity', 'স্বচ্ছতা'),
+        'nofill' => both('No fill', 'ফিল ছাড়া'),
+        'size' => both('Size', 'মাপ'),
+        'center' => both('Center', 'মাঝে'),
+        'copy' => both('Copy', 'কপি'),
+        'delete' => both('Delete', 'মুছুন'),
+        'front' => both('Front', 'সামনে'),
+        'back' => both('Back', 'পেছনে'),
+        'group' => on ? both('Ungroup', 'আনগ্রুপ') : both('Group', 'গ্রুপ'),
+        _ => on ? both('Unmerge', 'আলাদা') : both('Merge', 'মার্জ'),
+      };
+
+  /// What is selected and how big it is, shown over the canvas.
+  String selectionInfo() {
+    final first = shapes[picked.first];
+    String name;
+    if (picked.length > 1) {
+      name = first.group != 0 &&
+              picked.every((i) => shapes[i].group == first.group)
+          ? both('Group', 'গ্রুপ')
+          : '${picked.length} ${both('items', 'টি জিনিস')}';
+    } else if (first.name.isNotEmpty || first.type == 'text') {
+      name = layerName(picked.first).split('\n').first;
+    } else {
+      name = switch (first.type) {
+        'rect' => both('Box', 'বাক্স'),
+        'oval' => both('Circle', 'বৃত্ত'),
+        'line' => both('Line', 'রেখা'),
+        'arrow' => both('Arrow', 'তীর'),
+        'pen' || 'pencil' || 'brush' => both('Path', 'পাথ'),
+        'image' => both('Photo', 'ছবি'),
+        'clip' => both('Mask', 'মাস্ক'),
+        _ => both('Shape', 'আকৃতি'),
+      };
+    }
+    if (name.characters.length > 16) {
+      name = '${name.characters.take(16)}…';
+    }
+    final r = frame.$1;
+    return '$name · ${unitNumber(r.width)} × ${unitNumber(r.height)} $unitName';
   }
 
   void quickRun(String id) {
@@ -9335,6 +9394,35 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   bottom: 8,
                   child: penChip('Auto join', Icons.link,
                       () => setState(() => autoJoin = !autoJoin), autoJoin)),
+            // what is selected; touches go through to the canvas
+            if (picked.isNotEmpty &&
+                !nodeMode &&
+                !gradOn &&
+                picking == -1 &&
+                !const ['pen', 'knife', 'scissors', 'builder'].contains(tool))
+              Positioned(
+                  left: 0,
+                  right: 0,
+                  // below "Exit group" when it is shown
+                  top: inside != 0 ? 72 : 8,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 200),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                            color: _panel,
+                            border: Border.all(color: Colors.white12),
+                            borderRadius: BorderRadius.circular(16)),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(selectionInfo(),
+                              style: const TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ),
+                  )),
             // says which colours are shown; a tap compares the two
             if (look.proof)
               Positioned(

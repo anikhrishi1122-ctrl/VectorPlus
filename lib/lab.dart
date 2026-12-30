@@ -1,4 +1,4 @@
-// LAB FILE V20: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Fan Rays (test).
+// LAB FILE V21: Low Poly, Edge Light, Multi Trace, Auto Shade, Shape Fill, Wave Lines, Fan Rays (main app); Fold (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -17,12 +17,15 @@ extension LabTools on _CanvasScreenState {
             !shapes[picked.first].isLine) ...[
           if (look.lab) (Icons.import_contacts, 'Fold', openFold, false),
           (Icons.flare, 'Edge Light', openEdgeLight, false),
-          if (look.lab) (Icons.water, 'Wave Lines', waveLines, false),
-          if (look.lab) (Icons.wb_twilight, 'Fan Rays', fanRays, false),
+          (Icons.water, 'Wave Lines', waveLines, false),
+          (Icons.wb_twilight, 'Fan Rays', fanRays, false),
         ],
-        if (look.lab)
+        // shading works on closed shapes, so photos and text alone get no tile
+        if (picked.any((i) =>
+            !const ['text', 'image', 'clip'].contains(shapes[i].type) &&
+            !shapes[i].isLine))
           (Icons.wb_sunny_outlined, 'Auto Shade', autoShade, false),
-        if (look.lab && picked.length > 1)
+        if (picked.length > 1)
           (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
         if (picked.any((i) => shapes[i].type == 'image'))
           (Icons.image_search, 'Multi Trace', pngToShape, false),
