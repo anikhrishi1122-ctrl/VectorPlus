@@ -1,4 +1,4 @@
-// EDITOR FILE V68
+// EDITOR FILE V69
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -63,6 +63,8 @@ Path _transform(Path p, double a, double b, double c, double d, double x,
         [a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, x, y, 0, 1]));
 
 /// Pathfinder: 0 = unite, 1 = minus front, 2 = intersect, 3 = exclude.
+final _cuts = Expando<(int, Path)>();
+
 Path combinePaths(List<Shape> kids, int op) {
   const ops = [
     PathOperation.union,
@@ -668,8 +670,12 @@ class Shape {
   Path _buildPath() {
     if (isContainer) {
       // for a clipping mask the last part is the mask
-      final base =
-          type == 'clip' ? kids.last.worldPath : combinePaths(kids, op);
+      // cutting is slow, and moving does not change it: work it out once
+      var done = _cuts[kids];
+      if (type != 'clip' && (done == null || done.$1 != op)) {
+        done = _cuts[kids] = (op, combinePaths(kids, op));
+      }
+      final base = type == 'clip' ? kids.last.worldPath : done!.$2;
       return base.transform(mapping);
     }
     final p = Path();
