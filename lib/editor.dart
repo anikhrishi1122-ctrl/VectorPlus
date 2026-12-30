@@ -4532,12 +4532,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// Three rows of buttons (each 64 high) and the two gaps between them.
   static const threeRows = 3 * 64.0 + 2 * 10.0;
 
-  /// Every pop-up has the same size: handle, title, three rows of buttons and
-  /// the space below. Less content makes it smaller, more scrolls.
+  /// Every pop-up may take 40% of the screen, 50% in one-hand mode. Less
+  /// content makes it smaller, more scrolls.
   double sheetHeight(BuildContext c) {
-    final screen = MediaQuery.sizeOf(c).height;
-    final title = MediaQuery.textScalerOf(c).scale(14) * 1.5 + 10;
-    return math.min(screen * 0.6, 28 + title + threeRows + 12);
+    final part = look.oneHand ? 0.5 : 0.4;
+    // the room under the pop-up (navigation bar) is part of that share
+    return MediaQuery.sizeOf(c).height * part - MediaQuery.paddingOf(c).bottom;
   }
 
   /// Whether the pop-up being drawn has been pulled up to the full screen.
@@ -4585,7 +4585,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 curve: Curves.easeOut,
                 constraints: BoxConstraints(
                     minHeight: full ? most : 0,
-                    maxHeight: full ? most : sheetHeight(c)),
+                    maxHeight: full ? most : math.min(most, sheetHeight(c))),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
