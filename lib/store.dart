@@ -1,4 +1,4 @@
-// STORE FILE V1
+// STORE FILE V2
 // Keeps everything the app saves, one file for each item.
 // Older versions kept it all in the phone's settings; that is copied once
 // and the old copy is left there untouched.
@@ -14,6 +14,8 @@ class Store {
   final SharedPreferences? _old;
   final Map<String, String> _all;
   Future<void> _queue = Future.value();
+  // items with a write already waiting: that write takes the newest value
+  final _waiting = <String, Future<bool>>{};
 
   static Future<Store>? _ready;
   static Future<Store> getInstance() => _ready ??= _open();
@@ -95,13 +97,19 @@ class Store {
     _all[key] = value;
     final dir = _dir;
     if (dir == null) return _old!.setString(key, value);
-    return _later(() => _write(dir, key, value));
+    // many changes in a row: only the newest one is written
+    return _waiting[key] ??= _later(() async {
+      _waiting.remove(key);
+      final newest = _all[key];
+      if (newest != null) await _write(dir, key, newest);
+    });
   }
 
   Future<bool> remove(String key) {
     _all.remove(key);
     final dir = _dir;
     if (dir == null) return _old!.remove(key);
+    _waiting.remove(key); // a later change must be written after this
     return _later(() async {
       final file = _file(dir, key);
       if (await file.exists()) await file.delete();

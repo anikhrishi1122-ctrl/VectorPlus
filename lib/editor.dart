@@ -1,4 +1,4 @@
-// EDITOR FILE V81
+// EDITOR FILE V82
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
@@ -1105,6 +1106,12 @@ class Doc {
   final List<Shape> shapes;
 }
 
+/// Older copies are added one after another (see keepVersion).
+Future<void> _versionQueue = Future.value();
+
+String? _withVersion((String?, String, int, String) a) =>
+    addVersion(a.$1, a.$2, a.$3, a.$4);
+
 /// Saved designs that could not be read the last time.
 int damagedDocs = 0;
 
@@ -1166,6 +1173,7 @@ Future<void> deleteDoc(String id) async {
   await prefs.remove('doc_$id');
   await prefs.remove('ver_$id');
   await prefs.remove('name_$id');
+  await prefs.remove('guides_$id');
 }
 
 const _shapeTools = {
@@ -1414,9 +1422,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final data = encodeDoc();
     final prefs = await Store.getInstance();
     if (label == 'Opened' && !prefs.containsKey('doc_$id')) return;
-    final next = addVersion(prefs.getString('ver_$id'), data,
-        lastVersion.millisecondsSinceEpoch, label);
-    if (next != null) await prefs.setString('ver_$id', next);
+    final key = 'ver_$id';
+    final now = lastVersion.millisecondsSinceEpoch;
+    // one at a time, so that two copies never replace each other
+    final job = _versionQueue.then((_) async {
+      // the heavy work is done away from the screen
+      final next = await compute(
+          _withVersion, (prefs.getString(key), data, now, label));
+      if (next != null) await prefs.setString(key, next);
+    });
+    _versionQueue = job.catchError((Object _) {});
+    await job;
   }
 
   Future<void> versionSheet() async {
