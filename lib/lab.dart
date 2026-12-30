@@ -1,4 +1,4 @@
-// LAB FILE V19: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Fan Rays (test).
+// LAB FILE V20: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Fan Rays (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -11,8 +11,11 @@ extension LabTools on _CanvasScreenState {
 
   /// Added to the menu of a selection.
   List<(IconData, String, VoidCallback, bool)> get labItems => [
-        if (picked.length == 1) ...[
-          if (look.lab) (Icons.flip_to_front, 'Fold', openFold, false),
+        // these four work on closed shapes only
+        if (picked.length == 1 &&
+            !const ['text', 'image', 'clip'].contains(shapes[picked.first].type) &&
+            !shapes[picked.first].isLine) ...[
+          if (look.lab) (Icons.import_contacts, 'Fold', openFold, false),
           (Icons.flare, 'Edge Light', openEdgeLight, false),
           if (look.lab) (Icons.water, 'Wave Lines', waveLines, false),
           if (look.lab) (Icons.wb_twilight, 'Fan Rays', fanRays, false),
@@ -22,7 +25,7 @@ extension LabTools on _CanvasScreenState {
         if (look.lab && picked.length > 1)
           (Icons.bubble_chart, 'Shape Fill', shapeFill, false),
         if (picked.any((i) => shapes[i].type == 'image'))
-          (Icons.auto_fix_high, 'Multi Trace', pngToShape, false),
+          (Icons.image_search, 'Multi Trace', pngToShape, false),
       ];
 
   /// Can lines be drawn inside this shape? Says why when not.

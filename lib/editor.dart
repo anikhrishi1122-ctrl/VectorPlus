@@ -1,4 +1,4 @@
-// EDITOR FILE V72
+// EDITOR FILE V73
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -4646,11 +4646,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       return 2;
     }
     if (const [
-      'Gradient', 'Border', 'Copy style', 'Paste style', 'Auto Shade', 'Edge Light' //
+      'Gradient', 'Border', 'Copy style', 'Paste style', 'Auto Shade', 'Edge Light',
+      'Wave Lines', 'Fan Rays' //
     ].contains(label)) {
       return 3;
     }
-    return const ['Repeat', 'Again', 'Isolate'].contains(label) ? 4 : 0;
+    return const ['Repeat', 'Again', 'Isolate', 'Shape Fill'].contains(label) ? 4 : 0;
   }
 
   int editTab = 0; // the section last opened in the Edit menu
@@ -5627,8 +5628,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
     });
   }
 
-  void moreMenu() => menu('More', moreItems(), back: addMenu);
-
   List<(IconData, String, VoidCallback, bool)> moreItems() => [
         (Icons.qr_code_2, 'QR code', addQr, false),
         (Icons.hub_outlined, 'Make symbol', makeSymbol, false),
@@ -5646,10 +5645,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
             false),
         (Icons.interests_outlined, 'Elements', elementsSheet, false),
         (Icons.wallpaper, 'Background', backgroundSheet, false),
-        (Icons.file_open_outlined, 'SVG / AI / PDF / EPS', bringSvg, false),
+        (Icons.file_open_outlined, 'Import file', bringSvg, false),
         (Icons.auto_fix_high, both('Design trace', 'ডিজাইন ট্রেস'), traceDesign,
             false),
-        (Icons.more_horiz, 'More', moreMenu, false),
+        ...moreItems(),
       ];
 
   void traceDesign() => designTrace(context, (note) {
@@ -5731,10 +5730,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.join_full, 'Unite', () => combine(0), false),
         (Icons.join_left, 'Minus Front', () => combine(1), false),
         (Icons.join_inner, 'Overlap', () => combine(2), false),
-        (Icons.flip_to_front, 'Exclude', () => combine(3), false),
+        (Icons.difference, 'Exclude', () => combine(3), false),
         if (n <= 4) (Icons.grid_view, 'Divide', divide, false),
         if (n <= 4) (Icons.construction, 'Builder', startBuilder, false),
-        if (n == 2) (Icons.gradient, 'Blend', blendSheet, false),
+        if (n == 2) (Icons.animation, 'Blend Steps', blendSheet, false),
         (Icons.filter_b_and_w, 'Mask', makeMask, false),
       ],
       if (one != null && one.isContainer)
@@ -5942,12 +5941,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       if (one?.type == 'text') ...[
         (Icons.edit_note, 'Edit text', editText, false),
         (Icons.font_download_outlined, 'Font', fontSheet, false),
-        (Icons.text_format, 'Style', textStyleSheet, false),
+        (Icons.text_format, 'Text Style', textStyleSheet, false),
         (Icons.space_bar, 'Kerning', kerningSheet, first.fx.kern.isNotEmpty),
-        (Icons.auto_awesome_motion, 'Text FX', textFxSheet, first.fx.active),
+        (Icons.text_fields, 'Text FX', textFxSheet, first.fx.active),
         (Icons.looks, 'Curve', curveSheet, false),
         (Icons.highlight, 'Highlight', highlightSheet, first.fx.box != 0),
-        (Icons.wallpaper, 'Photo fill', photoFill, false),
+        (Icons.add_photo_alternate_outlined, 'Photo fill', photoFill, false),
         if (one?.picture != null)
           (
             Icons.hide_image_outlined,
@@ -6135,7 +6134,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.visibility, both('Readable', 'পড়া-যায়'), autoReadable, false),
       if (one?.type == 'image')
         (Icons.person, both('Pop-out', 'পপ-আউট'), popOut, false),
-      (Icons.gradient, 'Fade', fadeSheet, first.fade != 0),
+      (Icons.opacity, 'Fade', fadeSheet, first.fade != 0),
       if (one?.type == 'image' || one?.picture != null)
         (Icons.photo_filter, 'Filter', filterSheet, false),
       if (one?.type == 'image')
@@ -8038,16 +8037,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void moreFx() {
     final list = [
-      ('long', both('Long shadow', 'লম্বা ছায়া')),
-      ('mirror', both('Reflection', 'প্রতিফলন')),
-      ('dots', both('Halftone', 'ডট প্রিন্ট')),
-      ('glitch', both('Glitch', 'গ্লিচ')),
-      ('burst', both('Sunburst', 'সূর্যরশ্মি')),
-      ('speed', both('Speed lines', 'স্পিড লাইন')),
+      ('long', Icons.wb_shade, both('Long shadow', 'লম্বা ছায়া')),
+      ('mirror', Icons.flip, both('Reflection', 'প্রতিফলন')),
+      ('dots', Icons.grain, both('Halftone', 'ডট প্রিন্ট')),
+      ('glitch', Icons.broken_image, both('Glitch', 'গ্লিচ')),
+      ('burst', Icons.sunny, both('Sunburst', 'সূর্যরশ্মি')),
+      ('speed', Icons.speed, both('Speed lines', 'স্পিড লাইন')),
     ];
     menu(both('More FX', 'আরও ইফেক্ট'), [
-      for (final (kind, name) in list)
-        (Icons.auto_awesome, name, () => bake(kind), false),
+      for (final (kind, icon, name) in list)
+        (icon, name, () => bake(kind), false),
     ], back: picked.isEmpty ? null : effectMenu);
   }
 
@@ -8311,7 +8310,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void logoTools() =>
-      menu(both('Logo tools', 'লোগো টুল'), logoItems(), back: moreMenu);
+      menu(both('Logo tools', 'লোগো টুল'), logoItems(), back: addMenu);
 
   List<(IconData, String, VoidCallback, bool)> logoItems() => [
         (Icons.lightbulb, both('Logo ideas', 'লোগো আইডিয়া'), logoIdeas, false),
@@ -8462,14 +8461,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// Tools that work only on a suitable selection. They can be found even
   /// when nothing is selected.
   static const selectionTools = [
-    ('Edit text', 'লেখা বদল'), ('Font', 'ফন্ট'), ('Style', 'লেখার স্টাইল'),
+    ('Edit text', 'লেখা বদল'), ('Font', 'ফন্ট'), ('Text Style', 'লেখার স্টাইল'),
     ('Kerning', 'অক্ষরের ফাঁক'), ('Text FX', 'লেখার ইফেক্ট'),
     ('Curve', 'বাঁকানো'), ('Highlight', 'হাইলাইট'), ('On path', 'পাথে লেখা'),
     ('To Outline', 'আউটলাইন করুন'), ('Readable', 'পড়া-যায়'),
     ('Photo fill', 'ছবি ভরুন'), ('Adjust photo', 'ছবি ঠিক করুন'),
     ('No photo', 'ছবি সরান'), ('Change photo', 'ছবি বদল'), ('Crop', 'ক্রপ'),
     ('Remove BG', 'ব্যাকগ্রাউন্ড মোছা'), ('Eraser', 'ইরেজার'),
-    ('Photo trace', 'ছবি ট্রেস'), ('Enhance', 'উজ্জ্বল'),
+    ('Multi Trace', 'Multi Trace'), ('Enhance', 'উজ্জ্বল'),
     ('Blur behind', 'পেছন ঝাপসা'), ('Pop-out', 'পপ-আউট'),
     ('Filter', 'ফিল্টার'), ('Sticker', 'স্টিকার'), ('Size', 'মাপ'),
     ('Gradient', 'গ্রেডিয়েন্ট'), ('Border', 'বর্ডার'),
@@ -8506,7 +8505,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.title, both('Text', 'লেখা'), () => choose('text'), false),
         ...drawItems(),
         ...addItems(),
-        ...moreItems(),
         ...logoItems(),
         (Icons.dashboard_customize, both('Magic layout', 'ম্যাজিক লেআউট'),
             layoutMenu, false),
@@ -8537,7 +8535,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
       look.bangla = bangla;
       tools.add((name, '$name $label $otherName $second', run));
     }
-    for (final (english, inBangla) in selectionTools) {
+    for (final (english, inBangla) in [
+      ...selectionTools,
+      ('Edge Light', 'Edge Light'),
+      if (look.lab) ...const [
+        ('Fold', 'ভাঁজ'),
+        ('Auto Shade', 'Auto Shade'),
+        ('Shape Fill', 'Shape Fill'),
+        ('Wave Lines', 'Wave Lines'),
+        ('Fan Rays', 'Fan Rays'),
+      ],
+    ]) {
       if (have.contains(english)) continue;
       tools.add((
         both(english, inBangla),
