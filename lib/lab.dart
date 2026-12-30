@@ -1,4 +1,4 @@
-// LAB FILE V18: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Fan Rays (test).
+// LAB FILE V19: Low Poly, Edge Light, Multi Trace (main app); Fold, Auto Shade, Shape Fill, Wave Lines, Fan Rays (test).
 // To remove them: delete this file, the "part 'lab.dart';" line and the
 // three lines in editor.dart that mention labDraw or labItems.
 part of 'editor.dart';
@@ -824,7 +824,7 @@ List<Offset>? _straightCorners(Shape s) {
   return corners.length < 3 ? null : corners;
 }
 
-Widget _slider(String label, double value, double min, double max,
+Widget _labSlider(String label, double value, double min, double max,
         ValueChanged<double> onChanged) =>
     Row(children: [
       SizedBox(
