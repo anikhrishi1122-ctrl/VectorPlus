@@ -72,6 +72,7 @@ class Look {
   bool immersive = false;
   bool outside = false; // show items beyond the artboard
   bool marks = false; // bleed and crop marks in PDF
+  bool smart = true; // snapping guides while working
   bool proof = false; // the editor shows print (CMYK) colours
   bool lab = true; // tools being tried out
   bool oneHand = false; // editor buttons sit near the thumb
@@ -95,6 +96,7 @@ class Look {
         'unit': unit,
         'immersive': immersive,
         'marks': marks,
+        'smart': smart,
         'proof': proof,
         'lab': lab,
         'oneHand': oneHand,
@@ -122,6 +124,7 @@ class Look {
       unit = u is int && u >= 0 && u < sizeUnits.length ? u : 0;
       immersive = j['immersive'] == true;
       marks = j['marks'] == true;
+      smart = j['smart'] != false;
       proof = j['proof'] == true;
       lab = j['lab'] != false;
       oneHand = j['oneHand'] == true;

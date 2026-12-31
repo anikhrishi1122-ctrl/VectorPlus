@@ -1582,6 +1582,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 both('Ruler on at start', 'শুরুতে Ruler চালু'),
                 look.ruler,
                 (v) => keep(() => look.ruler = v)),
+            toggle(
+                Icons.align_horizontal_center,
+                both('Smart guide', 'স্মার্ট গাইড'),
+                look.smart,
+                (v) => keep(() => look.smart = v)),
             picker(
                 Icons.square_foot,
                 both('Default unit', 'মাপের একক (Unit)'),

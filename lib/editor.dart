@@ -1335,6 +1335,99 @@ class _CanvasScreenState extends State<CanvasScreen> {
   double? guideX, guideY; // where the moving shape is snapping
   List<double> vGuides = [], hGuides = []; // lines pulled from the ruler
   List<double> oldV = [], oldH = [];
+  List<(Offset, Offset)> gaps = []; // measured distances shown on screen
+  double? turnShown; // angle shown while rotating
+
+  void clearGuides() {
+    guideX = guideY = null;
+    gaps = [];
+    turnShown = null;
+  }
+
+  /// Safe areas that are showing now.
+  List<Rect> get safeRects {
+    final w = widget.width.toDouble(), h = widget.height.toDouble();
+    final page = Rect.fromLTWH(0, 0, w, h);
+    return [
+      if (safeArea) Rect.fromLTRB(w * 0.05, h * 0.05, w * 0.95, h * 0.95),
+      if (look.marks) page.deflate(math.min(bleedPx, page.shortestSide / 4)),
+    ];
+  }
+
+  /// The nearest real point (corner, line end, anchor) of another shape.
+  Offset? pointSnap(Offset at, Set<int> skip) {
+    if (!look.smart) return null;
+    var best = 14 / zoom;
+    Offset? met;
+    for (var i = 0; i < before.length; i++) {
+      final x = before[i];
+      if (x.hidden || skip.contains(i) || x.points.length > 300) continue;
+      if (!const ['rect', 'poly', 'line', 'pen'].contains(x.type)) continue;
+      final c = x.box.center;
+      final list = x.type == 'rect' ? _corners(x.box) : x.points;
+      for (var k = 0; k < list.length; k += x.type == 'pen' ? 3 : 1) {
+        final q = turn(list[k], c, x.angle);
+        if ((q - at).distance < best) {
+          best = (q - at).distance;
+          met = q;
+        }
+      }
+    }
+    return met;
+  }
+
+  static Rect _flip(Rect r) => Rect.fromLTRB(r.top, r.left, r.bottom, r.right);
+
+  /// Shapes in the same row as [m], from left to right.
+  List<Rect> rowOf(Rect m, List<Rect> others) => [
+        for (final o in others)
+          if (o.top < m.bottom && o.bottom > m.top && !o.contains(m.center)) o
+      ]..sort((a, b) => a.left.compareTo(b.left));
+
+  /// Equal spacing across: how far to move, and the two shapes copied.
+  (double, (Rect, Rect)?) spacing(Rect m, List<Rect> row) {
+    var best = 8 / zoom;
+    var move = 0.0;
+    (Rect, Rect)? met;
+    for (var i = 0; i + 1 < row.length; i++) {
+      final a = row[i], b = row[i + 1];
+      final g = b.left - a.right;
+      if (g <= 0) continue;
+      for (final left in [
+        b.right + g,
+        a.left - g - m.width,
+        if (g >= m.width) a.right + (g - m.width) / 2,
+      ]) {
+        if ((left - m.left).abs() < best) {
+          best = (left - m.left).abs();
+          move = left - m.left;
+          met = (a, b);
+        }
+      }
+    }
+    return (move, met);
+  }
+
+  /// Distance lines from [m] to its neighbours (or the page) on both sides.
+  List<(Offset, Offset)> distances(Rect m, List<Rect> row, double end) {
+    Rect? a, b;
+    for (final o in row) {
+      if (o.right <= m.left + 0.5 && (a == null || o.right > a.right)) a = o;
+      if (o.left >= m.right - 0.5 && (b == null || o.left < b.left)) b = o;
+    }
+    final y = m.center.dy;
+    final from = a?.right ?? 0.0, to = b?.left ?? end;
+    return [
+      if (m.left - from > 0.5) (Offset(from, y), Offset(m.left, y)),
+      if (to - m.right > 0.5) (Offset(m.right, y), Offset(to, y)),
+    ];
+  }
+
+  (Offset, Offset) gapLine((Rect, Rect) pair) {
+    final (a, b) = pair;
+    final y = (math.max(a.top, b.top) + math.min(a.bottom, b.bottom)) / 2;
+    return (Offset(a.right, y), Offset(b.left, y));
+  }
 
   @override
   void initState() {
@@ -1716,7 +1809,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ? (upDown ? r.center.dy : r.center.dx)
         : [r.bottom, r.left, r.top, r.right][handle];
     var local = turn(p, r.center, -a);
-    guideX = guideY = null;
+    clearGuides();
     if (a.abs() < 0.001) {
       final (d, line) = snapTo(
           [upDown ? local.dy : local.dx], snapLines(!upDown, picked));
@@ -2155,6 +2248,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// A new Pen point sticks to the page edges and middle and to other shapes.
   /// The reach is wider than usual, as the finger hides the place.
   Offset penSnap(Offset at, Set<int> skip) {
+    final q = pointSnap(at, skip);
+    if (q != null) {
+      guideX = q.dx;
+      guideY = q.dy;
+      return q;
+    }
     final (dx, x) = snapTo([at.dx], snapLines(true, skip), reach: 14);
     final (dy, y) = snapTo([at.dy], snapLines(false, skip), reach: 14);
     guideX = x;
@@ -2652,7 +2751,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
         joinFrom = joinBefore;
       }
       drag = '';
-      guideX = guideY = null;
+      clearGuides();
     });
   }
 
@@ -2755,45 +2854,64 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void moveShapes(Offset d) {
     if (dragSet.any((i) => before[i].locked)) return;
-    if (shift) {
-      d = d.dx.abs() > d.dy.abs() ? Offset(d.dx, 0) : Offset(0, d.dy);
-    }
+    // Shift: one direction only, and snapping must not break it
+    final lockY = shift && d.dx.abs() > d.dy.abs();
+    final lockX = shift && !lockY;
+    if (lockY) d = Offset(d.dx, 0);
+    if (lockX) d = Offset(0, d.dy);
     final r = dragSet
         .map((i) => before[i].visual)
         .reduce((a, b) => a.expandToInclude(b));
     final m = r.shift(d);
+    final skip = alt ? <int>{} : dragSet;
+    var (dx, x) = snapTo([m.left, m.center.dx, m.right],
+        snapLines(true, skip, safe: false));
+    var (dy, y) = snapTo([m.top, m.center.dy, m.bottom],
+        snapLines(false, skip, safe: false));
+    // safe area: only the edges of the shape stick to it
+    for (final z in look.smart ? safeRects : const <Rect>[]) {
+      for (final (mine, line) in [(m.left, z.left), (m.right, z.right)]) {
+        final (v, l) = snapTo([mine], [line]);
+        if (l != null && (x == null || v.abs() < dx.abs())) (dx, x) = (v, l);
+      }
+      for (final (mine, line) in [(m.top, z.top), (m.bottom, z.bottom)]) {
+        final (v, l) = snapTo([mine], [line]);
+        if (l != null && (y == null || v.abs() < dy.abs())) (dy, y) = (v, l);
+      }
+    }
     final others = [
-      for (var i = 0; i < before.length; i++)
-        if (!before[i].hidden && (alt || !dragSet.contains(i))) before[i].visual
+      if (look.smart)
+        for (var i = 0; i < before.length; i++)
+          if (!before[i].hidden && !skip.contains(i)) before[i].visual
     ];
-    final (dx, x) = snapTo([
-      m.left,
-      m.center.dx,
-      m.right
-    ], [
-      0,
-      widget.width / 2,
-      widget.width,
-      if (ruler) ...vGuides,
-      if (grid)
-        for (var v = cell; v < widget.width; v += cell) v,
-      for (final o in others) ...[o.left, o.center.dx, o.right]
-    ]);
-    final (dy, y) = snapTo([
-      m.top,
-      m.center.dy,
-      m.bottom
-    ], [
-      0,
-      widget.height / 2,
-      widget.height,
-      if (ruler) ...hGuides,
-      if (grid)
-        for (var v = cell; v < widget.height; v += cell) v,
-      for (final o in others) ...[o.top, o.center.dy, o.bottom]
-    ]);
+    (Rect, Rect)? sameX, sameY;
+    if (x == null && !lockX) {
+      (dx, sameX) = spacing(m, rowOf(m, others));
+    }
+    if (y == null && !lockY) {
+      final f = _flip(m);
+      (dy, sameY) = spacing(f, rowOf(f, [for (final o in others) _flip(o)]));
+    }
+    if (lockX) (dx, x) = (0.0, null);
+    if (lockY) (dy, y) = (0.0, null);
     guideX = x;
     guideY = y;
+    gaps = [];
+    if (look.smart) {
+      final at = m.shift(Offset(dx, dy)), f = _flip(at);
+      final flipped = [for (final o in others) _flip(o)];
+      gaps = [
+        ...distances(at, rowOf(at, others), widget.width.toDouble()),
+        for (final (p, q)
+            in distances(f, rowOf(f, flipped), widget.height.toDouble()))
+          (Offset(p.dy, p.dx), Offset(q.dy, q.dx)),
+        if (sameX != null) gapLine(sameX),
+      ];
+      if (sameY != null) {
+        final (p, q) = gapLine(sameY);
+        gaps.add((Offset(p.dy, p.dx), Offset(q.dy, q.dx)));
+      }
+    }
     d += Offset(dx, dy);
     shapes = [...before];
     if (alt) {
@@ -2818,9 +2936,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// Every line a corner can stick to, across (x) or down (y).
-  List<double> snapLines(bool across, Set<int> skip) {
+  List<double> snapLines(bool across, Set<int> skip, {bool safe = true}) {
     final end = across ? widget.width : widget.height;
+    // Smart guide off: only the ruler and grid still hold
+    if (!look.smart) {
+      return [
+        if (ruler) ...(across ? vGuides : hGuides),
+        if (grid)
+          for (var v = cell; v < end; v += cell) v,
+      ];
+    }
     return [
+      if (safe)
+        for (final z in safeRects) ...(across ? [z.left, z.right] : [z.top, z.bottom]),
       0,
       end / 2,
       end,
@@ -2879,17 +3007,36 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final corner = corners[handle];
     final anchor = alt ? r.center : corners[(handle + 2) % 4];
     var local = turn(p, r.center, -a);
-    guideX = guideY = null;
+    clearGuides();
     final straight = a.abs() < 0.001;
     final keep = !single ||
         shift ||
         const ['image', 'text'].contains(list[picked.first].type);
     if (straight && !keep) {
-      final (dx, x) = snapTo([local.dx], snapLines(true, picked));
-      final (dy, y) = snapTo([local.dy], snapLines(false, picked));
+      var (dx, x) = snapTo([local.dx], snapLines(true, picked));
+      var (dy, y) = snapTo([local.dy], snapLines(false, picked));
       guideX = x;
       guideY = y;
       local += Offset(dx, dy);
+      // same width or height as another shape
+      final k = alt ? 2 : 1;
+      for (var i = 0; i < before.length && look.smart; i++) {
+        if (before[i].hidden || picked.contains(i)) continue;
+        final o = before[i].visual;
+        final w = local.dx - anchor.dx, h = local.dy - anchor.dy;
+        if (x == null && (w.abs() * k - o.width).abs() < 8 / zoom) {
+          x = local.dx;
+          local = Offset(anchor.dx + w.sign * o.width / k, local.dy);
+          gaps.add((o.topLeft, o.topRight));
+          gaps.add((Offset(anchor.dx, local.dy), Offset(local.dx, local.dy)));
+        }
+        if (y == null && (h.abs() * k - o.height).abs() < 8 / zoom) {
+          y = local.dy;
+          local = Offset(local.dx, anchor.dy + h.sign * o.height / k);
+          gaps.add((o.topLeft, o.bottomLeft));
+          gaps.add((Offset(local.dx, anchor.dy), Offset(local.dx, local.dy)));
+        }
+      }
     }
     double factor(double now, double was) =>
         was.abs() < 1 ? 1 : math.max(0.05, now / was);
@@ -2898,6 +3045,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (keep && single) {
       sx = sy = math.max(sx, sy);
       if (straight) sx = sy = snapFactor(sx, anchor, corner);
+      // kept in proportion: stop when as wide or as tall as another shape
+      if (straight && look.smart && guideX == null && guideY == null) {
+        for (var i = 0; i < before.length; i++) {
+          if (before[i].hidden || picked.contains(i)) continue;
+          final o = before[i].visual;
+          if ((r.width * sx - o.width).abs() < 8 / zoom) {
+            sx = sy = o.width / r.width;
+            gaps = [(o.topLeft, o.topRight)];
+            break;
+          }
+          if ((r.height * sy - o.height).abs() < 8 / zoom) {
+            sx = sy = o.height / r.height;
+            gaps = [(o.topLeft, o.bottomLeft)];
+            break;
+          }
+        }
+      }
     }
     shapes = [...list];
     if (!single) {
@@ -2936,8 +3100,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
       const step = math.pi / 4;
       final total = list[picked.first].angle + turnBy;
       final near = (total / step).round() * step;
-      if ((total - near).abs() < 0.07) turnBy += near - total;
+      if ((total - near).abs() < 0.07) {
+        turnBy += near - total;
+      } else if (look.smart) {
+        // the same tilt as another shape
+        for (var i = 0; i < list.length; i++) {
+          final other = list[i].angle;
+          if (i == picked.first || list[i].hidden) continue;
+          if ((total - other).abs() < 0.05) {
+            turnBy += other - total;
+            break;
+          }
+        }
+      }
     }
+    turnShown = look.smart
+        ? (picked.length == 1 ? list[picked.first].angle : 0.0) + turnBy
+        : null;
     shapes = [...list];
     for (final i in picked) {
       shapes[i] = list[i].spin(c, turnBy);
@@ -3041,12 +3220,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
       // both corners of a new shape stick to the page and to other shapes
       final (sdx, _) = snapTo([start.dx], snapLines(true, none));
       final (sdy, _) = snapTo([start.dy], snapLines(false, none));
-      start += Offset(sdx, sdy);
+      start = pointSnap(start, none) ?? start + Offset(sdx, sdy);
       final (dx, x) = snapTo([p.dx], snapLines(true, none));
       final (dy, y) = snapTo([p.dy], snapLines(false, none));
       guideX = x;
       guideY = y;
-      shapes = [...before, make(p + Offset(dx, dy))];
+      final q = pointSnap(p, none);
+      if (q != null) {
+        guideX = q.dx;
+        guideY = q.dy;
+      }
+      shapes = [...before, make(q ?? p + Offset(dx, dy))];
     }
   }
 
@@ -3107,7 +3291,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final tappedEnd =
         e is PointerUpEvent && !moved && drag == 'gradient' ? node : -1;
     setState(() {
-      guideX = guideY = null;
+      clearGuides();
       if (drag == 'move' && !moved) picked = picked.difference(unpick);
       unpick = {};
       if (drag == 'box') {
@@ -10487,6 +10671,41 @@ class _EditorPainter extends CustomPainter {
     }
     if (gy != null) {
       canvas.drawLine(Offset(0, gy), Offset(page.width, gy), line);
+    }
+
+    void label(String text, Offset at) {
+      final t = TextPainter(
+        text: TextSpan(
+            text: text,
+            style: TextStyle(color: Colors.white, fontSize: 11 / z)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final box = Rect.fromCenter(
+          center: at, width: t.width + 8 / z, height: t.height + 2 / z);
+      canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(4 / z)),
+          Paint()..color = const Color(0xFFD81B60));
+      t.paint(canvas, at - Offset(t.width / 2, t.height / 2));
+    }
+
+    final pink = Paint()
+      ..color = const Color(0xFFD81B60)
+      ..strokeWidth = 1.2 / z;
+    for (final (a, b) in state.gaps) {
+      final flat = (a.dy - b.dy).abs() < 0.01;
+      final end = flat ? Offset(0, 4 / z) : Offset(4 / z, 0);
+      canvas.drawLine(a, b, pink);
+      canvas.drawLine(a - end, a + end, pink);
+      canvas.drawLine(b - end, b + end, pink);
+      label(sizeText((b - a).distance), (a + b) / 2);
+    }
+    final tilt = state.turnShown;
+    if (tilt != null && state.picked.isNotEmpty) {
+      final c = state.frame.$1.center;
+      final far = Offset.fromDirection(tilt, 90 / z);
+      canvas.drawLine(c - far, c + far, pink);
+      var deg = (tilt * 180 / math.pi).round() % 360;
+      if (deg > 180) deg -= 360;
+      label('$deg°', c + far);
     }
 
     void dot(Offset p) {
