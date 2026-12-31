@@ -77,6 +77,7 @@ class Look {
   bool oneHand = false; // editor buttons sit near the thumb
   bool greeting = true; // a hello and a design thought on Home
   List<String> quick = ['opacity', 'eye', 'lock']; // top bar buttons
+  List<String> floats = []; // floating tools: "name|x|y", x and y from 0 to 1
 
   Color get accent => Color(accentValue);
   Color get page => Color(appThemes[theme].$2);
@@ -100,6 +101,7 @@ class Look {
         'outside': outside,
         'greeting': greeting,
         'quick': quick,
+        'floats': floats,
       });
 
   /// Damaged or old values fall back to the normal ones.
@@ -127,6 +129,8 @@ class Look {
       greeting = j['greeting'] != false;
       final q = j['quick'];
       if (q is List && q.length == 3) quick = [for (final v in q) '$v'];
+      final f = j['floats'];
+      if (f is List) floats = [for (final v in f.take(5)) '$v'];
     } catch (_) {
       // keep the normal settings
     }

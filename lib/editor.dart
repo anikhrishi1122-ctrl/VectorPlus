@@ -1413,8 +1413,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   /// Nearest snap: how far to move, and the line that was met.
-  (double, double?) snapTo(List<double> mine, List<double> lines) {
-    var best = 8 / zoom;
+  (double, double?) snapTo(List<double> mine, List<double> lines,
+      {double reach = 8}) {
+    var best = reach / zoom;
     var move = 0.0;
     double? met;
     for (final line in lines) {
@@ -2144,6 +2145,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
       s.breaks.isEmpty &&
       (inside == 0 || s.group == inside);
 
+  /// A new Pen point sticks to the page edges and middle and to other shapes.
+  /// The reach is wider than usual, as the finger hides the place.
+  Offset penSnap(Offset at, Set<int> skip) {
+    final (dx, x) = snapTo([at.dx], snapLines(true, skip), reach: 14);
+    final (dy, y) = snapTo([at.dy], snapLines(false, skip), reach: 14);
+    guideX = x;
+    guideY = y;
+    return at + Offset(dx, dy);
+  }
+
   void penDown() {
     closing = false;
     penBefore = penIndex;
@@ -2154,7 +2165,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
     drag = 'pen';
     nodeMode = false;
-    final point = [start, start, start];
     if (penIndex == -1) {
       picked = {};
       final end = endNear(start);
@@ -2168,9 +2178,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         drag = '';
         return;
       }
+      start = penSnap(start, {});
       shapes = [
         ...shapes,
-        Shape('pen', point, outlineOnly ? const Color(0x00000000) : fill,
+        Shape('pen', [start, start, start], outlineOnly ? const Color(0x00000000) : fill,
             stroke: stroke,
             color2: outlineOnly ? null : fill2,
             opacity: opacity,
@@ -2206,8 +2217,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
       drag = '';
       return;
     }
+    start = penSnap(start, {penIndex});
     shapes = [...shapes]
-      ..[penIndex] = s.copy(points: [...s.points, ...point]);
+      ..[penIndex] = s.copy(points: [...s.points, start, start, start]);
   }
 
   /// Every Pen mode other than Draw.
@@ -2688,9 +2700,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
         case 'gradient':
           dragGradient(p);
         case 'node':
+          var to = p + grab;
+          // a point sticks like a new Pen point; its handles stay free
+          if (before[picked.first].type != 'pen' || node % 3 == 0) {
+            to = penSnap(to, {picked.first});
+          }
           shapes = [...before];
           shapes[picked.first] =
-              before[picked.first].moveNode(node, p + grab, handleLink);
+              before[picked.first].moveNode(node, to, handleLink);
         case 'penOut':
           final s = shapes[penIndex];
           shapes = [...shapes]
@@ -4438,17 +4455,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Future<void> pickColor(Offset at) async {
     final part = picking;
     final page = Size(widget.width, widget.height);
-    if (!(Offset.zero & page).contains(at)) {
-      message('Tap inside the page');
+    final onPage = (Offset.zero & page).contains(at);
+    if (!onPage && !look.outside) {
+      message(both('Tap inside the page', 'পাতার ভেতরে চাপ দিন'));
       return;
     }
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..translate(-at.dx, -at.dy);
-    ArtPainter(shapes, -1).paint(canvas, page);
+    ArtPainter(shapes, -1, clip: !look.outside).paint(canvas, page);
     final dot = await recorder.endRecording().toImage(1, 1);
-    final data = await dot.toByteData();
+    // straight: a half see-through edge outside the page keeps its colour
+    final data =
+        await dot.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
     dot.dispose();
     if (data == null || !mounted) return;
+    if (data.getUint8(3) == 0) {
+      // nothing is there; the eyedropper stays on for another try
+      message(both('No colour there', 'ওখানে কোনো রং নেই'));
+      return;
+    }
     final color = Color.fromARGB(
         255, data.getUint8(0), data.getUint8(1), data.getUint8(2));
     final old = shapes;
@@ -4797,6 +4822,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
           3 => both('Style', 'স্টাইল'),
           _ => both('Arrange', 'সাজান'),
         };
+    // Edit and Effect tools can be held to float them over the page
+    final names = title == 'Edit'
+        ? englishNames(editItems)
+        : title == 'Effect'
+            ? englishNames(effectItems)
+            : null;
     sheet((c, setSheet) {
       final tab = !grouped || groups.contains(editTab) ? editTab : groups.first;
       final shown = grouped
@@ -4879,16 +4910,23 @@ class _CanvasScreenState extends State<CanvasScreen> {
                               alignment: WrapAlignment.center,
                               runSpacing: 10,
                               children: [
-                                for (final (icon, label, run, on) in shown)
+                                for (final item in shown)
                                   menuTile(
-                                      icon,
-                                      label,
+                                      item.$1,
+                                      item.$2,
                                       _orange,
-                                      on,
+                                      item.$4,
                                       wide, () {
                                     Navigator.pop(c);
-                                    run();
-                                  }),
+                                    item.$3();
+                                  },
+                                      onHold: names == null
+                                          ? null
+                                          : () {
+                                              Navigator.pop(c);
+                                              toggleFloat(
+                                                  names[items.indexOf(item)]);
+                                            }),
                               ]),
                         );
                       }),
@@ -4904,9 +4942,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// A tinted icon with its name below; filled when it is switched on.
   Widget menuTile(IconData icon, String label, Color colour, bool on,
-          double width, VoidCallback onTap) =>
+          double width, VoidCallback onTap,
+          {VoidCallback? onHold}) =>
       InkWell(
         onTap: onTap,
+        onLongPress: onHold,
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
           width: width,
@@ -6043,6 +6083,56 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void editMenu() => menu('Edit', editItems(), grouped: true);
+
+  // ---------------- floating tools ----------------
+
+  /// The names in English, so a saved tool is found in either language.
+  List<String> englishNames(
+      List<(IconData, String, VoidCallback, bool)> Function() items) {
+    final bangla = look.bangla;
+    look.bangla = false;
+    final names = [for (final e in items()) e.$2];
+    look.bangla = bangla;
+    return names;
+  }
+
+  void toggleFloat(String name) {
+    final now = [...look.floats];
+    final at = now.indexWhere((f) => f.split('|').first == name);
+    if (at >= 0) {
+      now.removeAt(at);
+      message(both('Floating button removed', 'ভাসমান বোতাম সরানো হলো'));
+    } else if (now.length >= 5) {
+      return message(both('5 floating buttons at most. Hold one to remove it',
+          'সর্বোচ্চ ৫টি। একটি চেপে ধরে আগে সরান'));
+    } else {
+      // the first free place on the right edge
+      final used = [for (final f in now) f.substring(f.indexOf('|') + 1)];
+      final place = const ['1|0.05', '1|0.25', '1|0.45', '1|0.65', '1|0.85']
+          .firstWhere((p) => !used.contains(p), orElse: () => '0|0.05');
+      now.add('$name|$place');
+      message(both('Now floating. Drag to move, hold to remove',
+          'ভাসছে। টেনে সরান, চেপে ধরলে উঠে যাবে'));
+    }
+    changeLook(() => look.floats = now);
+    setState(() {});
+  }
+
+  /// The floating tools that work on what is selected now.
+  List<(String, IconData, String, VoidCallback, bool)> floatingTools() {
+    final found = <(String, IconData, String, VoidCallback, bool)>[];
+    for (final items in [editItems, effectItems]) {
+      final names = englishNames(items);
+      final shown = items();
+      for (var i = 0; i < shown.length; i++) {
+        final (icon, label, run, on) = shown[i];
+        if (look.floats.any((f) => f.split('|').first == names[i])) {
+          found.add((names[i], icon, label, run, on));
+        }
+      }
+    }
+    return found;
+  }
 
   List<(IconData, String, VoidCallback, bool)> editItems() {
     final first = shapes[picked.first];
@@ -9963,6 +10053,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   )),
             if (!look.oneHand && pointsShown)
               Positioned(left: 6, right: 6, top: 6, child: pointBar()),
+            if (look.floats.isNotEmpty &&
+                picked.isNotEmpty &&
+                picking == -1 &&
+                !const ['pen', 'knife', 'scissors', 'builder'].contains(tool))
+              Positioned.fill(
+                  // stays clear of the bar at the bottom
+                  bottom: look.oneHand ? 6 : 66,
+                  child: _FloatingTools(
+                      floatingTools(), _panel, _orange, toggleFloat)),
             // lies over the canvas, so the canvas never changes size
             if (!look.oneHand && picked.isNotEmpty && tool != 'pen')
               Positioned(
@@ -11120,4 +11219,100 @@ class _Checker extends CustomPainter {
 
   @override
   bool shouldRepaint(_Checker old) => false;
+}
+
+/// Small tool buttons over the page. Dragging one redraws only this layer.
+class _FloatingTools extends StatefulWidget {
+  const _FloatingTools(this.tools, this.panel, this.accent, this.remove);
+  final List<(String, IconData, String, VoidCallback, bool)> tools;
+  final Color panel, accent;
+  final void Function(String) remove;
+
+  @override
+  State<_FloatingTools> createState() => _FloatingToolsState();
+}
+
+class _FloatingToolsState extends State<_FloatingTools> {
+  String? dragged; // name of the button under the finger
+  var place = Offset.zero; // its place, 0..1 of the free room
+
+  Offset saved(String name) {
+    final parts = look.floats
+        .firstWhere((f) => f.split('|').first == name, orElse: () => '')
+        .split('|');
+    if (parts.length != 3) return const Offset(1, 0.05);
+    return Offset((double.tryParse(parts[1]) ?? 1).clamp(0.0, 1.0),
+        (double.tryParse(parts[2]) ?? 0).clamp(0.0, 1.0));
+  }
+
+  void drop() {
+    final name = dragged;
+    if (name == null) return;
+    final next = [
+      for (final f in look.floats)
+        f.split('|').first == name
+            ? '$name|${place.dx.toStringAsFixed(3)}|${place.dy.toStringAsFixed(3)}'
+            : f
+    ];
+    changeLook(() => look.floats = next);
+    setState(() => dragged = null);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      LayoutBuilder(builder: (context, limits) {
+        const side = 56.0;
+        final wide = math.max(1.0, limits.maxWidth - side - 12);
+        final tall = math.max(1.0, limits.maxHeight - side - 12);
+        return Stack(children: [
+          for (final (name, icon, label, run, on) in widget.tools)
+            Positioned(
+              key: ValueKey(name),
+              left: 6 + (dragged == name ? place : saved(name)).dx * wide,
+              top: 6 + (dragged == name ? place : saved(name)).dy * tall,
+              width: side,
+              height: side,
+              child: GestureDetector(
+                onTap: run,
+                onLongPress: () => widget.remove(name),
+                onPanStart: (_) => setState(() {
+                  place = saved(name);
+                  dragged = name;
+                }),
+                onPanUpdate: (d) => setState(() => place = Offset(
+                    (place.dx + d.delta.dx / wide).clamp(0.0, 1.0),
+                    (place.dy + d.delta.dy / tall).clamp(0.0, 1.0))),
+                onPanEnd: (_) => drop(),
+                onPanCancel: drop,
+                child: Container(
+                  decoration: BoxDecoration(
+                      color: on ? widget.accent : widget.panel,
+                      border: Border.all(color: widget.accent),
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: const [
+                        BoxShadow(color: Colors.black45, blurRadius: 8)
+                      ]),
+                  padding: const EdgeInsets.all(4),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon,
+                            size: 22,
+                            color: on ? Colors.black : widget.accent),
+                        SizedBox(
+                          height: 16,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(tr(label),
+                                style: TextStyle(
+                                    fontSize: 10,
+                                    color: on ? Colors.black : Colors.white)),
+                          ),
+                        ),
+                      ]),
+                ),
+              ),
+            ),
+        ]);
+      });
 }
