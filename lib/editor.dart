@@ -1,4 +1,4 @@
-// EDITOR FILE V88
+// EDITOR FILE V89
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -16,6 +16,7 @@ import 'package:pasteboard/pasteboard.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'store.dart';
+import 'backup.dart';
 import 'export.dart';
 import 'extras.dart';
 import 'paint.dart';
@@ -1346,6 +1347,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     _leaving = AppLifecycleListener(onInactive: saveIfChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => remindBackup());
     if (widget.doc != null) keepVersion('Opened');
+    Store.getInstance().then((prefs) {
+      final keys = pageKeys(prefs);
+      if (keys.length < 2 || !mounted) return;
+      setState(() {
+        pages = keys;
+        viewSize = null; // the tabs take room: fit the page again
+      });
+    });
     if (look.proof) {
       Proof.load().then((_) {
         if (mounted) setState(() {});
@@ -1451,6 +1460,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       });
 
   Future<void> save([List<Shape>? list]) async {
+    if (_deleted) return;
     _written = [...list ?? shapes];
     final data = encodeDoc(list);
     final prefs = await Store.getInstance();
@@ -1467,6 +1477,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   DateTime lastVersion = DateTime.now();
 
   Future<void> keepVersion(String label) async {
+    if (_deleted) return;
     lastVersion = DateTime.now();
     final data = encodeDoc();
     final prefs = await Store.getInstance();
@@ -3388,69 +3399,194 @@ class _CanvasScreenState extends State<CanvasScreen> {
     return pieces;
   }
 
-  /// Artboards: every page is saved as its own design, under one name.
-  Future<void> pagesSheet() async {
-    final root = id.split('_p').first;
+  // the pages of this project, for the tabs; empty while there is only one
+  List<String> pages = [];
+  bool _switching = false; // a second tap must not switch twice
+  bool _deleted = false; // this page was deleted: never write it again
+
+  int pageNumber(String key) => pageOf(key.substring(4));
+
+  List<String> pageKeys(Store prefs) {
+    final mine = RegExp('^doc_${projectOf(id)}(_p\\d+)?\$');
+    return prefs.getKeys().where(mine.hasMatch).toList()
+      ..sort((a, b) => pageNumber(a).compareTo(pageNumber(b)));
+  }
+
+  Future<void> openPage(String key) async {
+    final prefs = await Store.getInstance();
+    final text = prefs.getString(key);
+    if (text == null) return;
+    final doc = await readDoc(key.substring(4), text);
+    if (mounted) Navigator.pop(context, doc);
+  }
+
+  Future<void> switchPage(String key) async {
+    if (_switching || key == 'doc_$id') return;
+    _switching = true;
+    await save();
+    await openPage(key);
+    _switching = false;
+  }
+
+  Future<void> addPage(bool duplicate) async {
+    if (_switching) return;
+    _switching = true;
     await save();
     final prefs = await Store.getInstance();
-    int number(String key) =>
-        key == 'doc_$root' ? 1 : int.parse(key.split('_p').last);
-    final mine = RegExp('^doc_$root(_p\\d+)?\$');
-    final keys = prefs.getKeys().where(mine.hasMatch).toList()
-      ..sort((a, b) => number(a).compareTo(number(b)));
+    final key =
+        'doc_${projectOf(id)}_p${pageNumber(pageKeys(prefs).last) + 1}';
+    await prefs.setString(
+        key,
+        jsonEncode({
+          if (clear) 't': true,
+          'w': widget.width,
+          'h': widget.height,
+          'time': DateTime.now().millisecondsSinceEpoch,
+          's': [if (duplicate) for (final x in shapes) x.toJson()],
+        }));
+    await openPage(key);
+    _switching = false;
+  }
 
-    Future<void> open(String key) async {
-      final docs = await loadDocs();
-      if (!mounted) return;
-      final doc = docs.firstWhere((d) => d.id == key.substring(4));
-      Navigator.pop(context, doc);
+  Future<void> deletePage() async {
+    if (_switching) return;
+    _switching = true;
+    final prefs = await Store.getInstance();
+    final keys = pageKeys(prefs);
+    final at = keys.indexOf('doc_$id');
+    if (keys.length < 2 || at < 0) {
+      _switching = false;
+      return;
     }
+    _deleted = true;
+    await _versionQueue; // a copy being written must not come back
+    // the first page's name is also the name of the other pages
+    final name = id == projectOf(id) ? prefs.getString('name_$id') : null;
+    await deleteDoc(id);
+    if (name != null) await prefs.setString('name_$id', name);
+    // the page before it, or the next one when the first was deleted
+    await openPage(keys[at > 0 ? at - 1 : 1]);
+  }
 
-    Future<void> add(bool duplicate) async {
-      final key = 'doc_${root}_p${number(keys.last) + 1}';
-      await prefs.setString(
-          key,
-          jsonEncode({
-            if (clear) 't': true,
-            'w': widget.width,
-            'h': widget.height,
-            'time': DateTime.now().millisecondsSinceEpoch,
-            's': [if (duplicate) for (final x in shapes) x.toJson()],
-          }));
-      await open(key);
-    }
+  void confirmDeletePage(int number) {
+    sheet((c, setSheet) {
+      return ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+              title: Text(both('Delete page $number? This cannot be undone.',
+                  'পেজ $number মুছবেন? আর ফেরত আনা যাবে না।'))),
+          ListTile(
+              leading:
+                  const Icon(Icons.delete_outline, color: Colors.redAccent),
+              title: Text(tr('Delete'),
+                  style: const TextStyle(color: Colors.redAccent)),
+              onTap: () {
+                Navigator.pop(c);
+                deletePage();
+              }),
+          ListTile(
+              leading: const Icon(Icons.close),
+              title: Text(tr('Cancel')),
+              onTap: () => Navigator.pop(c)),
+        ],
+      );
+    });
+  }
 
+  /// Artboards: every page is saved as its own design, under one name.
+  Future<void> pagesSheet() async {
+    await save();
+    final prefs = await Store.getInstance();
+    final keys = pageKeys(prefs);
     if (!mounted) return;
     sheet((c, setSheet) {
       return ListView(
         shrinkWrap: true,
         children: [
-          for (final key in keys)
+          for (final (i, key) in keys.indexed)
             ListTile(
                 leading: const Icon(Icons.crop_portrait),
-                title: Text('Page ${number(key)}'),
+                title: Text('Page ${i + 1}'),
                 selected: key == 'doc_$id',
                 onTap: () {
                   Navigator.pop(c);
-                  if (key != 'doc_$id') open(key);
+                  switchPage(key);
                 }),
           ListTile(
               leading: const Icon(Icons.add),
               title: Text(tr('New page')),
               onTap: () {
                 Navigator.pop(c);
-                add(false);
+                addPage(false);
               }),
           ListTile(
               leading: const Icon(Icons.copy),
               title: Text(tr('Duplicate this page')),
               onTap: () {
                 Navigator.pop(c);
-                add(true);
+                addPage(true);
               }),
+          if (keys.length > 1)
+            ListTile(
+                leading:
+                    const Icon(Icons.delete_outline, color: Colors.redAccent),
+                title: Text(both('Delete this page', 'এই পেজ ডিলিট করুন'),
+                    style: const TextStyle(color: Colors.redAccent)),
+                onTap: () {
+                  Navigator.pop(c);
+                  confirmDeletePage(keys.indexOf('doc_$id') + 1);
+                }),
         ],
       );
     });
+  }
+
+  /// One tab for each page, and + for a new one.
+  Widget pageTabs() {
+    Widget tab(Widget child, bool on, VoidCallback tap, {double? width}) =>
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Material(
+            color: on ? _orange : _panel,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: tap,
+              child: Container(
+                  width: width,
+                  alignment: Alignment.center,
+                  padding: width == null
+                      ? const EdgeInsets.symmetric(horizontal: 16)
+                      : null,
+                  child: child),
+            ),
+          ),
+        );
+
+    return Container(
+      height: 34,
+      margin: const EdgeInsets.only(top: 4, bottom: 6),
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        children: [
+          for (final (i, key) in pages.indexed)
+            tab(
+                Text('Page ${i + 1}',
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: key == 'doc_$id' ? FontWeight.bold : null,
+                        color: key == 'doc_$id'
+                            ? Colors.black87
+                            : Colors.white)),
+                key == 'doc_$id',
+                () => switchPage(key)),
+          tab(const Icon(Icons.add, size: 20), false, () => addPage(false),
+              width: 34),
+        ],
+      ),
+    );
   }
 
   /// Calligraphy pen: a flat nib held at 45 degrees, thin at both ends.
@@ -9903,6 +10039,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           right: false,
           child: Column(children: [
         if (!look.oneHand) styleBar(),
+        if (!look.oneHand && pages.isNotEmpty) pageTabs(),
         Expanded(
             child: LayoutBuilder(builder: (context, limits) {
         final size = limits.biggest;
@@ -10079,6 +10216,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
               child: selectionBar()),
         if (look.oneHand) styleBar(),
+        if (look.oneHand && pages.isNotEmpty) pageTabs(),
       ])),
       bottomNavigationBar: ColoredBox(
         color: _panel,
