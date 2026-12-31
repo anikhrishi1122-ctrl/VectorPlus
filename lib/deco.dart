@@ -1,4 +1,4 @@
-// DECO FILE V1
+// DECO FILE V2
 // Warp / perspective, fill patterns and ready colour palettes.
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -180,11 +180,13 @@ Paint patternPaint(Deco d) {
 
 /// Draws [content] into a picture, then bends that picture over a mesh.
 /// [box] is the shape, [area] is everything it paints.
+/// [sharp] is how many screen dots there are to one unit of the canvas.
 void paintWarped(Canvas canvas, Deco d, Rect box, Rect area,
-    void Function(Canvas) content) {
+    void Function(Canvas) content,
+    {double sharp = 1}) {
   if (box.width <= 0 || box.height <= 0) return content(canvas);
   final m = canvas.getTransform();
-  var k = math.sqrt(m[0] * m[0] + m[1] * m[1]);
+  var k = math.sqrt(m[0] * m[0] + m[1] * m[1]) * sharp;
   k = math.min(k, 3072 / area.longestSide).clamp(0.05, 8.0);
   final wide = math.max(1, (area.width * k).ceil());
   final high = math.max(1, (area.height * k).ceil());

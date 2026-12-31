@@ -1,4 +1,4 @@
-// EDITOR FILE V87
+// EDITOR FILE V88
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -10048,7 +10048,7 @@ class _EditorPainter extends CustomPainter {
         ArtPainter([
           for (final s in state.shapes)
             if (s.group == state.inside) s
-        ], -1, background: false)
+        ], -1, background: false, kept: state.kept)
             .paint(canvas, page);
       }
       canvas.restore();
@@ -10750,8 +10750,13 @@ class ArtPainter extends CustomPainter {
         s.fx.spread +
         (s.type == 'text' ? s.size * 0.2 : 2) +
         (s.isLine ? math.max(s.width, 2) * 5 * s.headSize : 0);
+    // on the editor's screen the picture needs the phone's fine dots, or it
+    // is stretched and looks blurred; an export already has its full size
     paintWarped(canvas, s.deco, s.box, s.box.inflate(pad),
-        (c) => drawContent(c, s));
+        (c) => drawContent(c, s),
+        sharp: kept == null
+            ? 1
+            : ui.PlatformDispatcher.instance.views.first.devicePixelRatio);
   }
 
   void drawContent(Canvas canvas, Shape s) {
