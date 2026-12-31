@@ -1,7 +1,7 @@
-// BIN FILE V2
+// BIN FILE V3
 // Recycle bin: deleted designs are kept for 30 days.
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Thumb; // ours is in main.dart
 import 'backup.dart';
 import 'editor.dart';
 import 'lang.dart';
