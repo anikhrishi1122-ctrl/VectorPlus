@@ -1,4 +1,4 @@
-// EDITOR FILE V84
+// EDITOR FILE V85
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
@@ -1341,6 +1341,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   @override
   void initState() {
     super.initState();
+    // leaving the app with a pop-up open must not lose what is set in it
+    _leaving = AppLifecycleListener(onInactive: saveIfChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => remindBackup());
     if (widget.doc != null) keepVersion('Opened');
     if (look.proof) {
@@ -1359,6 +1361,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
         hGuides = read(j[1]);
       });
     });
+  }
+
+  @override
+  void dispose() {
+    _leaving.dispose();
+    super.dispose();
+  }
+
+  late final AppLifecycleListener _leaving;
+  // what was last written, to know if anything is still unsaved
+  late List<Shape> _written = [...?widget.doc?.shapes];
+  // the page as it was before a preview that is not yet applied
+  List<Shape>? _beforePreview;
+
+  /// Writes the page if it differs from what was last written. A preview that
+  /// still waits for Apply is left out.
+  void saveIfChanged() {
+    final now = _beforePreview ?? shapes;
+    if (!listEquals(now, _written)) save(now);
   }
 
   Future<void> saveGuides() async {
@@ -1419,16 +1440,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   bool get clear => widget.doc?.clear ?? false;
 
-  String encodeDoc() => jsonEncode({
+  String encodeDoc([List<Shape>? list]) => jsonEncode({
         'w': widget.width,
         'h': widget.height,
         'time': DateTime.now().millisecondsSinceEpoch,
         if (clear) 't': true,
-        's': [for (final s in shapes) s.toJson()],
+        's': [for (final s in list ?? shapes) s.toJson()],
       });
 
-  Future<void> save() async {
-    final data = encodeDoc();
+  Future<void> save([List<Shape>? list]) async {
+    _written = [...list ?? shapes];
+    final data = encodeDoc(list);
     final prefs = await Store.getInstance();
     if (!await prefs.setString('doc_$id', data) && mounted) {
       message(both('Not saved! Free some phone storage',
@@ -3563,6 +3585,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     }
 
     setState(() => nodeMode = false);
+    _beforePreview = old;
     redo();
     var keepIt = false;
     await sheet((c, setSheet) => SingleChildScrollView(
@@ -3584,7 +3607,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
     open = false;
     if (!mounted) return;
     final shown = shapes;
-    final next = keepIt ? await make(old, ids) : null;
+    final List<Shape>? next;
+    try {
+      next = keepIt ? await make(old, ids) : null;
+    } finally {
+      _beforePreview = null;
+    }
     if (!mounted || !identical(shown, shapes)) return;
     setState(() {
       shapes = old;
@@ -3845,7 +3873,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         const SizedBox(height: 12),
       ]);
     });
-    if (mounted && !identical(shapes, old)) setState(() => commit(old));
+    if (mounted && !identical(shapes, old)) {
+      setState(() => commit(old));
+    } else if (mounted) {
+      saveIfChanged(); // set back to zero after the app was left
+    }
   }
 
   void lineToolSheet(String name) {
@@ -8167,6 +8199,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
     }
 
+    _beforePreview = old;
     preview();
     var apply = false;
     await sheet((c, setSheet) => ListView(
@@ -8185,7 +8218,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ],
         ));
     done = true;
-    final next = apply ? await draw() : null;
+    final List<Shape>? next;
+    try {
+      next = apply ? await draw() : null;
+    } finally {
+      _beforePreview = null;
+    }
     if (!mounted) return;
     setState(() {
       shapes = old; // the preview is not an undo step

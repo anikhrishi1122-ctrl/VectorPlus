@@ -1,5 +1,6 @@
-// VERSION 56
+// VERSION 57
 import 'dart:convert';
+import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:share_plus/share_plus.dart';
@@ -28,7 +29,7 @@ void _problem(Object error, StackTrace? stack) {
   final last = _lastProblem;
   if (last != null && now.difference(last).inSeconds < 30) return;
   _lastProblem = now;
-  final full = 'VectorPlus 56\n$error\n${stack ?? ''}';
+  final full = 'VectorPlus 57\n$error\n${stack ?? ''}';
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -137,6 +138,41 @@ Future<void> saveJson(BuildContext context, String text, String name) async {
     persist: false,
     action: SnackBarAction(label: both('Share', 'শেয়ার'), onPressed: share),
   ));
+}
+
+/// Design thoughts shown on Home, (English, Bangla).
+const _thoughts = [
+  ('Simple shapes are remembered longest.', 'সহজ আকৃতিই মানুষ বেশি দিন মনে রাখে।'),
+  ('Give your design room to breathe.', 'ডিজাইনকে একটু শ্বাস নেওয়ার জায়গা দিন।'),
+  ('Two good fonts beat five.', 'পাঁচটা ফন্টের চেয়ে দুটো ভালো ফন্টই যথেষ্ট।'),
+  ('Try it in black and white first.', 'আগে সাদা-কালোতে দেখে নিন।'),
+  ('A logo should read even when tiny.', 'ছোট করলেও লোগো যেন চেনা যায়।'),
+  ('Contrast makes words speak.', 'রঙের পার্থক্যই লেখাকে স্পষ্ট করে।'),
+  ('One idea is enough for one design.', 'এক ডিজাইনে একটাই ভাবনা যথেষ্ট।'),
+  ('Line things up and calm appears.', 'সবকিছু এক লাইনে সাজান, চোখ আরাম পাবে।'),
+  ('Your first sketch is only the start.', 'প্রথম খসড়া কেবল শুরু।'),
+  ('Remove one thing and look again.', 'একটা জিনিস সরিয়ে আবার দেখুন।'),
+  ('Big words for the big message.', 'আসল কথাটা বড় করে লিখুন।'),
+  ('Fewer colours, stronger mood.', 'রং যত কম, অনুভূতি তত গভীর।'),
+  ('A thumbnail has one second to win.', 'থাম্বনেইলের হাতে সময় মাত্র এক মুহূর্ত।'),
+  ('Look around, ideas are everywhere.', 'চারপাশে তাকান, আইডিয়া সবখানেই।'),
+  ('Practice a little, every day.', 'প্রতিদিন অল্প হলেও চর্চা করুন।'),
+  ('Let one part be the hero.', 'একটা অংশকে নায়ক হতে দিন।'),
+  ('Equal gaps make neat work.', 'সমান ফাঁকেই কাজ গোছানো দেখায়।'),
+  ('Step back and see the whole.', 'একটু দূর থেকে পুরোটা দেখুন।'),
+  ('Every expert once drew a crooked line.', 'সব দক্ষ শিল্পীই একদিন বাঁকা লাইন টেনেছিলেন।'),
+  ('Make today one shape better.', 'আজ অন্তত একটা আকৃতি আরও সুন্দর করুন।'),
+];
+
+/// Picked once each time the app starts.
+final int _thought = Random().nextInt(_thoughts.length);
+
+String _hello(int hour) {
+  if (hour >= 5 && hour < 12) return both('Good morning', 'সুপ্রভাত');
+  if (hour >= 12 && hour < 15) return both('Good afternoon', 'শুভ দুপুর');
+  if (hour >= 15 && hour < 18) return both('Good afternoon', 'শুভ বিকেল');
+  if (hour >= 18 && hour < 21) return both('Good evening', 'শুভ সন্ধ্যা');
+  return both('Working late?', 'রাত জেগে কাজ?');
 }
 
 class HomeScreen extends StatefulWidget {
@@ -591,6 +627,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
+        if (look.greeting) inset(greetingText()),
+        if (docs.isNotEmpty) inset(continueCard(docs.first)),
         inset(FilledButton.icon(
           style: FilledButton.styleFrom(
             backgroundColor: look.accent,
@@ -674,6 +712,66 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
   }
+
+  Widget greetingText() => Padding(
+        padding: const EdgeInsets.only(left: 4, right: 4, bottom: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_hello(DateTime.now().hour),
+                style:
+                    const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(both(_thoughts[_thought].$1, _thoughts[_thought].$2),
+                style: const TextStyle(fontSize: 13, color: Colors.white54)),
+          ],
+        ),
+      );
+
+  /// A small card that opens the design saved last.
+  Widget continueCard(Doc d) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Material(
+          color: look.panel,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+              side: const BorderSide(color: Colors.white12),
+              borderRadius: BorderRadius.circular(16)),
+          child: InkWell(
+            onTap: () => openCanvas(d.w, d.h, d),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(children: [
+                SizedBox(
+                  width: 56,
+                  height: 48,
+                  child: FittedBox(
+                    child: SizedBox(
+                        width: d.w, height: d.h, child: Thumb(d.shapes)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(both('Continue project', 'আগের কাজ চালিয়ে যান'),
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 2),
+                      Text(docLabel(d),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 12, color: Colors.white54)),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: look.accent),
+              ]),
+            ),
+          ),
+        ),
+      );
 
   Widget heading(String text) => Padding(
         padding: const EdgeInsets.only(left: 4, top: 22, bottom: 10),
@@ -1267,6 +1365,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
             colourDots(),
+            toggle(
+                Icons.waving_hand_outlined,
+                both('Greeting on Home', 'হোমে সম্ভাষণ'),
+                look.greeting,
+                (v) => keep(() => look.greeting = v)),
             picker(Icons.translate, both('Language', 'ভাষা / Language'),
                 const [(false, 'English'), (true, 'বাংলা')], look.bangla,
                 (v) => keep(() => look.bangla = v)),

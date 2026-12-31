@@ -1,4 +1,4 @@
-// VERSION 39
+// VERSION 40
 // The app's look and the person's own settings.
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -75,6 +75,7 @@ class Look {
   bool proof = false; // the editor shows print (CMYK) colours
   bool lab = true; // tools being tried out
   bool oneHand = false; // editor buttons sit near the thumb
+  bool greeting = true; // a hello and a design thought on Home
   List<String> quick = ['opacity', 'eye', 'lock']; // top bar buttons
 
   Color get accent => Color(accentValue);
@@ -97,6 +98,7 @@ class Look {
         'lab': lab,
         'oneHand': oneHand,
         'outside': outside,
+        'greeting': greeting,
         'quick': quick,
       });
 
@@ -122,6 +124,7 @@ class Look {
       lab = j['lab'] != false;
       oneHand = j['oneHand'] == true;
       outside = j['outside'] == true;
+      greeting = j['greeting'] != false;
       final q = j['quick'];
       if (q is List && q.length == 3) quick = [for (final v in q) '$v'];
     } catch (_) {
