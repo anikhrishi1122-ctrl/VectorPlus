@@ -4773,10 +4773,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final scroll = ScrollController();
     // on a shape the photo tools sit with the shape tools; text keeps them
     final words = items.any((e) => e.$2 == 'Edit text');
-    int groupOfTool(String label) => !words &&
-            const ['Photo fill', 'Adjust photo', 'No photo'].contains(label)
-        ? 1
-        : editGroup(label);
+    int groupOfTool(String label) {
+      // text has no Shape or Path tab of its own
+      if (words && label == 'Size') return 0;
+      if (words && label == 'Offset Path') return 3;
+      if (!words &&
+          const ['Photo fill', 'Adjust photo', 'No photo'].contains(label)) {
+        return 1;
+      }
+      return editGroup(label);
+    }
+
     final groups = [
       for (var g = 0; g < 5; g++)
         if (items.any((e) => groupOfTool(e.$2) == g)) g
