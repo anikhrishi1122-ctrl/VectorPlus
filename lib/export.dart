@@ -1,4 +1,4 @@
-// EXPORT FILE V29
+// EXPORT FILE V30
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -322,6 +322,9 @@ class _ExportPanelState extends State<ExportPanel> {
           ], clear: x.clear),
       whole
     ];
+    for (final page in found) {
+      await openPhotos(page.shapes);
+    }
     return found..sort((a, b) => number(a).compareTo(number(b)));
   }
 

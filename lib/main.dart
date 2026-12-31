@@ -1,4 +1,4 @@
-// VERSION 54
+// VERSION 55
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -28,7 +28,7 @@ void _problem(Object error, StackTrace? stack) {
   final last = _lastProblem;
   if (last != null && now.difference(last).inSeconds < 30) return;
   _lastProblem = now;
-  final full = 'VectorPlus 54\n$error\n${stack ?? ''}';
+  final full = 'VectorPlus 55\n$error\n${stack ?? ''}';
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -202,7 +202,16 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  bool _opening = false; // a second tap must not open it twice
+
   Future<void> openCanvas(double w, double h, [Doc? doc]) async {
+    if (doc != null) {
+      if (_opening) return;
+      _opening = true;
+      await openPhotos(doc.shapes);
+      _opening = false;
+      if (!mounted) return;
+    }
     final next = await Navigator.push<Object?>(context,
         MaterialPageRoute(builder: (_) => CanvasScreen(w, h, doc: doc)));
     // another artboard was picked: open it
@@ -417,6 +426,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> showMenuFor(Doc d) async {
+    await openPhotos(d.shapes); // the menu shows and exports them
+    if (!mounted) return;
     const items = [
       ('Export PNG', Icons.image_outlined),
       ('Export SVG', Icons.polyline_outlined),
@@ -739,7 +750,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: SizedBox(
                     width: w,
                     height: h,
-                    child: CustomPaint(painter: ArtPainter(shapes, -1)),
+                    child: Thumb(shapes),
                   ),
                 ),
               ),
@@ -794,27 +805,57 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Text(docs.isEmpty
                       ? tr('No saved documents yet')
                       : both('Nothing found', 'কিছু পাওয়া যায়নি')))
-              : GridView.count(
-                  crossAxisCount: look.columns,
+              : GridView.builder(
+                  // only the cards near the screen are built
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: look.columns,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: tileShape),
                   padding: const EdgeInsets.all(16),
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: tileShape,
-                  children: [
-                    for (final d in shown)
-                      tile(
-                          docLabel(d),
-                          d.w,
-                          d.h,
-                          d.shapes,
-                          () => openCanvas(d.w, d.h, d),
-                          () => showMenuFor(d)),
-                  ],
+                  itemCount: shown.length,
+                  itemBuilder: (_, i) {
+                    final d = shown[i];
+                    return tile(docLabel(d), d.w, d.h, d.shapes,
+                        () => openCanvas(d.w, d.h, d), () => showMenuFor(d));
+                  },
                 ),
         ),
       ],
     );
   }
+}
+
+/// A small drawing of a design; its photos appear once they are opened.
+class Thumb extends StatefulWidget {
+  const Thumb(this.shapes, {super.key});
+  final List<Shape> shapes;
+
+  @override
+  State<Thumb> createState() => _ThumbState();
+}
+
+class _ThumbState extends State<Thumb> {
+  @override
+  void initState() {
+    super.initState();
+    openThem();
+  }
+
+  @override
+  void didUpdateWidget(Thumb old) {
+    super.didUpdateWidget(old);
+    if (old.shapes != widget.shapes) openThem();
+  }
+
+  Future<void> openThem() async {
+    await openPhotos(widget.shapes);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: ArtPainter(widget.shapes, -1));
 }
 
 Future<void> showGuide(BuildContext context) => showDialog<void>(

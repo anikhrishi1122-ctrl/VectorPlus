@@ -1,4 +1,4 @@
-// EDITOR FILE V83
+// EDITOR FILE V84
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -83,9 +83,13 @@ List<Offset> _corners(Rect r) =>
 
 /// A photo placed on the page.
 class Picture {
-  Picture._(this.data, this.image);
+  Picture._(this.data);
   final String data; // the photo file as text (base64), used for saving
-  final ui.Image? image;
+
+  /// Null until [open] has finished, or when the photo is broken.
+  ui.Image? get image => _image;
+  ui.Image? _image;
+  Future<void>? _opening;
 
   static final _cache = <String, Picture>{};
 
@@ -94,17 +98,33 @@ class Picture {
   static void keepOnly(Set<String> used) =>
       _cache.removeWhere((data, _) => !used.contains(data));
 
+  /// The photo without opening it: enough to keep and to save it.
+  static Picture later(String data) => _cache[data] ??= Picture._(data);
+
   static Future<Picture> load(String data) async {
-    final old = _cache[data];
-    if (old != null) return old;
-    ui.Image? image;
+    final picture = later(data);
+    await picture.open();
+    return picture;
+  }
+
+  /// Turns the text into a picture that can be drawn, once.
+  Future<void> open() => _opening ??= _decode();
+
+  Future<void> _decode() async {
     try {
       final codec = await ui.instantiateImageCodec(base64Decode(data));
-      image = (await codec.getNextFrame()).image;
+      _image = (await codec.getNextFrame()).image;
     } catch (_) {
-      image = null; // broken photo: show an empty box
+      _image = null; // broken photo: show an empty box
     }
-    return _cache[data] = Picture._(data, image);
+  }
+}
+
+/// Opens every photo in [shapes]. Do this before editing or exporting them.
+Future<void> openPhotos(List<Shape> shapes) async {
+  for (final s in shapes) {
+    await s.picture?.open();
+    await openPhotos(s.kids);
   }
 }
 
@@ -1126,7 +1146,9 @@ Future<List<Doc>> loadDocs() async {
   var bad = 0;
   for (final key in prefs.getKeys().where((k) => k.startsWith('doc_'))) {
     try {
-      docs.add(await readDoc(key.substring(4), prefs.getString(key)!));
+      // photos are opened later, only where they are seen
+      docs.add(await readDoc(key.substring(4), prefs.getString(key)!,
+          photos: false));
     } catch (_) {
       // one damaged design must not hide the others; it stays stored
       bad++;
@@ -1146,13 +1168,16 @@ Iterable<String> picturesIn(List<Shape> shapes) sync* {
   }
 }
 
-Future<Doc> readDoc(String id, String text) async {
+Future<Doc> readDoc(String id, String text, {bool photos = true}) async {
   final j = jsonDecode(text);
   final pictures = <String, Picture>{};
   Future<void> decode(List list) async {
     for (final s in list) {
       final data = s['img'] as String?;
-      if (data != null) pictures[data] = await Picture.load(data);
+      if (data != null) {
+        pictures[data] =
+            photos ? await Picture.load(data) : Picture.later(data);
+      }
       await decode(s['ch'] ?? []);
     }
   }
