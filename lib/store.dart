@@ -1,4 +1,4 @@
-// STORE FILE V3
+// STORE FILE V4
 // Keeps everything the app saves, one file for each item.
 // Older versions kept it all in the phone's settings; that is copied once
 // and the old copy is left there untouched.
@@ -17,7 +17,10 @@ class Store {
   final Map<String, String> _all;
   // saved in a file, but not read when the app started
   final _onDisk = <String>{};
-  static bool _onDemand(String key) => key.startsWith('ver_');
+  static bool _onDemand(String key) =>
+      key.startsWith('ver_') ||
+      key.startsWith('bin_') ||
+      key.startsWith('binv_');
   Future<void> _queue = Future.value();
   // items with a write already waiting: that write takes the newest value
   final _waiting = <String, Future<bool>>{};

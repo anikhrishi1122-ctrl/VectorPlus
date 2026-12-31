@@ -1,4 +1,4 @@
-// VERSION 61
+// VERSION 62
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -10,6 +10,7 @@ import 'store.dart';
 import 'svg.dart';
 import 'vecread.dart' show looksLikeVector;
 import 'backup.dart';
+import 'bin.dart';
 import 'brand.dart';
 import 'editor.dart';
 import 'export.dart';
@@ -29,7 +30,7 @@ void _problem(Object error, StackTrace? stack) {
   final last = _lastProblem;
   if (last != null && now.difference(last).inSeconds < 30) return;
   _lastProblem = now;
-  final full = 'VectorPlus 61\n$error\n${stack ?? ''}';
+  final full = 'VectorPlus 62\n$error\n${stack ?? ''}';
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -187,6 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? group; // which kind of template is shown, null = all
   List<Doc> docs = [];
   List<Mine> mine = [];
+  int binned = 0; // designs in the recycle bin
   Map<String, String> names = {}; // design id -> the name the person gave
   String search = '';
   bool selecting = false; // picking designs to delete together
@@ -227,6 +229,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> refresh() async {
+    await purgeBin();
     final list = await loadDocs();
     // photos that no design uses any more are let go
     Picture.keepOnly({for (final d in list) ...picturesIn(d.shapes)});
@@ -236,6 +239,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         docs = list;
         mine = own;
+        binned = binMarks(prefs).length;
         names = {
           for (final k in prefs.getKeys())
             if (k.startsWith('name_')) k.substring(5): prefs.getString(k)!
@@ -934,6 +938,27 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     return Column(
       children: [
+        if (binned > 0 && !selecting)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Card(
+              margin: EdgeInsets.zero,
+              color: look.panel,
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                dense: true,
+                leading: Icon(Icons.delete_outline, color: look.accent),
+                title: Text(both('Recycle bin', 'রিসাইকেল বিন')),
+                subtitle: Text(both('$binned designs', '$binnedটি ডিজাইন')),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  await Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const BinScreen()));
+                  refresh();
+                },
+              ),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           // while picking, the two buttons give way to the selection bar

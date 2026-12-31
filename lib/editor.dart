@@ -1,4 +1,4 @@
-// EDITOR FILE V89
+// EDITOR FILE V90
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -17,6 +17,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'store.dart';
 import 'backup.dart';
+import 'bin.dart';
 import 'export.dart';
 import 'extras.dart';
 import 'paint.dart';
@@ -1194,13 +1195,8 @@ Future<Doc> readDoc(String id, String text, {bool photos = true}) async {
   );
 }
 
-Future<void> deleteDoc(String id) async {
-  final prefs = await Store.getInstance();
-  await prefs.remove('doc_$id');
-  await prefs.remove('ver_$id');
-  await prefs.remove('name_$id');
-  await prefs.remove('guides_$id');
-}
+/// Deleted designs go to the recycle bin (see bin.dart).
+Future<bool> deleteDoc(String id) => moveToBin(id);
 
 const _shapeTools = {
   'rect': (Icons.crop_square, 'Box'),
@@ -3458,12 +3454,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
       _switching = false;
       return;
     }
+    await save(); // the bin gets the newest drawing
     _deleted = true;
     await _versionQueue; // a copy being written must not come back
-    // the first page's name is also the name of the other pages
-    final name = id == projectOf(id) ? prefs.getString('name_$id') : null;
-    await deleteDoc(id);
-    if (name != null) await prefs.setString('name_$id', name);
+    if (!await deleteDoc(id)) {
+      _deleted = false;
+      _switching = false;
+      message(both('Not deleted! Free some phone storage',
+          'ডিলিট হয়নি! ফোনের জায়গা খালি করুন'));
+      return;
+    }
     // the page before it, or the next one when the first was deleted
     await openPage(keys[at > 0 ? at - 1 : 1]);
   }
@@ -3474,8 +3474,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shrinkWrap: true,
         children: [
           ListTile(
-              title: Text(both('Delete page $number? This cannot be undone.',
-                  'পেজ $number মুছবেন? আর ফেরত আনা যাবে না।'))),
+              title: Text(both('Delete page $number? It stays in the recycle bin for 30 days.',
+                  'পেজ $number মুছবেন? ৩০ দিন রিসাইকেল বিনে থাকবে।'))),
           ListTile(
               leading:
                   const Icon(Icons.delete_outline, color: Colors.redAccent),
