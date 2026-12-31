@@ -1,4 +1,4 @@
-// EDITOR FILE V85
+// EDITOR FILE V86
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -1258,6 +1258,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   String tool = 'select';
   String shapeTool = 'rect';
   int sides = 6, tips = 5;
+  double starInner = 0.45; // how far in a star's notches go
   bool grid = look.grid, mirror = false;
   double get cell => widget.width / 20;
   Offset onGrid(Offset p) => Offset(
@@ -2991,7 +2992,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
           [r.topCenter, r.bottomRight, r.bottomLeft]
         ),
       'polygon' => ('poly', ring(r, sides)),
-      'star' => ('poly', ring(r, tips * 2, 0.45)),
+      'star' => ('poly', ring(r, tips * 2, starInner)),
       'arrow' => ('poly', arrow(from, to)),
       'brush' => ('pencil', [from, to]),
       _ => (tool, [from, to]),
@@ -6299,8 +6300,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   child: tool == 'polygon'
                       ? _slider('${tr('Sides')} $sides', sides.toDouble(), 3,
                           12, (v) => update(() => sides = v.round()))
-                      : _slider('${tr('Points')} $tips', tips.toDouble(), 3,
-                          20, (v) => update(() => tips = v.round())),
+                      : Column(mainAxisSize: MainAxisSize.min, children: [
+                          _slider('${tr('Points')} $tips', tips.toDouble(), 3,
+                              20, (v) => update(() => tips = v.round())),
+                          _slider(
+                              '${both('Depth', 'গভীরতা')} ${((1 - starInner) * 100).round()}%',
+                              1 - starInner,
+                              0.1,
+                              0.85,
+                              (v) => update(() => starInner = 1 - v)),
+                        ]),
                 ),
                 const SizedBox(height: 12),
                 SizedBox(
@@ -6320,10 +6329,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void repeatSheet() {
     if (picked.isEmpty) return;
     var count = 6, way = 0;
+    var gap = 20.0;
     final group = newGroup();
     previewSheet(
       keepPicked: true,
-      make: (old, ids) => repeated(old, ids, count, way, group),
+      make: (old, ids) => repeated(old, ids, count, way, group, gap),
       controls: (redo, refresh) => [
         _slider('Total $count', count.toDouble(), 2, 24, (v) {
           count = v.round();
@@ -6339,13 +6349,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   redo();
                 }),
         ]),
+        // a circle is spaced by its count; rows and columns by this
+        if (way != 0)
+          _slider('${both('Gap', 'ফাঁক')} ${gap.round()}', gap, 0, 200, (v) {
+            gap = v.roundToDouble();
+            redo();
+          }),
       ],
     );
   }
 
   /// way: 0 = around the page centre, 1 = to the right, 2 = downwards
   List<Shape> repeated(
-      List<Shape> old, List<int> ids, int count, int way, int group) {
+      List<Shape> old, List<int> ids, int count, int way, int group,
+      double gap) {
     final chosen = [for (final i in ids) old[i]];
     final r = chosen.map((s) => s.visual).reduce((a, b) => a.expandToInclude(b));
     final centre = Offset(widget.width / 2, widget.height / 2);
@@ -6356,8 +6373,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           (way == 0
                   ? x.spin(centre, k * 2 * math.pi / count)
                   : x.shift(way == 1
-                      ? Offset((r.width + 20) * k, 0)
-                      : Offset(0, (r.height + 20) * k)))
+                      ? Offset((r.width + gap) * k, 0)
+                      : Offset(0, (r.height + gap) * k)))
               .copy(group: x.group == 0 ? 0 : x.group + group * k)
     ];
   }
@@ -7003,6 +7020,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
+          // grows around its middle; outline, spacing and effects grow along
+          _slider(
+              '${both('Size', 'মাপ')} ${s.size.round()}',
+              s.size,
+              8,
+              math.max(s.size, math.max(widget.width, widget.height) / 2),
+              (v) {
+            final k = v / s.size;
+            apply((x) => x.locked ? x : x.stretch(x.box.center, k, k));
+          }),
+          const SizedBox(height: 8),
           SegmentedButton<int>(
             showSelectedIcon: false,
             segments: const [
@@ -7230,6 +7258,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     max: max,
                     value: value.clamp(0, max).toDouble(),
                     onChanged: onChanged)),
+            SizedBox(
+                width: 40,
+                child: Text(
+                    max == 1
+                        ? '${(value * 100).round()}%'
+                        : max == 360
+                            ? '${value.round()}°'
+                            : '${value.round()}',
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(fontSize: 12))),
           ]);
 
       return ListView(
@@ -7300,6 +7338,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     max: 80,
                     value: s.outline.clamp(0, 80).toDouble(),
                     onChanged: (v) => apply((x) => x.copy(outline: v)))),
+            SizedBox(
+                width: 40,
+                child: Text('${s.outline.round()}',
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(fontSize: 12))),
           ]),
           Wrap(
             spacing: 10,
@@ -7339,6 +7382,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Move: place on the page, one direction only, nudge, order and turn.
   void moveSheet() {
+    // the page as it was when the turn slider was first touched
+    List<Shape>? turnFrom;
+    var turnAbout = Offset.zero;
+    var turnStart = 0.0;
+    void endTurn() {
+      final from = turnFrom;
+      turnFrom = null;
+      if (from != null && mounted) setState(() => commit(from));
+    }
+
     sheet((c, setSheet) {
       void run(VoidCallback f) {
         f();
@@ -7447,6 +7500,34 @@ class _CanvasScreenState extends State<CanvasScreen> {
           Text(both('Pick 3 or more items for equal gaps', 'সমান ফাঁকের জন্য ৩টি বা বেশি জিনিস বাছুন')),
       ]);
 
+      final angle = picked.isEmpty
+          ? 0.0
+          : (shapes[picked.first].angle * 180 / math.pi) % 360;
+      void turnTo(double degrees) {
+        if (picked.isEmpty) return;
+        if (turnFrom == null) {
+          turnFrom = shapes;
+          turnAbout = frame.$1.center;
+          turnStart = shapes[picked.first].angle;
+        }
+        // holds at the upright places
+        final near = (degrees / 90).round() * 90.0;
+        final to = (degrees - near).abs() < 3 ? near : degrees.roundToDouble();
+        final by = to * math.pi / 180 - turnStart;
+        final from = turnFrom!;
+        setState(() {
+          final next = [...from];
+          for (final i in picked) {
+            if (!from[i].locked) next[i] = from[i].spin(turnAbout, by);
+          }
+          shapes = next;
+        });
+        setSheet(() {});
+      }
+
+      final turner = _slider('${both('Turn', 'ঘোরান')} ${angle.round()}°',
+          angle, 0, 360, turnTo, onEnd: (_) => endTurn());
+
       final arrange = Wrap(alignment: WrapAlignment.center, children: [
         button(Icons.flip_to_front, 'To front', () => order(2)),
         button(Icons.arrow_upward, 'Forward', () => order(1)),
@@ -7479,9 +7560,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ]),
           const SizedBox(height: 4),
           [anchors, oneAxis, arrange][moveTab],
+          if (moveTab == 2) turner,
         ],
       );
-    });
+    }).then((_) => endTurn());
   }
 
   /// Holding a layer: change its name or delete it.
@@ -7872,7 +7954,37 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ])
           (Icons.filter_vintage, label,
               () => setState(() => spokes = count), spokes == count),
+        (Icons.tune, both('Choose', 'নিজে ঠিক করুন'), radialSheet,
+            spokes != 0 && spokes != 6 && spokes != 8),
       ], back: topMenu);
+
+  /// Any number of copies around the middle.
+  void radialSheet() {
+    sheet((c, setSheet) {
+      final now = spokes == 0 ? 6 : spokes;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _slider(
+              spokes == 0
+                  ? both('Off', 'বন্ধ')
+                  : '${both('Copies', 'কপি')} $spokes',
+              now.toDouble(),
+              2,
+              24, (v) {
+            setState(() => spokes = v.round());
+            setSheet(() {});
+          }),
+          TextButton(
+              onPressed: () {
+                setState(() => spokes = 0);
+                setSheet(() {});
+              },
+              child: Text(both('Turn off', 'বন্ধ করুন'))),
+        ]),
+      );
+    });
+  }
 
   void toggleMarks() {
     changeLook(() => look.marks = !look.marks);

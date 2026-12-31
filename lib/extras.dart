@@ -1,4 +1,4 @@
-// EXTRAS FILE V3: curved text, photo filters, background remove, ruler
+// EXTRAS FILE V4: curved text, photo filters, background remove, ruler
 import 'look.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -350,12 +350,15 @@ class _CutScreenState extends State<CutScreen> {
               ),
             ),
             Text(both('Tap the background that is left', 'বাকি থাকা ব্যাকগ্রাউন্ডে ট্যাপ করুন')),
-            Slider(
-              min: 5,
-              max: 100,
-              value: tolerance,
-              onChanged: (v) => setState(() => tolerance = v),
-              onChangeEnd: (_) => run(),
+            _named(
+              '${both('Strength', 'কতটা মুছবে')} ${tolerance.round()}',
+              Slider(
+                min: 5,
+                max: 100,
+                value: tolerance,
+                onChanged: (v) => setState(() => tolerance = v),
+                onChangeEnd: (_) => run(),
+              ),
             ),
           ],
         ),
@@ -443,14 +446,29 @@ void paintRuler(Canvas canvas, Size size, double zoom, Offset pan, Rect? pick) {
 // ---------- eraser ----------
 
 class _Stroke {
-  _Stroke(this.restore, this.width, Offset at)
+  _Stroke(this.restore, this.width, this.soft, Offset at)
     : path = Path()
         ..moveTo(at.dx, at.dy)
         ..lineTo(at.dx + 0.1, at.dy);
   final bool restore;
   final double width;
+  final double soft; // 0 = sharp edge, 1 = very soft
   final Path path;
 }
+
+/// A slider with its name and value in front.
+Widget _named(String label, Widget slider) => Padding(
+  padding: const EdgeInsets.only(left: 16),
+  child: Row(
+    children: [
+      SizedBox(
+        width: 100,
+        child: Text(label, style: const TextStyle(fontSize: 12)),
+      ),
+      Expanded(child: slider),
+    ],
+  ),
+);
 
 void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes,
     [ui.Image? source]) {
@@ -473,11 +491,18 @@ void _paintErased(Canvas canvas, ui.Image image, List<_Stroke> strokes,
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = s.width;
+      ..strokeWidth = s.width * (1 - s.soft * 0.5);
+    if (s.soft > 0) {
+      paint.maskFilter = MaskFilter.blur(
+        BlurStyle.normal,
+        s.width * s.soft * 0.2,
+      );
+    }
     if (s.restore) {
       paint.shader = original;
     } else {
-      paint.blendMode = BlendMode.clear;
+      // takes away as much as the soft edge covers
+      paint.blendMode = BlendMode.dstOut;
     }
     canvas.drawPath(s.path, paint);
   }
@@ -501,6 +526,7 @@ class _EraseScreenState extends State<EraseScreen> {
   bool move = false; // zoom and move instead of erasing
   final view = TransformationController();
   double brush = 30; // on screen
+  double soft = 0;
 
   Future<void> finish() async {
     final recorder = ui.PictureRecorder();
@@ -561,6 +587,7 @@ class _EraseScreenState extends State<EraseScreen> {
                                       brush *
                                           k /
                                           view.value.getMaxScaleOnAxis(),
+                                      soft,
                                       e.localPosition * k,
                                     ),
                                   ),
@@ -594,11 +621,18 @@ class _EraseScreenState extends State<EraseScreen> {
               selected: {restore},
               onSelectionChanged: (v) => setState(() => restore = v.first),
             ),
-            Slider(
-              min: 5,
-              max: 100,
-              value: brush,
-              onChanged: (v) => setState(() => brush = v),
+            _named(
+              '${both('Brush size', 'ব্রাশের মাপ')} ${brush.round()}',
+              Slider(
+                min: 5,
+                max: 100,
+                value: brush,
+                onChanged: (v) => setState(() => brush = v),
+              ),
+            ),
+            _named(
+              '${both('Softness', 'নরম কিনারা')} ${(soft * 100).round()}%',
+              Slider(value: soft, onChanged: (v) => setState(() => soft = v)),
             ),
           ],
         ),

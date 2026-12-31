@@ -1,4 +1,4 @@
-// STUDIO FILE V1
+// STUDIO FILE V2
 // Small preview, logo mockup and free distort.
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -153,11 +153,19 @@ class _MockupScreenState extends State<MockupScreen> {
                     child: CircleAvatar(radius: 15, backgroundColor: c)),
               ),
           ]),
-          Slider(
-              min: 0.4,
-              max: 1.4,
-              value: size,
-              onChanged: (v) => setState(() => size = v)),
+          Row(children: [
+            SizedBox(
+                width: 110,
+                child: Text(
+                    '${both('Logo size', 'লোগোর মাপ')} ${(size * 100).round()}%',
+                    style: const TextStyle(fontSize: 12))),
+            Expanded(
+                child: Slider(
+                    min: 0.4,
+                    max: 1.4,
+                    value: size,
+                    onChanged: (v) => setState(() => size = v))),
+          ]),
           FilledButton.icon(
               onPressed: logo == null ? null : share,
               icon: const Icon(Icons.ios_share),

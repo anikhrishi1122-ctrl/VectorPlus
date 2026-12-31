@@ -1,4 +1,4 @@
-// VERSION 58
+// VERSION 59
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -29,7 +29,7 @@ void _problem(Object error, StackTrace? stack) {
   final last = _lastProblem;
   if (last != null && now.difference(last).inSeconds < 30) return;
   _lastProblem = now;
-  final full = 'VectorPlus 58\n$error\n${stack ?? ''}';
+  final full = 'VectorPlus 59\n$error\n${stack ?? ''}';
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
