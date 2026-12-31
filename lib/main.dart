@@ -1,4 +1,4 @@
-// VERSION 57
+// VERSION 58
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -29,7 +29,7 @@ void _problem(Object error, StackTrace? stack) {
   final last = _lastProblem;
   if (last != null && now.difference(last).inSeconds < 30) return;
   _lastProblem = now;
-  final full = 'VectorPlus 57\n$error\n${stack ?? ''}';
+  final full = 'VectorPlus 58\n$error\n${stack ?? ''}';
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -189,6 +189,8 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Mine> mine = [];
   Map<String, String> names = {}; // design id -> the name the person gave
   String search = '';
+  bool selecting = false; // picking designs to delete together
+  final selected = <String>{}; // their ids
 
   @override
   void initState() {
@@ -586,8 +588,58 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void stopSelecting() => setState(() {
+        selecting = false;
+        selected.clear();
+      });
+
+  void toggleSelected(Doc d) => setState(() {
+        if (!selected.remove(d.id)) selected.add(d.id);
+      });
+
+  /// Deletes the chosen designs, after asking once.
+  Future<void> deleteSelected(List<Doc> chosen) async {
+    final count = chosen.length;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(both('Delete $count design(s)?',
+            '${count}টি ডিজাইন মুছে ফেলবেন?')),
+        content: Text(both('They cannot be brought back.',
+            'মুছলে আর ফিরিয়ে আনা যাবে না।')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(tr('Cancel'))),
+          TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(tr('Delete'),
+                  style: const TextStyle(color: Colors.redAccent))),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    for (final d in chosen) {
+      await deleteDoc(d.id);
+    }
+    if (!mounted) return;
+    stopSelecting();
+    await refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
+    // the Back button first leaves the selection, not the app
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) stopSelecting();
+      },
+      child: screen(),
+    );
+  }
+
+  Widget screen() {
     return Scaffold(
       appBar: AppBar(
         title: const Row(mainAxisSize: MainAxisSize.min, children: [
@@ -609,7 +661,11 @@ class _HomeScreenState extends State<HomeScreen> {
       body: tab == 0 ? home() : documents(),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
+        onDestinationSelected: (i) => setState(() {
+          tab = i;
+          selecting = false;
+          selected.clear();
+        }),
         destinations: [
           NavigationDestination(
               icon: const Icon(Icons.home), label: tr('Home')),
@@ -871,18 +927,77 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final d in docs)
         if (docLabel(d).toLowerCase().contains(wanted)) d
     ];
+    // only what is on the screen is deleted, not what a search has hidden
+    final chosen = [
+      for (final d in shown)
+        if (selected.contains(d.id)) d
+    ];
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: importProject,
-              icon: const Icon(Icons.file_open_outlined),
-              label: Text(tr('Import project')),
-            ),
-          ),
+          // while picking, the two buttons give way to the selection bar
+          child: selecting
+              ? Row(children: [
+                    IconButton(
+                        icon: const Icon(Icons.close),
+                        tooltip: tr('Cancel'),
+                        onPressed: stopSelecting),
+                    Expanded(
+                      child: Text(both('${chosen.length} selected',
+                          '${chosen.length}টি সিলেক্ট')),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        if (chosen.length == shown.length) {
+                          selected.clear();
+                        } else {
+                          selected.addAll([for (final d in shown) d.id]);
+                        }
+                      }),
+                      child: Text(both('All', 'সব')),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                          foregroundColor: Colors.redAccent),
+                      onPressed: chosen.isEmpty
+                          ? null
+                          : () => deleteSelected(chosen),
+                      icon: const Icon(Icons.delete_outline),
+                      label: Text(tr('Delete')),
+                    ),
+                  ])
+              : Row(children: [
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: look.accent,
+                        foregroundColor: Colors.black,
+                      ),
+                      onPressed: importProject,
+                      icon: const Icon(Icons.file_open_outlined),
+                      label: Text(tr('Import project'),
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                  if (docs.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: look.accent,
+                          side: BorderSide(color: look.accent),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => setState(() => selecting = true),
+                        icon: const Icon(Icons.checklist),
+                        label: Text(tr('Select'),
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                  ],
+                ]),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -918,8 +1033,36 @@ class _HomeScreenState extends State<HomeScreen> {
                   itemCount: shown.length,
                   itemBuilder: (_, i) {
                     final d = shown[i];
-                    return tile(docLabel(d), d.w, d.h, d.shapes,
-                        () => openCanvas(d.w, d.h, d), () => showMenuFor(d));
+                    if (!selecting) {
+                      return tile(docLabel(d), d.w, d.h, d.shapes,
+                          () => openCanvas(d.w, d.h, d), () => showMenuFor(d));
+                    }
+                    final on = selected.contains(d.id);
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        tile(docLabel(d), d.w, d.h, d.shapes,
+                            () => toggleSelected(d)),
+                        // the ring and the tick let taps through to the card
+                        IgnorePointer(
+                          child: Container(
+                            alignment: Alignment.topRight,
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: on
+                                  ? Border.all(color: look.accent, width: 3)
+                                  : null,
+                            ),
+                            child: Icon(
+                                on
+                                    ? Icons.check_circle
+                                    : Icons.radio_button_unchecked,
+                                color: on ? look.accent : Colors.grey),
+                          ),
+                        ),
+                      ],
+                    );
                   },
                 ),
         ),
