@@ -3691,6 +3691,22 @@ class _CanvasScreenState extends State<CanvasScreen> {
         if (behind) {
           return [
             for (var i = 0; i < old.length; i++) ...[
+              // canEdit leaves text out, so text has its own copy
+              if (ids.contains(i) &&
+                  old[i].type == 'text' &&
+                  !old[i].locked)
+                old[i].copy(
+                    color: colour,
+                    stroke: colour,
+                    noGradient: true,
+                    noPicture: true,
+                    group: 0,
+                    outline: old[i].outline +
+                        old[i].fx.ringWidth +
+                        math.max(5.0, far),
+                    // the letter room stays, the other looks do not
+                    fx: TextFx(kern: old[i].fx.kern),
+                    deco: old[i].deco.copy(pattern: 0)),
               if (ids.contains(i) && canEdit(old[i]))
                 old[i].copy(
                     color: colour,
@@ -4755,9 +4771,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void menu(String title, List<(IconData, String, VoidCallback, bool)> items,
       {bool grouped = false, VoidCallback? back}) {
     final scroll = ScrollController();
+    // on a shape the photo tools sit with the shape tools; text keeps them
+    final words = items.any((e) => e.$2 == 'Edit text');
+    int groupOfTool(String label) => !words &&
+            const ['Photo fill', 'Adjust photo', 'No photo'].contains(label)
+        ? 1
+        : editGroup(label);
     final groups = [
       for (var g = 0; g < 5; g++)
-        if (items.any((e) => editGroup(e.$2) == g)) g
+        if (items.any((e) => groupOfTool(e.$2) == g)) g
     ];
     String section(int g) => switch (g) {
           0 => items.any((e) => e.$2 == 'Edit text' || e.$2 == 'On path')
@@ -4771,7 +4793,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     sheet((c, setSheet) {
       final tab = !grouped || groups.contains(editTab) ? editTab : groups.first;
       final shown = grouped
-          ? [...items.where((e) => editGroup(e.$2) == tab)]
+          ? [...items.where((e) => groupOfTool(e.$2) == tab)]
           : items;
       return Column(
           mainAxisSize: MainAxisSize.min,
@@ -5813,8 +5835,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void combineMenu() {
     final n = picked.length;
     final one = n == 1 ? shapes[picked.first] : null;
+    final words = picked.any((i) => shapes[i].type == 'text');
+    // a mask needs a closed shape to cut with
+    final cutter = picked.any((i) =>
+        !const ['text', 'image'].contains(shapes[i].type) && !shapes[i].isLine);
     final items = <(IconData, String, VoidCallback, bool)>[
-      if (n > 1) ...[
+      if (n > 1 && words && cutter)
+        (Icons.filter_b_and_w, 'Mask', makeMask, false),
+      if (n > 1 && !words) ...[
         (Icons.join_full, 'Unite', () => combine(0), false),
         (Icons.join_left, 'Minus Front', () => combine(1), false),
         (Icons.join_inner, 'Overlap', () => combine(2), false),
@@ -5828,7 +5856,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.call_split, 'Separate', separate, false),
     ];
     if (items.isEmpty) {
-      message(both('Press Multi first and pick one more shape', 'আগে Multi বোতাম চেপে আরেকটি শেপ বাছুন'));
+      message(words
+          ? both('To mask text: press Multi and pick a closed shape too',
+              'লেখা Mask করতে Multi চেপে একটি বন্ধ শেপও বাছুন')
+          : both('Press Multi first and pick one more shape',
+              'আগে Multi বোতাম চেপে আরেকটি শেপ বাছুন'));
       return;
     }
     menu('Combine', items);
@@ -6064,12 +6096,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.format_paint_outlined, 'Copy style', copyStyle, false),
       if (styleClip != null)
         (Icons.format_paint, 'Paste style', pasteStyle, false),
-      (Icons.vertical_split, 'Split', cutSheet, false),
+      if (picked.any((i) => shapes[i].type != 'text'))
+        (Icons.vertical_split, 'Split', cutSheet, false),
       (Icons.motion_photos_on_outlined, 'Offset Path', offsetPathSheet, false),
       if (picked.any((i) => shapes[i].isLine))
         (Icons.link, 'Join', joinPicked, false),
-      (Icons.auto_graph, 'Smooth', smoothSheet, false),
-      (Icons.format_italic, 'Shear', shearSheet, false),
+      if (picked.any((i) => shapes[i].type != 'text'))
+        (Icons.auto_graph, 'Smooth', smoothSheet, false),
+      if (picked.any((i) => shapes[i].type != 'text'))
+        (Icons.format_italic, 'Shear', shearSheet, false),
       (Icons.replay, 'Again', againSheet, false),
       if (picked.any((i) => canEdit(shapes[i]) && shapes[i].width > 0))
         (Icons.border_style, 'Border to Shape', outlineBorder, false),
@@ -6210,9 +6245,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
       (Icons.blur_on, 'Blur', blurSheet, first.blurStyle != 0),
       (Icons.waves, 'Warp/Pattern', decoSheet, first.deco.active),
       (Icons.palette_outlined, 'Recolor', recolorSheet, false),
-      (Icons.dashboard_customize, both('Magic layout', 'ম্যাজিক লেআউট'),
-          layoutMenu, false),
-      (Icons.invert_colors, both('Colour match', 'রং মেলানো'), colorMatch, false),
+      if (picked.any((i) => const ['text', 'image'].contains(shapes[i].type)))
+        (Icons.dashboard_customize, both('Magic layout', 'ম্যাজিক লেআউট'),
+            layoutMenu, false),
+      if (picked.any((i) => const ['text', 'image'].contains(shapes[i].type)))
+        (Icons.invert_colors, both('Colour match', 'রং মেলানো'), colorMatch,
+            false),
       (Icons.auto_awesome_motion, both('More FX', 'আরও ইফেক্ট'), moreFx, false),
       if (one?.type == 'image')
         (Icons.wb_sunny, both('Enhance', 'উজ্জ্বল'), () => bake('enhance'), false),
