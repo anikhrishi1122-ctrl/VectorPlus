@@ -1,4 +1,4 @@
-// EDITOR FILE V86
+// EDITOR FILE V87
 import 'svg.dart';
 import 'files.dart';
 import 'trace.dart';
@@ -6335,10 +6335,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
       keepPicked: true,
       make: (old, ids) => repeated(old, ids, count, way, group, gap),
       controls: (redo, refresh) => [
-        _slider('Total $count', count.toDouble(), 2, 24, (v) {
-          count = v.round();
-          redo();
-        }),
         Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
           for (final (i, label) in const ['Circle', 'Row', 'Column'].indexed)
             ChoiceChip(
@@ -6349,6 +6345,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   redo();
                 }),
         ]),
+        _slider('Total $count', count.toDouble(), 2, 24, (v) {
+          count = v.round();
+          redo();
+        }),
         // a circle is spaced by its count; rows and columns by this
         if (way != 0)
           _slider('${both('Gap', 'ফাঁক')} ${gap.round()}', gap, 0, 200, (v) {
@@ -7020,17 +7020,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
-          // grows around its middle; outline, spacing and effects grow along
-          _slider(
-              '${both('Size', 'মাপ')} ${s.size.round()}',
-              s.size,
-              8,
-              math.max(s.size, math.max(widget.width, widget.height) / 2),
-              (v) {
-            final k = v / s.size;
-            apply((x) => x.locked ? x : x.stretch(x.box.center, k, k));
-          }),
-          const SizedBox(height: 8),
           SegmentedButton<int>(
             showSelectedIcon: false,
             segments: const [
@@ -7286,23 +7275,40 @@ class _CanvasScreenState extends State<CanvasScreen> {
               (v) => apply((x) => x.copy(shadowAngle: v)), 360),
           slider(both('Darkness', 'গাঢ়'), s.shadowDark,
               (v) => apply((x) => x.copy(shadowDark: v)), 1),
-          Wrap(spacing: 10, children: [
+          GridView.count(
+              crossAxisCount: 8,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              mainAxisSpacing: 8,
+              children: [
             for (final colour in <Color>[
               const Color(0xFF000000),
               const Color(0xFF64748B),
               const Color(0xFFFFFFFF),
               const Color(0xFFDC2626),
               const Color(0xFF2563EB),
+              const Color(0xFFF97316), // orange
+              const Color(0xFFFACC15), // yellow
+              const Color(0xFF16A34A), // green
+              const Color(0xFF84CC16), // lime
+              const Color(0xFF0D9488), // teal
+              const Color(0xFF38BDF8), // sky
+              const Color(0xFF1E3A8A), // navy
+              const Color(0xFF9333EA), // purple
+              const Color(0xFFEC4899), // pink
+              const Color(0xFF78350F), // brown
               s.color.withValues(alpha: 1),
             ])
               GestureDetector(
                   onTap: () =>
                       apply((x) => x.copy(shadowColor: colour)),
-                  child: CircleAvatar(
-                      radius: 16,
-                      backgroundColor: Colors.grey,
+                  child: Center(
                       child: CircleAvatar(
-                          radius: 14, backgroundColor: colour))),
+                          radius: 16,
+                          backgroundColor: Colors.grey,
+                          child: CircleAvatar(
+                              radius: 14, backgroundColor: colour)))),
           ]),
         ],
       );
@@ -7382,13 +7388,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Move: place on the page, one direction only, nudge, order and turn.
   void moveSheet() {
-    // the page as it was when the turn slider was first touched
-    List<Shape>? turnFrom;
-    var turnAbout = Offset.zero;
-    var turnStart = 0.0;
-    void endTurn() {
-      final from = turnFrom;
-      turnFrom = null;
+    // the page as it was when a slider or a held arrow started changing it,
+    // so that one whole drag or hold is one step of Undo
+    List<Shape>? heldFrom;
+    var about = Offset.zero;
+    var turnStart = 0.0, sizeStart = 1.0;
+    void endHold() {
+      final from = heldFrom;
+      heldFrom = null;
       if (from != null && mounted) setState(() => commit(from));
     }
 
@@ -7438,11 +7445,27 @@ class _CanvasScreenState extends State<CanvasScreen> {
           () => anchor(column, row),
           40);
 
-      Widget arrow(IconData icon, String tip, double x, double y) => square(
-          Icon(icon),
-          tip,
-          () => moveBy(Offset(x, y) * nudgeStep.toDouble()),
-          40);
+      // a tap moves once; holding keeps moving
+      Widget arrow(IconData icon, String tip, double x, double y) => Padding(
+            padding: const EdgeInsets.all(2),
+            child: Material(
+              color: Colors.white10,
+              borderRadius: BorderRadius.circular(10),
+              child: _HoldStep(
+                  icon: icon,
+                  size: const Size(40, 40),
+                  iconSize: 24,
+                  onTap: () => run(
+                      () => moveBy(Offset(x, y) * nudgeStep.toDouble())),
+                  onStart: () => heldFrom = shapes,
+                  onStep: () {
+                    final by = Offset(x, y) * nudgeStep.toDouble();
+                    run(() => setState(
+                        () => map((s) => s.locked ? s : s.shift(by))));
+                  },
+                  onEnd: endHold),
+            ),
+          );
 
       final anchors = Column(children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
@@ -7505,20 +7528,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
           : (shapes[picked.first].angle * 180 / math.pi) % 360;
       void turnTo(double degrees) {
         if (picked.isEmpty) return;
-        if (turnFrom == null) {
-          turnFrom = shapes;
-          turnAbout = frame.$1.center;
+        if (heldFrom == null) {
+          heldFrom = shapes;
+          about = frame.$1.center;
           turnStart = shapes[picked.first].angle;
         }
         // holds at the upright places
         final near = (degrees / 90).round() * 90.0;
         final to = (degrees - near).abs() < 3 ? near : degrees.roundToDouble();
         final by = to * math.pi / 180 - turnStart;
-        final from = turnFrom!;
+        final from = heldFrom!;
         setState(() {
           final next = [...from];
           for (final i in picked) {
-            if (!from[i].locked) next[i] = from[i].spin(turnAbout, by);
+            if (!from[i].locked) next[i] = from[i].spin(about, by);
           }
           shapes = next;
         });
@@ -7526,7 +7549,41 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
 
       final turner = _slider('${both('Turn', 'ঘোরান')} ${angle.round()}°',
-          angle, 0, 360, turnTo, onEnd: (_) => endTurn());
+          angle, 0, 360, turnTo, onEnd: (_) => endHold());
+
+      // the longer side of what is picked, for shapes, photos and text alike
+      final long = picked.isEmpty ? 8.0 : frame.$1.longestSide;
+      void sizeTo(double wanted) {
+        if (picked.isEmpty) return;
+        if (heldFrom == null) {
+          heldFrom = shapes;
+          about = frame.$1.center;
+          sizeStart = math.max(1.0, frame.$1.longestSide);
+        }
+        final k = wanted / sizeStart;
+        final from = heldFrom!;
+        setState(() {
+          final next = [...from];
+          for (final i in picked) {
+            final s = from[i];
+            if (s.locked) continue;
+            // one thing keeps its border; several grow as one picture
+            next[i] = picked.length == 1
+                ? s.stretch(s.box.center, k, k)
+                : scaled(s, k, about, about);
+          }
+          shapes = next;
+        });
+        setSheet(() {});
+      }
+
+      final sizer = _slider(
+          '${both('Size', 'মাপ')} ${long.round()}',
+          long,
+          8,
+          math.max(long, math.max(widget.width, widget.height) * 1.5),
+          sizeTo,
+          onEnd: (_) => endHold());
 
       final arrange = Wrap(alignment: WrapAlignment.center, children: [
         button(Icons.flip_to_front, 'To front', () => order(2)),
@@ -7560,10 +7617,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
           ]),
           const SizedBox(height: 4),
           [anchors, oneAxis, arrange][moveTab],
-          if (moveTab == 2) turner,
+          if (moveTab == 2) ...[sizer, turner],
         ],
       );
-    }).then((_) => endTurn());
+    }).then((_) => endHold());
   }
 
   /// Holding a layer: change its name or delete it.
@@ -9025,13 +9082,27 @@ class _CanvasScreenState extends State<CanvasScreen> {
         shrinkWrap: true,
         padding: const EdgeInsets.all(16),
         children: [
-          Wrap(spacing: 8, children: [
-            for (var i = 0; i < blendModes.length; i++)
-              ChoiceChip(
-                  label: Text(blendModes[i].$1),
-                  selected: s.blend == i,
-                  onSelected: (_) => apply((x) => x.copy(blend: i))),
-          ]),
+          for (var row = 0; row < blendModes.length; row += 3)
+            Row(children: [
+              for (var i = row; i < row + 3; i++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: i >= blendModes.length
+                        ? const SizedBox()
+                        : ChoiceChip(
+                            label: SizedBox(
+                                width: double.infinity,
+                                child: Text(blendModes[i].$1,
+                                    maxLines: 1,
+                                    textAlign: TextAlign.center)),
+                            showCheckmark: false,
+                            selected: s.blend == i,
+                            onSelected: (_) =>
+                                apply((x) => x.copy(blend: i))),
+                  ),
+                ),
+            ]),
         ],
       );
     });
@@ -9879,9 +9950,15 @@ class _HoldStep extends StatefulWidget {
       {required this.icon,
       required this.onStep,
       required this.onStart,
-      required this.onEnd});
+      required this.onEnd,
+      this.onTap,
+      this.size = const Size(30, 36),
+      this.iconSize = 18});
   final IconData icon;
   final VoidCallback onStep, onStart, onEnd;
+  final VoidCallback? onTap; // null: a tap is one step
+  final Size size;
+  final double iconSize;
 
   @override
   State<_HoldStep> createState() => _HoldStepState();
@@ -9917,10 +9994,12 @@ class _HoldStepState extends State<_HoldStep> {
         onPointerCancel: (_) => stop(),
         child: InkResponse(
             radius: 20,
-            onTap: widget.onStep,
+            onTap: widget.onTap ?? widget.onStep,
             onLongPress: start,
             child: SizedBox(
-                width: 30, height: 36, child: Icon(widget.icon, size: 18))),
+                width: widget.size.width,
+                height: widget.size.height,
+                child: Icon(widget.icon, size: widget.iconSize))),
       );
 }
 
