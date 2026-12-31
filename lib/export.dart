@@ -1,4 +1,5 @@
-// EXPORT FILE V30
+// EXPORT FILE V31
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -21,7 +22,128 @@ import 'outline.dart';
 import 'lang.dart';
 import 'look.dart';
 
+/// Notes what happens during an export, so that a problem can be reported.
+/// The note is saved before the work starts: if the app is closed in the
+/// middle, it is still there the next time.
+class ExportWatch {
+  static const key = 'export_log';
+  static const slow = 4; // seconds without answering the screen
+  static String _info = '';
+  static Timer? _timer;
+  static final _clock = Stopwatch();
+  static int _last = 0, _longest = 0;
+  static bool _keep = false; // there is something to report
+
+  static Future<void> _save(String result) async {
+    final prefs = await Store.getInstance();
+    await prefs.setString(key, '$_info\nRESULT: $result');
+  }
+
+  static void _tick() {
+    final now = _clock.elapsedMilliseconds;
+    _longest = math.max(_longest, now - _last);
+    _last = now;
+  }
+
+  static Future<void> start(String info) async {
+    _timer?.cancel();
+    _info = info;
+    _keep = false;
+    await _save('not finished: the app was closed while exporting');
+    _clock
+      ..reset()
+      ..start();
+    _last = _longest = 0;
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
+  }
+
+  /// The file is ready; what follows is only sharing or saving it.
+  static Future<void> made() async {
+    if (_timer == null) return;
+    _tick();
+    _timer!.cancel();
+    _timer = null;
+    final total = _clock.elapsedMilliseconds / 1000;
+    final stuck = _longest / 1000;
+    if (stuck >= slow) {
+      _keep = true;
+      await _save('slow: file made in ${total.toStringAsFixed(1)} s, '
+          'screen stuck for ${stuck.toStringAsFixed(1)} s');
+    } else {
+      await (await Store.getInstance()).remove(key);
+    }
+  }
+
+  static Future<void> failed(Object error, StackTrace stack) async {
+    _timer?.cancel();
+    _timer = null;
+    _keep = true;
+    final text = 'failed\n$error\n$stack';
+    await _save(text.length > 2500 ? text.substring(0, 2500) : text);
+  }
+
+  /// The export is over. Nothing is kept when all went well.
+  static Future<void> end() async {
+    _timer?.cancel();
+    _timer = null;
+    if (!_keep) await (await Store.getInstance()).remove(key);
+  }
+}
+
+/// What the design is made of: numbers only, no names, text or photos.
+String describeExport(Doc d, String kind, String options) {
+  final types = <String, int>{};
+  var points = 0, joined = 0, photos = 0, effects = 0;
+  void count(List<Shape> list, bool inJoined) {
+    for (final s in list) {
+      types[s.type] = (types[s.type] ?? 0) + 1;
+      points += s.points.length;
+      if (inJoined) joined += s.points.length;
+      if (s.picture != null) photos++;
+      if (s.hasShadow || s.frosted) effects++;
+      count(s.kids, inJoined || s.type == 'combo' || s.type == 'clip');
+    }
+  }
+
+  count(d.shapes, false);
+  return 'VectorPlus 56, export report\n'
+      'file: $kind ($options)\n'
+      'page: ${d.w.toInt()} x ${d.h.toInt()}\n'
+      'shapes: $types\n'
+      'points: $points (inside combined or clipped: $joined)\n'
+      'photos: $photos, shadow/blur/glass: $effects';
+}
+
+/// Shows a saved export report, if there is one, with a way to copy it.
+Future<void> showExportReport(BuildContext context) async {
+  final prefs = await Store.getInstance();
+  final report = prefs.getString(ExportWatch.key);
+  if (report == null || !context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => AlertDialog(
+      title: Text(both('Export problem report', 'Export সমস্যার রিপোর্ট')),
+      content: SingleChildScrollView(
+          child: Text(report, style: const TextStyle(fontSize: 12))),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(both('Close', 'বন্ধ'))),
+        TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (c.mounted) Navigator.pop(c);
+            },
+            child: Text(both('Copy', 'কপি'))),
+      ],
+    ),
+  );
+  await prefs.remove(ExportWatch.key);
+}
+
 Future<void> _share(Uint8List bytes, String name, String mime) async {
+  await ExportWatch.made();
   await SharePlus.instance.share(ShareParams(
     files: [XFile.fromData(bytes, mimeType: mime)],
     fileNameOverrides: [name],
@@ -32,6 +154,7 @@ Future<void> _share(Uint8List bytes, String name, String mime) async {
 /// the "Save to" window); otherwise the share sheet.
 Future<String> _deliver(
     Uint8List bytes, String name, String mime, bool save) async {
+  await ExportWatch.made();
   if (!save) {
     await _share(bytes, name, mime);
     return '';
@@ -148,11 +271,13 @@ Future<String> saveToGallery(Doc d,
     final image = await _render(d, scale, transparent && !jpg);
     final bytes = jpg ? await _jpg(image, quality) : await _png(image);
     final name = await exportName(d.id, jpg ? 'jpg' : 'png');
+    await ExportWatch.made();
     await Gal.putImageBytes(bytes,
         name: name.substring(0, name.lastIndexOf('.')));
     await keepFile(bytes, name); // a copy in the app's own folder
     return 'Saved to Gallery';
-  } catch (_) {
+  } catch (error, stack) {
+    await ExportWatch.failed(error, stack);
     return 'Could not save. Use Share instead.';
   }
 }
@@ -210,6 +335,7 @@ Future<void> exportVersions(Doc d, double scale) async {
     for (final n in const ['colour', 'transparent', 'white', 'black'])
       await exportName(d.id, 'png', extra: n)
   ];
+  await ExportWatch.made();
   await SharePlus.instance.share(ShareParams(
     files: [for (final f in files) XFile.fromData(f, mimeType: 'image/png')],
     fileNameOverrides: names,
@@ -354,6 +480,11 @@ class _ExportPanelState extends State<ExportPanel> {
       final d = doc;
       final k = scaleFor(d);
       final see = clear && kind != 'JPG';
+      await ExportWatch.start(describeExport(
+          d,
+          kind,
+          'scale ${k.toStringAsFixed(2)}, save $gallery, see-through $see, '
+              'cmyk $cmyk, vector $vector, all pages $allPages'));
       if (gallery && (kind == 'PNG' || kind == 'JPG')) {
         note = await saveToGallery(d,
             scale: k,
@@ -381,9 +512,12 @@ class _ExportPanelState extends State<ExportPanel> {
             times: tenTimes ? 10 : 1,
             pages: vector && allPages ? await pagesOfDesign() : null);
       }
-    } catch (_) {
+    } catch (error, stack) {
+      await ExportWatch.failed(error, stack);
       note = 'Export failed. Try a smaller size.';
     }
+    await ExportWatch.end();
+    if (mounted) await showExportReport(context);
     if (!mounted) return;
     setState(() => busy = false);
     if (note != '') widget.done(tr(note));
@@ -394,10 +528,14 @@ class _ExportPanelState extends State<ExportPanel> {
     var note = '';
     try {
       final d = doc;
+      await ExportWatch.start(describeExport(d, '4 PNG', 'versions'));
       await exportVersions(d, scaleFor(d));
-    } catch (_) {
+    } catch (error, stack) {
+      await ExportWatch.failed(error, stack);
       note = 'Export failed. Try a smaller size.';
     }
+    await ExportWatch.end();
+    if (mounted) await showExportReport(context);
     if (!mounted) return;
     setState(() => busy = false);
     if (note != '') widget.done(tr(note));

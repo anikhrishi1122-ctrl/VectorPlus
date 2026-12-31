@@ -1,4 +1,4 @@
-// VERSION 55
+// VERSION 56
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
@@ -28,7 +28,7 @@ void _problem(Object error, StackTrace? stack) {
   final last = _lastProblem;
   if (last != null && now.difference(last).inSeconds < 30) return;
   _lastProblem = now;
-  final full = 'VectorPlus 55\n$error\n${stack ?? ''}';
+  final full = 'VectorPlus 56\n$error\n${stack ?? ''}';
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -161,6 +161,10 @@ class _HomeScreenState extends State<HomeScreen> {
     // a file picked with "Open with" while the app is running
     _opened.setMethodCallHandler((_) => takeOpened());
     WidgetsBinding.instance.addPostFrameCallback((_) => takeOpened());
+    // an export that never finished last time
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (mounted) await showExportReport(context);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final prefs = await Store.getInstance();
       if (prefs.containsKey('seen_guide') || !mounted) return;
