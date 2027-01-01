@@ -292,25 +292,49 @@ class Shape {
   List<double> get centre => hub.length == 3 ? hub : const [0.5, 0.5, 0.7];
   bool get hasOver => color2 != null && over.length >= 9;
 
-  /// The second layer as a shape of its own, so one set of tools edits both.
-  late final Shape upper = _upper();
+  /// Marks where the next layer begins inside [over] (no real value is this).
+  static const layerBreak = -1000.0;
 
-  Shape _upper() {
+  /// The numbers of each layer above the bottom one.
+  late final List<List<double>> overs = _overs();
+
+  List<List<double>> _overs() {
+    if (!hasOver) return const [];
+    final out = <List<double>>[[]];
+    for (final v in over) {
+      if (v == layerBreak) {
+        out.add([]);
+      } else {
+        out.last.add(v);
+      }
+    }
+    return out;
+  }
+
+  /// Each upper layer as a shape of its own, so one set of tools edits all.
+  late final List<Shape> uppers = [for (final o in overs) _layer(o)];
+
+  Shape _layer(List<double> o) {
     final list = [
-      for (var i = 5; i + 1 < over.length; i += 2)
-        (over[i], Color(over[i + 1].toInt()))
+      for (var i = 5; i + 1 < o.length; i += 2)
+        (o[i], Color(o[i + 1].toInt()))
     ];
     return copy(
         color: list.first.$2,
         color2: list.last.$2,
         stops: [for (final e in list) ...[e.$1, e.$2.toARGB32().toDouble()]],
-        radial: over[0] == 1,
-        turnColor: over[1],
-        hub: over.sublist(2, 5),
+        radial: o[0] == 1,
+        turnColor: o[1],
+        hub: o.sublist(2, 5),
         over: const []);
   }
 
-  Shape withUpper(Shape u) => copy(over: [
+  Shape withLayers(List<List<double>> next) => copy(over: [
+        for (final (i, o) in next.indexed) ...[if (i > 0) layerBreak, ...o]
+      ]);
+
+  /// Layer [n] (1 = the first above the bottom) is replaced by [u].
+  Shape withLayer(int n, Shape u) => withLayers([...overs]..[n - 1] = [
         u.radial ? 1.0 : 0.0,
         u.turnColor,
         ...u.centre,
@@ -1321,14 +1345,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Set<int> unpick = {}; // let go on a tap, kept on a drag (Multi)
   int picking = -1; // eyedropper: which part gets the colour
   int dropStop = -1; // eyedropper: the gradient colour it fills, -1 = none
-  int gradLayer = 0; // gradient being edited: 0 bottom, 1 the one on top
+  int gradLayer = 0; // gradient being edited: 0 bottom, 1.. the ones on top
 
-  Shape layerOf(Shape x) => gradLayer == 1 && x.hasOver ? x.upper : x;
+  Shape layerOf(Shape x) => gradLayer > 0 && x.hasOver
+      ? x.uppers[math.min(gradLayer, x.uppers.length) - 1]
+      : x;
 
   Shape onLayer(Shape x, Shape Function(Shape) change) {
     // one shape with no top layer: the tools work on the only one it has
     if (gradLayer == 0 || (picked.length == 1 && !x.hasOver)) return change(x);
-    return x.hasOver ? x.withUpper(change(x.upper)) : x;
+    final n = picked.length == 1
+        ? math.min(gradLayer, x.uppers.length)
+        : gradLayer;
+    return n <= x.uppers.length ? x.withLayer(n, change(x.uppers[n - 1])) : x;
   }
 
   // style for new shapes
@@ -7067,7 +7096,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 child: Text(tr('Done'))),
           ]),
           const SizedBox(height: 10),
-          swatches(paint),
+          swatches(paint, dropper: () {
+            setState(() {
+              picking = 0;
+              dropStop = at;
+            });
+            Navigator.pop(c);
+          }),
           suggested(around, paint),
           const SizedBox(height: 10),
           ColorPicker(list[at].$2, paint, key: ValueKey('end$end')),
@@ -7220,6 +7255,48 @@ class _CanvasScreenState extends State<CanvasScreen> {
           setSheet(() {});
         }
 
+        final count = s.uppers.length; // layers above the bottom one
+        final chosen = math.min(gradLayer, count);
+        final canAdd =
+            count < 5 && g.color2 != null && !s.isLine && s.type != 'text';
+
+        void showLayer() {
+          at = 0;
+          tab = layerOf(shapes[picked.first]).radial ? 2 : 1;
+          setSheet(() {});
+        }
+
+        void addLayer() {
+          gradLayer = count + 1;
+          apply(
+              () {},
+              (x) => x.color2 == null ||
+                      x.isLine ||
+                      x.type == 'text' ||
+                      x.uppers.length >= 5
+                  ? x
+                  : x.withLayers([
+                      ...x.overs,
+                      [
+                        0, (45 + 90.0 * x.uppers.length) % 360, 0.5, 0.5, 0.7, //
+                        0, 0xFFFFFFFF.toDouble(), 0.6, 0x00FFFFFF.toDouble()
+                      ]
+                    ]));
+          showLayer();
+        }
+
+        // the chosen layer goes; with the bottom one chosen, the top one goes
+        void removeLayer() {
+          final gone = chosen == 0 ? count : chosen;
+          gradLayer = chosen == 0 ? 0 : chosen - 1;
+          apply(
+              () {},
+              (x) => gone > x.uppers.length
+                  ? x
+                  : x.withLayers([...x.overs]..removeAt(gone - 1)));
+          showLayer();
+        }
+
         void move(int k, double v) => apply(
             () {},
             (x) => onLayer(
@@ -7229,21 +7306,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
           if (s.type != 'text')
             Row(children: [
               Expanded(
-                child: chips([
-                  both('Layer 1', 'স্তর ১'),
-                  both('Layer 2', 'স্তর ২')
-                ], gradLayer == 1 && s.hasOver ? 1 : 0, choose),
+                child: Wrap(
+                    spacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      chips([
+                        for (var i = 0; i <= math.max(1, count); i++)
+                          both('Layer ${i + 1}',
+                              'স্তর ${const ['১', '২', '৩', '৪', '৫', '৬'][i]}')
+                      ], chosen, choose),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.add),
+                          onPressed: canAdd ? addLayer : null),
+                    ]),
               ),
               if (s.hasOver)
-                TextButton(
-                    onPressed: () {
-                      gradLayer = 0;
-                      at = 0;
-                      apply(() {}, (x) => x.copy(over: const []));
-                      tab = shapes[picked.first].radial ? 2 : 1;
-                      setSheet(() {});
-                    },
-                    child: Text(both('Remove layer 2', 'স্তর ২ মুছুন'))),
+                IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: removeLayer),
             ]),
           Container(
               height: 36,
@@ -7253,7 +7334,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       colors: [for (final e in list) e.$2],
                       stops: [for (final e in list) e.$1]))),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
+          Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
             for (final g in gradientSets)
               GestureDetector(
                 onTap: () {
@@ -7268,6 +7353,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         gradient: LinearGradient(
                             colors: [Color(g[0]), Color(g[1])]))),
               ),
+            IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.colorize),
+                onPressed: () {
+                  setState(() {
+                    picking = 0;
+                    dropStop = at;
+                  });
+                  Navigator.pop(c);
+                }),
           ]),
           opacitySlider(),
           Row(children: [
@@ -9674,8 +9769,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               if (!old[i].isLine && old[i].type != 'image')
                 old[i].color.toARGB32(),
               if (old[i].color2 != null) old[i].color2!.toARGB32(),
-              for (var n = 6; n < old[i].over.length; n += 2)
-                old[i].over[n].toInt(),
+              for (final o in old[i].overs)
+                for (var n = 6; n < o.length; n += 2) o[n].toInt(),
               if (old[i].type == 'text'
                   ? old[i].outline > 0
                   : old[i].isLine || old[i].width > 0)
@@ -9692,10 +9787,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   color: swap(x.color),
                   color2: x.color2 == null ? null : swap(x.color2!),
                   over: [
-                    for (var n = 0; n < x.over.length; n++)
-                      n >= 6 && n.isEven
-                          ? swap(Color(x.over[n].toInt())).toARGB32().toDouble()
-                          : x.over[n]
+                    for (final (k, o) in x.overs.indexed) ...[
+                      if (k > 0) Shape.layerBreak,
+                      for (var n = 0; n < o.length; n++)
+                        n >= 6 && n.isEven
+                            ? swap(Color(o[n].toInt())).toARGB32().toDouble()
+                            : o[n]
+                    ]
                   ],
                   stroke: swap(x.stroke),
                   stops: [
@@ -11486,12 +11584,12 @@ class ArtPainter extends CustomPainter {
               ..shader = s.shader;
           }
           canvas.drawPath(s.path, paint);
-          if (s.hasOver) {
+          for (final u in s.uppers) {
             canvas.drawPath(
                 s.path,
                 Paint()
                   ..color = Colors.black
-                  ..shader = s.upper.shader);
+                  ..shader = u.shader);
           }
           if (s.picture != null) paintShapePhoto(canvas, s, photoFilter(s));
           if (s.deco.pattern != 0) {

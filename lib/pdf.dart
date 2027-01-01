@@ -209,7 +209,7 @@ bool _asPicture(Shape s) {
   if (s.color2 != null && !s.isLine && s.stopList.any((e) => e.$2.a < 0.999)) {
     return true;
   }
-  if (s.hasOver && s.upper.stopList.any((e) => e.$2.a < 0.999)) {
+  if (s.uppers.any((u) => u.stopList.any((e) => e.$2.a < 0.999))) {
     return true;
   }
   return false;
@@ -494,7 +494,9 @@ Future<void> _shape(_Pdf pdf, Shape s, {bool solid = false}) async {
         pdf.state(s.opacity, s.opacity, s.blend);
         body.write('${geometry}W$rule n\n');
         _gradient(pdf, s);
-        if (s.hasOver) _gradient(pdf, s.upper);
+        for (final u in s.uppers) {
+          _gradient(pdf, u);
+        }
         body.write('Q\n');
       } else if (s.color.a > 0) {
         // "No fill" objects are skipped, so they stay empty
@@ -848,7 +850,7 @@ bool _seeThrough(Shape s) {
     if ((s.color2 == null
             ? thin(s.color)
             : s.stopList.any((e) => e.$2.a < 0.999)) ||
-        (s.hasOver && s.upper.stopList.any((e) => e.$2.a < 0.999))) {
+        s.uppers.any((u) => u.stopList.any((e) => e.$2.a < 0.999))) {
       return true;
     }
   }

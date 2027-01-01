@@ -949,7 +949,11 @@ Future<String> exportSvg(Doc d,
                     ? _curves(s)
                     : _outline(s.path);
         out.write('<path d="$d" fill-rule="evenodd" $fill/>');
-        fill = ramp(s.upper);
+        for (final (i, u) in s.uppers.indexed) {
+          // every layer but the top one is its own plain path
+          if (i > 0) out.write('<path d="$d" fill-rule="evenodd" $fill/>');
+          fill = ramp(u);
+        }
       }
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
