@@ -7117,6 +7117,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final part = open;
     var tab = 0; // fill: colour, linear, radial; border: colour, options
     var at = stop; // chosen gradient stop
+    var page = 0; // gradient pop-up: 0 colours, 1 direction
     if (part == 0 && picked.isNotEmpty) {
       if (!shapes[picked.first].hasOver) gradLayer = 0;
       final x = layerOf(shapes[picked.first]);
@@ -7303,37 +7304,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 x, (l) => l.copy(hub: [...l.centre]..[k] = v)));
 
         return [
-          if (s.type != 'text')
-            Row(children: [
-              Expanded(
-                child: Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      chips([
-                        for (var i = 0; i <= math.max(1, count); i++)
-                          both('Layer ${i + 1}',
-                              'স্তর ${const ['১', '২', '৩', '৪', '৫', '৬'][i]}')
-                      ], chosen, choose),
-                      IconButton(
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.add),
-                          onPressed: canAdd ? addLayer : null),
-                    ]),
-              ),
-              if (s.hasOver)
-                IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: removeLayer),
-            ]),
-          Container(
-              height: 36,
-              decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: LinearGradient(
-                      colors: [for (final e in list) e.$2],
-                      stops: [for (final e in list) e.$1]))),
-          const SizedBox(height: 8),
           Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -7365,6 +7335,57 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 }),
           ]),
           opacitySlider(),
+          if (s.type != 'text')
+            Row(children: [
+              Expanded(
+                child: Wrap(
+                    spacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      chips([
+                        for (var i = 0; i <= math.max(1, count); i++)
+                          both('Layer ${i + 1}',
+                              'স্তর ${const ['১', '২', '৩', '৪', '৫', '৬'][i]}')
+                      ], chosen, choose),
+                      IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.add),
+                          onPressed: canAdd ? addLayer : null),
+                    ]),
+              ),
+              if (s.hasOver)
+                IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: removeLayer),
+            ]),
+          const SizedBox(height: 8),
+          Container(
+              height: 36,
+              decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  gradient: LinearGradient(
+                      colors: [for (final e in list) e.$2],
+                      stops: [for (final e in list) e.$1]))),
+          const SizedBox(height: 8),
+          Row(children: [
+            for (final (i, name) in [
+              both('Colour', 'রং'),
+              both('Direction', 'দিক')
+            ].indexed)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: ChoiceChip(
+                      showCheckmark: false,
+                      selectedColor: _orange.withValues(alpha: 0.3),
+                      label: Center(child: Text(name)),
+                      selected: page == i,
+                      onSelected: (_) => setSheet(() => page = i)),
+                ),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          if (page == 0) ...[
           Row(children: [
             Expanded(
               child: Wrap(spacing: 6, children: [
@@ -7405,6 +7426,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
               }),
           _slider('Position', list[at].$1, 0, 1,
               (v) => put([...list]..[at] = (v, list[at].$2), at)),
+          const SizedBox(height: 8),
+          ColorPicker(list[at].$2,
+              (v) => put([...list]..[at] = (list[at].$1, v), at),
+              key: ValueKey('stop$gradLayer-$at')),
+          ],
+          if (page == 1) ...[
           if (tab == 2) ...[
             _slider(both('Centre ↔', 'কেন্দ্র ↔'), g.centre[0], -0.5, 1.5,
                 (v) => move(0, v)),
@@ -7425,10 +7452,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         (l) => l.copy(
                             turnColor: const [0.0, 45.0, 90.0, 135.0, 180.0, 270.0][i])))),
           ],
-          const SizedBox(height: 8),
-          ColorPicker(list[at].$2,
-              (v) => put([...list]..[at] = (list[at].$1, v), at),
-              key: ValueKey('stop$gradLayer-$at')),
+          ],
         ];
       }
 
@@ -7533,7 +7557,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
                 child: Text(tr('Done'))),
           ]),
           if (part == 1 || !lineOnly)
-            chips(
+            Align(
+                alignment: part == 0 ? Alignment.center : Alignment.centerLeft,
+                child: chips(
                 part == 0
                     ? const ['Color', 'Linear', 'Radial']
                     : const ['Color', 'Stroke options'],
@@ -7560,7 +7586,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
               } else {
                 setSheet(() {});
               }
-            }),
+            })),
           const SizedBox(height: 10),
           ...(part == 1 ? (tab == 0 ? solid() : options()) : (tab == 0 || lineOnly ? solid() : gradient())),
         ],
