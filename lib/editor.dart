@@ -267,6 +267,8 @@ class Shape {
       this.blend = 0,
       this.turnColor = 0,
       this.radial = false,
+      this.hub = const [],
+      this.over = const [],
       this.fade = 0,
       this.fadeAngle = 90,
       this.fadeFrom = 0,
@@ -283,6 +285,37 @@ class Shape {
   final int join; // 0 round, 1 sharp, 2 bevel
   final double turnColor; // direction of the gradient, in degrees
   final bool radial;
+  // round gradient: centre across, centre down, size; [] = middle, as before
+  final List<double> hub;
+  // second gradient on top: radial, turn, hub (3), then place, colour...
+  final List<double> over; // [] = none
+  List<double> get centre => hub.length == 3 ? hub : const [0.5, 0.5, 0.7];
+  bool get hasOver => color2 != null && over.length >= 9;
+
+  /// The second layer as a shape of its own, so one set of tools edits both.
+  late final Shape upper = _upper();
+
+  Shape _upper() {
+    final list = [
+      for (var i = 5; i + 1 < over.length; i += 2)
+        (over[i], Color(over[i + 1].toInt()))
+    ];
+    return copy(
+        color: list.first.$2,
+        color2: list.last.$2,
+        stops: [for (final e in list) ...[e.$1, e.$2.toARGB32().toDouble()]],
+        radial: over[0] == 1,
+        turnColor: over[1],
+        hub: over.sublist(2, 5),
+        over: const []);
+  }
+
+  Shape withUpper(Shape u) => copy(over: [
+        u.radial ? 1.0 : 0.0,
+        u.turnColor,
+        ...u.centre,
+        for (final e in u.stopList) ...[e.$1, e.$2.toARGB32().toDouble()]
+      ]);
 
   // gradual see-through: 0 none, 1 straight, 2 oval, 3 round circle
   final int fade;
@@ -307,7 +340,8 @@ class Shape {
 
   Shader gradientIn(Rect r) => radial
       ? RadialGradient(
-              radius: 0.7,
+              center: Alignment(centre[0] * 2 - 1, centre[1] * 2 - 1),
+              radius: centre[2],
               colors: [for (final e in stopList) e.$2],
               stops: [for (final e in stopList) e.$1])
           .createShader(r)
@@ -452,6 +486,8 @@ class Shape {
           int? blend,
           double? turnColor,
           bool? radial,
+          List<double>? hub,
+          List<double>? over,
           int? fade,
           double? fadeAngle,
           double? fadeFrom,
@@ -506,6 +542,8 @@ class Shape {
           blend: blend ?? this.blend,
           turnColor: turnColor ?? this.turnColor,
           radial: radial ?? this.radial,
+          hub: noGradient ? const [] : (hub ?? this.hub),
+          over: noGradient ? const [] : (over ?? this.over),
           fade: fade ?? this.fade,
           fadeAngle: fadeAngle ?? this.fadeAngle,
           fadeFrom: fadeFrom ?? this.fadeFrom,
@@ -1001,6 +1039,8 @@ class Shape {
         'bm': blend,
         'gt': turnColor,
         'gr': radial,
+        if (hub.isNotEmpty) 'gh': hub,
+        if (over.isNotEmpty) 'g2': over,
         if (fade != 0) ...{
           'fd': fade,
           'fda': fadeAngle,
@@ -1089,6 +1129,8 @@ class Shape {
       blend: j['bm'] ?? 0,
       turnColor: (j['gt'] as num?)?.toDouble() ?? 0,
       radial: j['gr'] ?? false,
+      hub: [for (final v in j['gh'] ?? []) (v as num).toDouble()],
+      over: [for (final v in j['g2'] ?? []) (v as num).toDouble()],
       fade: j['fd'] ?? 0,
       fadeAngle: (j['fda'] as num?)?.toDouble() ?? 90,
       fadeFrom: (j['fdf'] as num?)?.toDouble() ?? 0,
@@ -1278,6 +1320,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
   Set<int> dragSet = {};
   Set<int> unpick = {}; // let go on a tap, kept on a drag (Multi)
   int picking = -1; // eyedropper: which part gets the colour
+  int dropStop = -1; // eyedropper: the gradient colour it fills, -1 = none
+  int gradLayer = 0; // gradient being edited: 0 bottom, 1 the one on top
+
+  Shape layerOf(Shape x) => gradLayer == 1 && x.hasOver ? x.upper : x;
+
+  Shape onLayer(Shape x, Shape Function(Shape) change) {
+    // one shape with no top layer: the tools work on the only one it has
+    if (gradLayer == 0 || (picked.length == 1 && !x.hasOver)) return change(x);
+    return x.hasOver ? x.withUpper(change(x.upper)) : x;
+  }
 
   // style for new shapes
   Color fill = Colors.blue;
@@ -2000,13 +2052,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Where the gradient handles sit, on the page.
   List<Offset> get gradientDots {
-    final x = shapes[gradAt];
+    final x = layerOf(shapes[gradAt]);
     final r = x.box, stops = x.stopList;
     final List<Offset> dots;
     if (x.radial) {
       // the same size as the circle the colours are drawn in
-      final full = math.max(1.0, r.shortestSide * 0.7);
-      dots = [r.center + Offset(full * stops.last.$1, 0)];
+      final full = math.max(1.0, r.shortestSide * x.centre[2]);
+      final mid = r.topLeft +
+          Offset(x.centre[0] * r.width, x.centre[1] * r.height);
+      dots = [mid, mid + Offset(full * stops.last.$1, 0)];
     } else {
       final way = Offset.fromDirection(x.turnColor * math.pi / 180);
       dots = [
@@ -2019,15 +2073,39 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// One end is dragged: its side gives the direction, its distance the spread.
   void dragGradient(Offset p) {
-    final x = before[picked.first];
+    final whole = before[picked.first];
+    final x = layerOf(whole);
     final r = x.box;
     final v = turn(p, r.center, -x.angle) - r.center;
     final stops = x.stopList;
     var first = stops.first.$1, last = stops.last.$1;
     var way = x.turnColor;
+    var hub = x.hub;
     if (x.radial) {
-      final full = math.max(1.0, r.shortestSide * 0.7);
-      last = (v.distance / full).clamp(first + 0.05, 1.0).toDouble();
+      var [across, down, reach] = x.centre;
+      final at = v + r.center; // the finger, on the unturned shape
+      if (node == 0) {
+        // the centre dot: move the middle of the circle
+        across = ((at.dx - r.left) / math.max(1.0, r.width))
+            .clamp(-0.5, 1.5)
+            .toDouble();
+        down = ((at.dy - r.top) / math.max(1.0, r.height))
+            .clamp(-0.5, 1.5)
+            .toDouble();
+      } else {
+        // the outer dot: spread; past the old size the circle grows
+        final far = (at -
+                (r.topLeft + Offset(across * r.width, down * r.height)))
+            .distance;
+        final side = math.max(1.0, r.shortestSide);
+        if (far <= side * reach) {
+          last = (far / (side * reach)).clamp(first + 0.05, 1.0).toDouble();
+        } else {
+          last = 1;
+          reach = math.min(3.0, far / side);
+        }
+      }
+      hub = [across, down, reach];
     } else {
       final far = v.distance / math.max(1.0, r.width);
       way = v.direction * 180 / math.pi + (node == 0 ? 180 : 0);
@@ -2041,14 +2119,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     // colours in between keep their share of the new length
     final length = math.max(0.0001, stops.last.$1 - stops.first.$1);
     shapes = [...before];
-    shapes[picked.first] = x.copy(turnColor: way, stops: [
+    shapes[picked.first] = onLayer(whole, (_) => x.copy(turnColor: way, hub: hub, stops: [
       for (final (at, colour) in stops) ...[
         (first + (at - stops.first.$1) / length * (last - first))
             .clamp(0.0, 1.0)
             .toDouble(),
         colour.toARGB32().toDouble()
       ]
-    ]);
+    ]));
   }
 
   void startGradient() {
@@ -3515,6 +3593,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           stroke: first.stroke,
           width: first.width,
           color2: first.color2,
+          hub: first.hub,
+          over: first.over,
           opacity: first.opacity,
           blurStyle: first.blurStyle,
           blurAmount: first.blurAmount,
@@ -3547,6 +3627,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
           stroke: style.stroke,
           width: style.width,
           color2: style.color2,
+          hub: style.hub,
+          over: style.over,
           opacity: style.opacity,
           blurStyle: style.blurStyle,
           blurAmount: style.blurAmount,
@@ -4428,6 +4510,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
             stroke: x.stroke,
             width: x.width,
             color2: x.color2,
+            hub: x.hub,
+            over: x.over,
             opacity: x.opacity,
             shadow: x.shadow,
             blur: x.blur,
@@ -4797,11 +4881,31 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final color = Color.fromARGB(
         255, data.getUint8(0), data.getUint8(1), data.getUint8(2));
     final old = shapes;
+    final stop = part == 0 ? dropStop : -1;
     setState(() {
       picking = -1;
-      paintPart(part, color);
+      dropStop = -1;
+      if (stop < 0) {
+        paintPart(part, color);
+      } else {
+        map((x) => x.color2 == null ? x : onLayer(x, (l) {
+              final list = [...l.stopList];
+              if (stop >= list.length) return l;
+              // a see-through colour stays as see-through as it was
+              list[stop] =
+                  (list[stop].$1, color.withValues(alpha: list[stop].$2.a));
+              return l.copy(
+                  color: list.first.$2,
+                  color2: list.last.$2,
+                  stops: [
+                    for (final e in list) ...[e.$1, e.$2.toARGB32().toDouble()]
+                  ]);
+            }));
+      }
       commit(old);
     });
+    // back to the gradient, on the same colour
+    if (stop >= 0) await colorSheet(0, stop);
   }
 
   void message(String text) {
@@ -4831,6 +4935,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         stroke: style.stroke,
         width: style.width,
         color2: style.color2,
+        hub: style.hub,
+        over: style.over,
         opacity: style.opacity,
         shadow: style.shadow,
         blur: style.blur,
@@ -6265,7 +6371,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
             noGradient: from.color2 == null,
             stops: from.stops,
             turnColor: from.turnColor,
-            radial: from.radial);
+            radial: from.radial,
+            hub: from.hub,
+            over: from.over);
       }
       if (x.type == 'text') return next.copy(outline: border);
       // a line with no thickness would disappear
@@ -6921,14 +7029,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
     final around = await aroundPicked();
     if (!mounted || !gradOn) return;
     await sheet((c, setSheet) {
-      final x = shapes[picked.first];
+      final x = layerOf(shapes[picked.first]);
       final list = x.stopList;
-      // a round gradient has one dot, for the outer colour
-      final at = x.radial || end == 1 ? list.length - 1 : 0;
+      // the first dot is the first colour (the centre of a round gradient)
+      final at = end == 1 ? list.length - 1 : 0;
       void paint(Color v) {
         setState(() {
           final next = [...list]..[at] = (list[at].$1, v);
-          map((s) => s.copy(
+          map((s) => onLayer(
+              s,
+              (l) => l.copy(
                   color: next.first.$2,
                   color2: next.last.$2,
                   stops: [
@@ -6936,7 +7046,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                       e.$1,
                       e.$2.toARGB32().toDouble()
                     ]
-                  ]));
+                  ])));
         });
         setSheet(() {});
       }
@@ -6967,13 +7077,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
     if (mounted) setState(() => commit(old));
   }
 
-  Future<void> colorSheet([int open = 0]) async {
+  Future<void> colorSheet([int open = 0, int stop = 0]) async {
     final old = shapes;
     final part = open;
     var tab = 0; // fill: colour, linear, radial; border: colour, options
-    var at = 0; // chosen gradient stop
+    var at = stop; // chosen gradient stop
     if (part == 0 && picked.isNotEmpty) {
-      final x = shapes[picked.first];
+      if (!shapes[picked.first].hasOver) gradLayer = 0;
+      final x = layerOf(shapes[picked.first]);
       if (x.color2 != null) tab = x.radial ? 2 : 1;
     }
     final around = await aroundPicked();
@@ -7039,7 +7150,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
       // ready colours first, then the suggested ones, then the colour box
       List<Widget> solid() => [
             swatches(paint, dropper: () {
-              setState(() => picking = part);
+              setState(() {
+                picking = part;
+                dropStop = -1;
+              });
               Navigator.pop(c);
             }),
             const SizedBox(height: 6),
@@ -7069,21 +7183,68 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
       List<Widget> gradient() {
         if (s == null) return [Text(both('Select a shape first', 'আগে একটি শেপ সিলেক্ট করুন'))];
-        final list = s.stopList;
+        final g = layerOf(s);
+        final list = g.stopList;
         if (at >= list.length) at = 0;
         void put(List<(double, Color)> next, [int? keep]) {
           final sorted = [...next]..sort((a, b) => a.$1.compareTo(b.$1));
           if (keep != null) at = sorted.indexOf(next[keep]);
-          apply(() {}, (x) => x.copy(
+          apply(() {}, (x) => onLayer(x, (l) => l.copy(
               color: sorted.first.$2,
               color2: sorted.last.$2,
               radial: tab == 2,
               stops: [
                 for (final e in sorted) ...[e.$1, e.$2.toARGB32().toDouble()]
-              ]));
+              ])));
         }
 
+        void choose(int layer) {
+          gradLayer = layer;
+          at = 0;
+          if (layer == 1) {
+            // a new top layer: white that fades away
+            apply(
+                () {},
+                (x) => x.hasOver || x.color2 == null || x.isLine ||
+                        x.type == 'text'
+                    ? x
+                    : x.copy(over: [
+                        0, 45, 0.5, 0.5, 0.7, //
+                        0, 0xFFFFFFFF.toDouble(), 0.6, 0x00FFFFFF.toDouble()
+                      ]));
+          } else {
+            setState(() {});
+          }
+          if (picked.isEmpty) return;
+          tab = layerOf(shapes[picked.first]).radial ? 2 : 1;
+          setSheet(() {});
+        }
+
+        void move(int k, double v) => apply(
+            () {},
+            (x) => onLayer(
+                x, (l) => l.copy(hub: [...l.centre]..[k] = v)));
+
         return [
+          if (s.type != 'text')
+            Row(children: [
+              Expanded(
+                child: chips([
+                  both('Layer 1', 'স্তর ১'),
+                  both('Layer 2', 'স্তর ২')
+                ], gradLayer == 1 && s.hasOver ? 1 : 0, choose),
+              ),
+              if (s.hasOver)
+                TextButton(
+                    onPressed: () {
+                      gradLayer = 0;
+                      at = 0;
+                      apply(() {}, (x) => x.copy(over: const []));
+                      tab = shapes[picked.first].radial ? 2 : 1;
+                      setSheet(() {});
+                    },
+                    child: Text(both('Remove layer 2', 'স্তর ২ মুছুন'))),
+            ]),
           Container(
               height: 36,
               decoration: BoxDecoration(
@@ -7137,22 +7298,42 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     ? null
                     : () => put([...list]..removeAt(at))),
           ]),
+          TextButton.icon(
+              icon: const Icon(Icons.colorize),
+              label: Text(both('Pick from page', 'ছবি থেকে রং তুলুন')),
+              onPressed: () {
+                setState(() {
+                  picking = 0;
+                  dropStop = at;
+                });
+                Navigator.pop(c);
+              }),
           _slider('Position', list[at].$1, 0, 1,
               (v) => put([...list]..[at] = (v, list[at].$2), at)),
+          if (tab == 2) ...[
+            _slider(both('Centre ↔', 'কেন্দ্র ↔'), g.centre[0], -0.5, 1.5,
+                (v) => move(0, v)),
+            _slider(both('Centre ↕', 'কেন্দ্র ↕'), g.centre[1], -0.5, 1.5,
+                (v) => move(1, v)),
+            _slider(both('Size', 'মাপ'), g.centre[2], 0.1, 3, (v) => move(2, v)),
+          ],
           if (tab == 1) ...[
-            _slider('Angle ${s.turnColor.round()}°', s.turnColor, 0, 360,
-                (v) => apply(() {}, (x) => x.copy(turnColor: v))),
+            _slider('Angle ${g.turnColor.round()}°', g.turnColor, 0, 360,
+                (v) => apply(() {},
+                    (x) => onLayer(x, (l) => l.copy(turnColor: v)))),
             chips(const ['→', '↘', '↓', '↙', '←', '↑'],
-                const [0, 45, 90, 135, 180, 270].indexOf(s.turnColor.round()),
+                const [0, 45, 90, 135, 180, 270].indexOf(g.turnColor.round()),
                 (i) => apply(
                     () {},
-                    (x) => x.copy(
-                        turnColor: const [0.0, 45.0, 90.0, 135.0, 180.0, 270.0][i]))),
+                    (x) => onLayer(
+                        x,
+                        (l) => l.copy(
+                            turnColor: const [0.0, 45.0, 90.0, 135.0, 180.0, 270.0][i])))),
           ],
           const SizedBox(height: 8),
           ColorPicker(list[at].$2,
               (v) => put([...list]..[at] = (list[at].$1, v), at),
-              key: ValueKey('stop$at')),
+              key: ValueKey('stop$gradLayer-$at')),
         ];
       }
 
@@ -7268,17 +7449,19 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     () {},
                     (x) => i == 0
                         ? x.copy(noGradient: true)
-                        : x.copy(
-                            color2: x.color2 ?? Colors.white,
-                            stops: x.color2 == null
-                                ? [
-                                    0.0,
-                                    x.color.toARGB32().toDouble(),
-                                    1.0,
-                                    0xFFFFFFFF.toDouble()
-                                  ]
-                                : x.stops,
-                            radial: i == 2));
+                        : onLayer(
+                            x,
+                            (l) => l.copy(
+                                color2: l.color2 ?? Colors.white,
+                                stops: l.color2 == null
+                                    ? [
+                                        0.0,
+                                        l.color.toARGB32().toDouble(),
+                                        1.0,
+                                        0xFFFFFFFF.toDouble()
+                                      ]
+                                    : l.stops,
+                                radial: i == 2)));
               } else {
                 setSheet(() {});
               }
@@ -9491,6 +9674,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
               if (!old[i].isLine && old[i].type != 'image')
                 old[i].color.toARGB32(),
               if (old[i].color2 != null) old[i].color2!.toARGB32(),
+              for (var n = 6; n < old[i].over.length; n += 2)
+                old[i].over[n].toInt(),
               if (old[i].type == 'text'
                   ? old[i].outline > 0
                   : old[i].isLine || old[i].width > 0)
@@ -9506,6 +9691,12 @@ class _CanvasScreenState extends State<CanvasScreen> {
               next[i] = x.copy(
                   color: swap(x.color),
                   color2: x.color2 == null ? null : swap(x.color2!),
+                  over: [
+                    for (var n = 0; n < x.over.length; n++)
+                      n >= 6 && n.isEven
+                          ? swap(Color(x.over[n].toInt())).toARGB32().toDouble()
+                          : x.over[n]
+                  ],
                   stroke: swap(x.stroke),
                   stops: [
                     for (var n = 0; n < x.stops.length; n += 2) ...[
@@ -10761,7 +10952,8 @@ class _EditorPainter extends CustomPainter {
         canvas.drawPath(Path()..addPolygon(h.sublist(0, 4), true), line);
         if (state.gradOn) {
           final ends = state.gradientDots;
-          final colours = state.shapes[state.gradAt].stopList;
+          final colours =
+              state.layerOf(state.shapes[state.gradAt]).stopList;
           final from = ends.length == 2
               ? ends.first
               : state.shapes[state.gradAt].box.center;
@@ -11294,6 +11486,13 @@ class ArtPainter extends CustomPainter {
               ..shader = s.shader;
           }
           canvas.drawPath(s.path, paint);
+          if (s.hasOver) {
+            canvas.drawPath(
+                s.path,
+                Paint()
+                  ..color = Colors.black
+                  ..shader = s.upper.shader);
+          }
           if (s.picture != null) paintShapePhoto(canvas, s, photoFilter(s));
           if (s.deco.pattern != 0) {
             canvas.drawPath(s.path, patternPaint(s.deco));

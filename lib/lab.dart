@@ -1208,6 +1208,8 @@ class _FoldScreenState extends State<FoldScreen> {
         ],
         turnColor: n.direction * 180 / math.pi,
         radial: false,
+        hub: const [],
+        over: const [],
         shadow: inward ? 0 : widget.page.width * 0.008 * shadow,
         blur: inward ? 0 : widget.page.width * 0.035 * shadow);
   }
@@ -1443,6 +1445,8 @@ class _EdgeLight {
         ],
         turnColor: n.direction * 180 / math.pi,
         radial: false,
+        hub: const [],
+        over: const [],
         width: 0,
         shadow: 0,
         blur: 0,

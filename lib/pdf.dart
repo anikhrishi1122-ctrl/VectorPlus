@@ -209,6 +209,9 @@ bool _asPicture(Shape s) {
   if (s.color2 != null && !s.isLine && s.stopList.any((e) => e.$2.a < 0.999)) {
     return true;
   }
+  if (s.hasOver && s.upper.stopList.any((e) => e.$2.a < 0.999)) {
+    return true;
+  }
   return false;
 }
 
@@ -334,9 +337,11 @@ void _gradient(_Pdf pdf, Shape s) {
   final r = s.box, c = r.center;
   final a = s.turnColor * math.pi / 180;
   final half = Offset(math.cos(a), math.sin(a)) * (r.width / 2);
+  final mid =
+      r.topLeft + Offset(s.centre[0] * r.width, s.centre[1] * r.height);
   final where = s.radial
-      ? '/ShadingType 3 /Coords [${_xy(c)} 0 ${_xy(c)} '
-          '${_n(r.shortestSide * 0.7)}]'
+      ? '/ShadingType 3 /Coords [${_xy(mid)} 0 ${_xy(mid)} '
+          '${_n(r.shortestSide * s.centre[2])}]'
       : '/ShadingType 2 /Coords [${_xy(c - half)} ${_xy(c + half)}]';
   if (pdf.eps) {
     pdf.body.write('<< $where /ColorSpace ${pdf.space} '
@@ -489,6 +494,7 @@ Future<void> _shape(_Pdf pdf, Shape s, {bool solid = false}) async {
         pdf.state(s.opacity, s.opacity, s.blend);
         body.write('${geometry}W$rule n\n');
         _gradient(pdf, s);
+        if (s.hasOver) _gradient(pdf, s.upper);
         body.write('Q\n');
       } else if (s.color.a > 0) {
         // "No fill" objects are skipped, so they stay empty
@@ -839,7 +845,10 @@ bool _seeThrough(Shape s) {
   }
   bool thin(Color c) => c.a > 0.001 && c.a < 0.999;
   if (!s.isLine && s.type != 'clip') {
-    if (s.color2 == null ? thin(s.color) : s.stopList.any((e) => e.$2.a < 0.999)) {
+    if ((s.color2 == null
+            ? thin(s.color)
+            : s.stopList.any((e) => e.$2.a < 0.999)) ||
+        (s.hasOver && s.upper.stopList.any((e) => e.$2.a < 0.999))) {
       return true;
     }
   }

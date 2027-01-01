@@ -919,19 +919,38 @@ Future<String> exportSvg(Doc d,
         'transform="rotate(${s.angle * 180 / math.pi} '
         '${r.center.dx} ${r.center.dy})">');
     final second = s.color2;
-    if (second != null && !s.isLine) {
+    String ramp(Shape layer) {
       final name = 'g${gradient++}';
-      final tag = s.radial ? 'radialGradient' : 'linearGradient';
-      final how = s.radial
-          ? 'r="0.7"'
-          : 'gradientTransform="rotate(${s.turnColor} 0.5 0.5)"';
+      final tag = layer.radial ? 'radialGradient' : 'linearGradient';
+      final how = layer.radial
+          ? 'cx="${layer.centre[0]}" cy="${layer.centre[1]}" '
+              'r="${layer.centre[2]}"'
+          : 'gradientTransform="rotate(${layer.turnColor} 0.5 0.5)"';
       out.write('<$tag id="$name" $how>');
-      for (final (at, c) in s.stopList) {
+      for (final (at, c) in layer.stopList) {
         out.write('<stop offset="$at" stop-color="${_hex(c)}" '
             'stop-opacity="${c.a}"/>');
       }
       out.write('</$tag>');
-      fill = 'fill="url(#$name)"';
+      return 'fill="url(#$name)"';
+    }
+
+    if (second != null && !s.isLine) {
+      fill = ramp(s);
+      // two layers: the bottom one as a plain path, the shape itself on top
+      if (s.hasOver &&
+          baked[s] == null &&
+          !const ['text', 'image', 'clip'].contains(s.type)) {
+        final d = s.type == 'combo'
+            ? _comboPath(s)
+            : s.type == 'rect'
+                ? _boxPath(s, r)
+                : s.type == 'pen'
+                    ? _curves(s)
+                    : _outline(s.path);
+        out.write('<path d="$d" fill-rule="evenodd" $fill/>');
+        fill = ramp(s.upper);
+      }
     }
     final paint = '${s.isLine ? 'fill="none"' : fill} $border';
     for (final head in baked[s] == null ? lineHeads(s) : const <ui.Path>[]) {
