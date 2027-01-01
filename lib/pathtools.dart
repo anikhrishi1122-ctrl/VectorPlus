@@ -170,11 +170,100 @@ List<Shape>? knifeCut(Shape x, List<Offset> knife) {
   return _apart(x, rest);
 }
 
+double _signedArea(List<Offset> p) {
+  var sum = 0.0;
+  for (var i = 0; i < p.length; i++) {
+    final a = p[i], b = p[(i + 1) % p.length];
+    sum += a.dx * b.dy - b.dx * a.dy;
+  }
+  return sum;
+}
+
+/// [a] and [b] as one combo, so that the outline stays exact.
+Shape _pair(Shape a, Shape b, int op) {
+  final r = combinePaths([a, b], op).getBounds();
+  return Shape('combo', [r.topLeft, r.bottomRight], a.color,
+      stroke: a.stroke,
+      width: a.width,
+      color2: a.color2,
+      hub: a.hub,
+      over: a.over,
+      opacity: a.opacity,
+      blurStyle: a.blurStyle,
+      blurAmount: a.blurAmount,
+      picture: a.picture,
+      crop: a.crop,
+      kids: [a, b],
+      op: op,
+      source: r);
+}
+
+/// A shape with straight sides through [points].
+Shape _polygon(Shape x, List<Offset> points) => penFrom(
+    x,
+    [
+      [
+        for (final q in points) ...[q, q, q]
+      ]
+    ],
+    true);
+
 /// The separate areas of [x] as shapes of their own; holes stay with theirs.
+/// Each is [x] clipped to a slightly larger frame, so no side gets bent.
 List<Shape> splitApart(Shape x) {
-  final out = _apart(x, contoursOf(x.worldPath));
-  // one area stays as it is, with its exact outline
-  return out.length > 1 ? out : [x];
+  final loops = [
+    for (final (l, _) in contoursOf(x.worldPath))
+      if (_signedArea(l).abs() > 8) l
+  ];
+  final paths = [for (final l in loops) Path()..addPolygon(l, true)];
+  final depth = [
+    for (var i = 0; i < loops.length; i++)
+      [
+        for (var k = 0; k < loops.length; k++)
+          if (k != i && paths[k].contains(loops[i][0])) k
+      ].length
+  ];
+  // an area lying inside the hole of another is left as it is
+  if (depth.any((d) => d > 1)) return [x];
+  final outer = [
+    for (var i = 0; i < loops.length; i++)
+      if (depth[i] == 0) loops[i]
+  ];
+  if (outer.length < 2) return [x];
+  List<Offset> wider(List<Offset> l) {
+    final sign = _signedArea(l) < 0 ? -0.8 : 0.8;
+    final n = l.length;
+    return [
+      for (var i = 0; i < n; i++)
+        () {
+          final d = l[(i + 1) % n] - l[(i - 1 + n) % n];
+          return d.distance < 1e-6
+              ? l[i]
+              : l[i] + Offset(d.dy, -d.dx) / d.distance * sign;
+        }()
+    ];
+  }
+
+  return [for (final l in outer) _pair(x, _polygon(x, wider(l)), 2)];
+}
+
+/// Like [knifeCut] for a closed shape, but its sides are not redrawn.
+List<Shape>? bandCut(Shape x, List<Offset> knife) {
+  final left = <Offset>[], right = <Offset>[];
+  for (var i = 0; i < knife.length; i++) {
+    final d = knife[math.min(knife.length - 1, i + 1)] -
+        knife[math.max(0, i - 1)];
+    final side = d.distance < 1e-6
+        ? Offset.zero
+        : Offset(-d.dy, d.dx) / d.distance * 0.6;
+    left.add(knife[i] + side);
+    right.add(knife[i] - side);
+  }
+  final cut = _pair(x, _polygon(x, [...left, ...right.reversed]), 1);
+  if (contoursOf(cut.worldPath).length == contoursOf(x.worldPath).length) {
+    return null;
+  }
+  return splitApart(cut);
 }
 
 List<Shape> _apart(Shape x, List<(List<Offset>, bool)> rest) {

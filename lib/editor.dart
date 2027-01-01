@@ -3578,24 +3578,52 @@ class _CanvasScreenState extends State<CanvasScreen> {
   final touched = <Shape>{};
   final trail = <Offset>[];
 
+  // The pieces are only for touching: the shapes themselves stay whole, and
+  // an action changes just the shape it is done to.
+  final builderAll = <Shape>{}; // every shape and cut line of this session
+  final touchedAt = <Shape, Offset>{};
+
   void startBuilder() {
-    final pieces = makePieces();
+    final chosen = picked.toList()..sort();
+    final all = [for (final i in chosen) shapes[i]];
+    final pieces = makePieces(from: all);
     if (pieces == null) return;
+    builderAll
+      ..clear()
+      ..addAll(all);
     builderPieces
       ..clear()
       ..addAll(pieces);
+    setState(() => picked = {});
     choose('builder');
     message('Drag across pieces to join them. Turn on Alt to remove.');
   }
 
+  /// The pieces of the shapes as they are now, also after Undo.
+  void refreshPieces() {
+    final now = [
+      for (final x in shapes)
+        if (builderAll.contains(x)) x
+    ];
+    builderPieces.clear();
+    if (now.any((x) => !x.isLine)) {
+      builderPieces.addAll(makePieces(from: now) ?? const []);
+    }
+  }
+
   void builderTouch(Offset to) {
+    if (trail.isEmpty) {
+      refreshPieces();
+      touchedAt.clear();
+    }
     final from = trail.isEmpty ? to : trail.last;
     final steps = math.max(1, ((to - from).distance / 4).ceil());
     for (var i = 1; i <= steps; i++) {
       final p = Offset.lerp(from, to, i / steps)!;
-      for (final x in shapes.reversed) {
-        if (builderPieces.contains(x) && x.worldPath.contains(p)) {
+      for (final x in builderPieces.toList().reversed) {
+        if (x.worldPath.contains(p)) {
           touched.add(x);
+          touchedAt.putIfAbsent(x, () => p);
           break;
         }
       }
@@ -3605,7 +3633,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void builderEnd() {
     final found = [
-      for (final x in shapes)
+      for (final x in builderPieces)
         if (touched.contains(x)) x
     ];
     final first = touched.isEmpty ? null : touched.first;
@@ -3615,37 +3643,81 @@ class _CanvasScreenState extends State<CanvasScreen> {
       setState(() {});
       return;
     }
-    Shape? joined;
-    if (!alt) {
-      final b = combinePaths(found, 0).getBounds();
-      joined = Shape('combo', [b.topLeft, b.bottomRight], first.color,
-          stroke: first.stroke,
-          width: first.width,
-          color2: first.color2,
-          hub: first.hub,
-          over: first.over,
-          opacity: first.opacity,
-          blurStyle: first.blurStyle,
-          blurAmount: first.blurAmount,
-          picture: first.picture,
-          crop: first.crop,
-          kids: found,
-          op: 0,
-          source: b);
-      builderPieces.add(joined);
+    final next = [...shapes];
+    // [from] without [piece], in the same place in the stack
+    void takeAway(Shape from, Shape piece) {
+      final rest = combinePaths([from, piece], 1).getBounds();
+      final at = next.indexOf(from);
+      if (rest.width <= 1 || rest.height <= 1) {
+        next.removeAt(at);
+        return;
+      }
+      final left = joinShapes([from, piece], 1, from);
+      next[at] = left;
+      builderAll.add(left);
     }
-    change([
-      for (final x in shapes)
-        if (identical(x, found.first) && joined != null)
-          joined
-        else if (!found.contains(x))
-          x
-    ]);
+
+    // the top shape under a touch
+    Shape? owner(Offset p) {
+      for (final x in next.reversed) {
+        if (builderAll.contains(x) && !x.isLine && x.worldPath.contains(p)) {
+          return x;
+        }
+      }
+      return null;
+    }
+
+    if (alt) {
+      for (final piece in found) {
+        final from = owner(touchedAt[piece]!);
+        if (from != null) takeAway(from, piece);
+      }
+    } else {
+      final joined = joinShapes(found, 0, first);
+      final owners = {
+        for (final piece in found)
+          for (final x in next)
+            if (builderAll.contains(x) &&
+                !x.isLine &&
+                x.worldPath.contains(touchedAt[piece]!))
+              x
+      };
+      var top = 0;
+      for (final x in owners) {
+        top = math.max(top, next.indexOf(x));
+      }
+      next.insert(math.min(next.length, top + 1), joined);
+      builderAll.add(joined);
+      for (final x in owners) {
+        takeAway(x, joined);
+      }
+    }
+    change(next);
+    setState(refreshPieces);
   }
 
-  List<Shape>? makePieces() {
+  Shape joinShapes(List<Shape> kids, int op, Shape style) {
+    final b = combinePaths(kids, op).getBounds();
+    return Shape('combo', [b.topLeft, b.bottomRight], style.color,
+        stroke: style.stroke,
+        width: style.width,
+        color2: style.color2,
+        hub: style.hub,
+        over: style.over,
+        opacity: style.opacity,
+        blurStyle: style.blurStyle,
+        blurAmount: style.blurAmount,
+        picture: style.picture,
+        crop: style.crop,
+        kids: kids,
+        op: op,
+        source: b);
+  }
+
+  /// With [from] the pieces are only worked out, the page is not changed.
+  List<Shape>? makePieces({List<Shape>? from}) {
     final chosen = picked.toList()..sort();
-    final all = [for (final i in chosen) shapes[i]];
+    final all = from ?? [for (final i in chosen) shapes[i]];
     // pen and line strokes are not pieces: they cut the shapes
     final parts = [
       for (final x in all)
@@ -3655,24 +3727,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
       message('Text, photos and locked shapes cannot be divided');
       return null;
     }
-    Shape join(List<Shape> kids, int op, Shape style) {
-      final b = combinePaths(kids, op).getBounds();
-      return Shape('combo', [b.topLeft, b.bottomRight], style.color,
-          stroke: style.stroke,
-          width: style.width,
-          color2: style.color2,
-          hub: style.hub,
-          over: style.over,
-          opacity: style.opacity,
-          blurStyle: style.blurStyle,
-          blurAmount: style.blurAmount,
-          picture: style.picture,
-          crop: style.crop,
-          kids: kids,
-          op: op,
-          source: b);
-    }
-
     final pieces = <Shape>[];
     for (var mask = 1; mask < (1 << parts.length); mask++) {
       final inside = <Shape>[], outside = <Shape>[];
@@ -3680,9 +3734,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (mask & (1 << i) != 0 ? inside : outside).add(parts[i]);
       }
       var piece =
-          inside.length == 1 ? inside.first : join(inside, 2, inside.last);
+          inside.length == 1 ? inside.first : joinShapes(inside, 2, inside.last);
       if (outside.isNotEmpty) {
-        piece = join([piece, ...outside], 1, inside.last);
+        piece = joinShapes([piece, ...outside], 1, inside.last);
       }
       final r = piece.worldPath.getBounds();
       if (r.width > 1 && r.height > 1) pieces.add(piece);
@@ -3704,18 +3758,20 @@ class _CanvasScreenState extends State<CanvasScreen> {
           beyond(points.last, points[points.length - 2]),
         ];
         final next = [
-          for (final x in pieces) ...knifeCut(x, knife) ?? [x]
+          for (final x in pieces) ...bandCut(x, knife) ?? [x]
         ];
         pieces
           ..clear()
           ..addAll(next);
       }
     }
-    change([
-      for (var i = 0; i < shapes.length; i++)
-        if (!picked.contains(i)) shapes[i],
-      ...pieces
-    ]);
+    if (from == null) {
+      change([
+        for (var i = 0; i < shapes.length; i++)
+          if (!picked.contains(i)) shapes[i],
+        ...pieces
+      ]);
+    }
     return pieces;
   }
 
