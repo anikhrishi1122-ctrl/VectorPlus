@@ -7883,11 +7883,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final words = s.text.split('\n').first.trim();
       final bangla = RegExp('[\u0980-\u09FF]').hasMatch(words);
       String sample(String group) {
-        if (group == 'Bangla') return bangla ? words : 'আমার বাংলা';
+        if (group == 'Bangla') return bangla ? words : 'ভেক্টর প্লাস';
         if (group == 'English') {
-          return bangla || words.isEmpty ? 'My Design' : words;
+          return bangla || words.isEmpty ? 'Vector Plus' : words;
         }
-        return words.isEmpty ? 'My Design' : words;
+        return words.isEmpty ? 'Vector Plus' : words;
       }
 
       Widget card(String family) {
