@@ -3645,9 +3645,14 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   List<Shape>? makePieces() {
     final chosen = picked.toList()..sort();
-    final parts = [for (final i in chosen) shapes[i]];
-    if (!parts.every((x) => canEdit(x) && !x.isLine)) {
-      message('Text, photos, lines and locked shapes cannot be divided');
+    final all = [for (final i in chosen) shapes[i]];
+    // pen and line strokes are not pieces: they cut the shapes
+    final parts = [
+      for (final x in all)
+        if (!x.isLine) x
+    ];
+    if (parts.isEmpty || !all.every(canEdit)) {
+      message('Text, photos and locked shapes cannot be divided');
       return null;
     }
     Shape join(List<Shape> kids, int op, Shape style) {
@@ -3681,6 +3686,25 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
       final r = piece.worldPath.getBounds();
       if (r.width > 1 && r.height > 1) pieces.add(piece);
+    }
+    for (final line in all.where((x) => x.isLine)) {
+      for (final (points, _) in contoursOf(line.worldPath)) {
+        // a little longer at both ends, so a line that stops on the edge cuts
+        Offset beyond(Offset end, Offset near) => (end - near).distance < 1e-6
+            ? end
+            : end + (end - near) / (end - near).distance * 6;
+        final knife = [
+          beyond(points.first, points[1]),
+          ...points,
+          beyond(points.last, points[points.length - 2]),
+        ];
+        final next = [
+          for (final x in pieces) ...knifeCut(x, knife) ?? [x]
+        ];
+        pieces
+          ..clear()
+          ..addAll(next);
+      }
     }
     change([
       for (var i = 0; i < shapes.length; i++)
@@ -5375,6 +5399,16 @@ class _CanvasScreenState extends State<CanvasScreen> {
                                     Navigator.pop(c);
                                     item.$3();
                                   },
+                                      glyph: title == 'Combine'
+                                          ? CustomPaint(
+                                              size: const Size.square(28),
+                                              painter: _CombineIcon(
+                                                  item.$2,
+                                                  _orange,
+                                                  Theme.of(c)
+                                                      .colorScheme
+                                                      .onSurface))
+                                          : null,
                                       onHold: names == null
                                           ? null
                                           : () {
@@ -5398,7 +5432,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
   /// A tinted icon with its name below; filled when it is switched on.
   Widget menuTile(IconData icon, String label, Color colour, bool on,
           double width, VoidCallback onTap,
-          {VoidCallback? onHold}) =>
+          {VoidCallback? onHold, Widget? glyph}) =>
       InkWell(
         onTap: onTap,
         onLongPress: onHold,
@@ -5412,7 +5446,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
               decoration: BoxDecoration(
                   color: on ? colour : colour.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(13)),
-              child: Icon(icon, size: 22, color: on ? Colors.black : colour),
+              child: glyph == null
+                  ? Icon(icon, size: 22, color: on ? Colors.black : colour)
+                  : Center(child: glyph),
             ),
             const SizedBox(height: 4),
             SizedBox(
@@ -6336,6 +6372,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   void combineMenu() {
     final n = picked.length;
+    // lines only cut, so they do not count for Divide and Builder
+    final solid = picked.where((i) => !shapes[i].isLine).length;
     final one = n == 1 ? shapes[picked.first] : null;
     final words = picked.any((i) => shapes[i].type == 'text');
     // a mask needs a closed shape to cut with
@@ -6349,8 +6387,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.join_left, 'Minus Front', () => combine(1), false),
         (Icons.join_inner, 'Overlap', () => combine(2), false),
         (Icons.difference, 'Exclude', () => combine(3), false),
-        if (n <= 4) (Icons.grid_view, 'Divide', divide, false),
-        if (n <= 4) (Icons.construction, 'Builder', startBuilder, false),
+        if (solid > 0 && solid <= 4)
+          (Icons.grid_view, 'Divide', divide, false),
+        if (solid > 0 && solid <= 4)
+          (Icons.construction, 'Builder', startBuilder, false),
         if (n == 2) (Icons.animation, 'Blend Steps', blendSheet, false),
         (Icons.filter_b_and_w, 'Mask', makeMask, false),
       ],
@@ -10794,6 +10834,98 @@ class _CanvasScreenState extends State<CanvasScreen> {
 }
 
 /// - or + : a tap makes one step, holding it keeps stepping.
+/// Icons of the Combine menu: the coloured part is what stays.
+class _CombineIcon extends CustomPainter {
+  const _CombineIcon(this.name, this.fill, this.ink);
+  final String name;
+  final Color fill, ink;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 48);
+    final on = Paint()..color = fill;
+    final line = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4;
+    Path box(double l, double t, double w, [double? h]) =>
+        Path()..addRect(Rect.fromLTWH(l, t, w, h ?? w));
+    Path poly(List<double> v) => Path()
+      ..addPolygon(
+          [for (var i = 0; i < v.length; i += 2) Offset(v[i], v[i + 1])], true);
+    void solid(Path q) => canvas.drawPath(q, on);
+    void edge(Path q) => canvas.drawPath(q, line);
+    // a dashed outline is the part that goes away
+    void gone(Path q) {
+      for (final m in q.computeMetrics()) {
+        for (var d = 0.0; d < m.length; d += 7) {
+          canvas.drawPath(m.extractPath(d, d + 4), line);
+        }
+      }
+    }
+
+    final a = box(6, 6, 24), b = box(18, 18, 24);
+    final both = Path.combine(PathOperation.union, a, b);
+    final front = Path.combine(PathOperation.difference, a, b);
+    switch (name) {
+      case 'Unite':
+        solid(both);
+        edge(both);
+      case 'Minus Front':
+        solid(front);
+        gone(b);
+      case 'Overlap':
+        gone(a);
+        gone(b);
+        solid(box(18, 18, 12));
+      case 'Exclude':
+        solid(Path.combine(PathOperation.xor, a, b));
+        edge(a);
+        edge(b);
+      case 'Divide':
+        solid(poly([3, 3, 27, 3, 27, 13, 13, 13, 13, 27, 3, 27]));
+        solid(box(19, 19, 8));
+        solid(poly([35, 19, 45, 19, 45, 45, 19, 45, 19, 35, 35, 35]));
+      case 'Builder':
+        edge(both);
+        solid(front);
+        canvas.drawCircle(const Offset(34, 34), 11, on);
+        final plus = Paint()
+          ..color = Colors.white
+          ..strokeWidth = 3;
+        canvas.drawLine(const Offset(28, 34), const Offset(40, 34), plus);
+        canvas.drawLine(const Offset(34, 28), const Offset(34, 40), plus);
+      case 'Blend Steps':
+        edge(box(4, 18, 10));
+        canvas.drawRect(const Rect.fromLTWH(18, 16, 12, 14),
+            Paint()..color = fill.withValues(alpha: 0.6));
+        canvas.drawCircle(const Offset(38, 23), 8, on);
+      case 'Mask':
+        canvas.drawCircle(const Offset(24, 24), 17, line);
+        solid(box(9, 16, 30, 6));
+        solid(box(9, 27, 30, 6));
+      default: // Separate
+        solid(box(4, 4, 17));
+        solid(box(27, 27, 17));
+        edge(Path()
+          ..moveTo(27, 21)
+          ..lineTo(39, 9)
+          ..moveTo(31, 9)
+          ..lineTo(39, 9)
+          ..lineTo(39, 17)
+          ..moveTo(21, 27)
+          ..lineTo(9, 39)
+          ..moveTo(9, 31)
+          ..lineTo(9, 39)
+          ..lineTo(17, 39));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CombineIcon o) =>
+      o.name != name || o.fill != fill || o.ink != ink;
+}
+
 class _HoldStep extends StatefulWidget {
   const _HoldStep(
       {required this.icon,
