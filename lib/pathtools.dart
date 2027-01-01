@@ -198,15 +198,16 @@ Shape _pair(Shape a, Shape b, int op) {
       source: r);
 }
 
-/// A shape with straight sides through [points].
-Shape _polygon(Shape x, List<Offset> points) => penFrom(
-    x,
-    [
-      [
-        for (final q in points) ...[q, q, q]
-      ]
-    ],
-    true);
+/// A shape with straight sides along the closed loop [l], with only the few
+/// points it needs: long chains of tiny sides can make Path.combine fail.
+Shape _polygon(Shape x, List<Offset> l) {
+  final p = [...l, l.first];
+  final keep = [
+    ..._keep(p, 0, p.length ~/ 2, 0.3),
+    ..._keep(p, p.length ~/ 2, p.length - 1, 0.3).skip(1)
+  ]..removeLast();
+  return Shape('poly', [for (final i in keep) p[i]], x.color, width: 0);
+}
 
 /// The separate areas of [x] as shapes of their own; holes stay with theirs.
 /// Each is [x] clipped to a slightly larger frame, so no side gets bent.
@@ -244,7 +245,11 @@ List<Shape> splitApart(Shape x) {
     ];
   }
 
-  return [for (final l in outer) _pair(x, _polygon(x, wider(l)), 2)];
+  try {
+    return [for (final l in outer) _pair(x, _polygon(x, wider(l)), 2)];
+  } on StateError {
+    return [x]; // Skia could not work it out: the areas stay together
+  }
 }
 
 /// Like [knifeCut] for a closed shape, but its sides are not redrawn.
@@ -259,11 +264,15 @@ List<Shape>? bandCut(Shape x, List<Offset> knife) {
     left.add(knife[i] + side);
     right.add(knife[i] - side);
   }
-  final cut = _pair(x, _polygon(x, [...left, ...right.reversed]), 1);
-  if (contoursOf(cut.worldPath).length == contoursOf(x.worldPath).length) {
+  try {
+    final cut = _pair(x, _polygon(x, [...left, ...right.reversed]), 1);
+    if (contoursOf(cut.worldPath).length == contoursOf(x.worldPath).length) {
+      return null;
+    }
+    return splitApart(cut);
+  } on StateError {
     return null;
   }
-  return splitApart(cut);
 }
 
 List<Shape> _apart(Shape x, List<(List<Offset>, bool)> rest) {

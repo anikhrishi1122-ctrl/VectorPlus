@@ -3569,8 +3569,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
 
   /// Shape Builder: cut overlapping shapes into separate pieces.
   void divide() {
-    final pieces = makePieces();
-    if (pieces != null) setState(() => picked = {});
+    try {
+      if (makePieces() != null) setState(() => picked = {});
+    } on StateError {
+      message('These shapes could not be divided. Move one a little.');
+    }
   }
 
   // Shape Builder: drag across pieces to join them, with Alt to remove them
@@ -3586,7 +3589,13 @@ class _CanvasScreenState extends State<CanvasScreen> {
   void startBuilder() {
     final chosen = picked.toList()..sort();
     final all = [for (final i in chosen) shapes[i]];
-    final pieces = makePieces(from: all);
+    final List<Shape>? pieces;
+    try {
+      pieces = makePieces(from: all);
+    } on StateError {
+      message('These shapes could not be divided. Move one a little.');
+      return;
+    }
     if (pieces == null) return;
     builderAll
       ..clear()
@@ -3607,7 +3616,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ];
     builderPieces.clear();
     if (now.any((x) => !x.isLine)) {
-      builderPieces.addAll(makePieces(from: now) ?? const []);
+      try {
+        builderPieces.addAll(makePieces(from: now) ?? const []);
+      } on StateError {
+        message('These shapes could not be divided. Move one a little.');
+      }
     }
   }
 
@@ -3643,6 +3656,15 @@ class _CanvasScreenState extends State<CanvasScreen> {
       setState(() {});
       return;
     }
+    try {
+      builderApply(found, first);
+    } on StateError {
+      message('That piece could not be changed. Move a shape a little.');
+    }
+    setState(refreshPieces);
+  }
+
+  void builderApply(List<Shape> found, Shape first) {
     final next = [...shapes];
     // [from] without [piece], in the same place in the stack
     void takeAway(Shape from, Shape piece) {
@@ -3693,7 +3715,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
       }
     }
     change(next);
-    setState(refreshPieces);
   }
 
   Shape joinShapes(List<Shape> kids, int op, Shape style) {
