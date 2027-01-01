@@ -7118,6 +7118,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     var tab = 0; // fill: colour, linear, radial; border: colour, options
     var at = stop; // chosen gradient stop
     var page = 0; // gradient pop-up: 0 colours, 1 direction
+    var shelf = 0; // Color tab: 0 saved and recent, 1 palettes, 2 more
     if (part == 0 && picked.isNotEmpty) {
       if (!shapes[picked.first].hasOver) gradLayer = 0;
       final x = layerOf(shapes[picked.first]);
@@ -7184,6 +7185,66 @@ class _CanvasScreenState extends State<CanvasScreen> {
                           : x.width)));
 
       // ready colours first, then the suggested ones, then the colour box
+      Widget heading(String text) => Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 6),
+            child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(text,
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.bold))),
+          );
+
+      // the colour box comes first, the rest sits in three tabs
+      Widget shelves() => ColorPicker(colour, paint,
+              key: const ValueKey('solid'),
+              more: shelf == 2,
+              middle: [
+                const SizedBox(height: 8),
+                Row(children: [
+                  for (final (i, name) in [
+                    both('Saved & recent', 'সেভ ও রিসেন্ট'),
+                    both('Palettes', 'প্যালেট'),
+                    both('More', 'আরও')
+                  ].indexed)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: ChoiceChip(
+                            showCheckmark: false,
+                            selectedColor: _orange.withValues(alpha: 0.3),
+                            label: Center(child: Text(name)),
+                            selected: shelf == i,
+                            onSelected: (_) => setSheet(() => shelf = i)),
+                      ),
+                    ),
+                ]),
+                if (shelf == 0) ...[
+                  heading(both('Saved colours', 'সেভ করা রং')),
+                  Align(
+                      alignment: Alignment.centerLeft,
+                      child: Palette(colour, paint)),
+                  FutureBuilder<List<int>>(
+                    future: recentColours(),
+                    builder: (_, got) => Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Wrap(spacing: 8, runSpacing: 8, children: [
+                        if (got.data?.isNotEmpty ?? false) Text(tr('Recent')),
+                        for (final v in got.data ?? <int>[]) dot(v, paint),
+                      ]),
+                    ),
+                  ),
+                ],
+                if (shelf == 1) ...[
+            ExpansionTile(
+                title: Text(tr('Ready palettes'),
+                    style: const TextStyle(fontSize: 13)),
+                tilePadding: EdgeInsets.zero,
+                shape: const Border(),
+                children: [paletteRows(onColour: paint)]),
+            suggested(around, paint),
+                ],
+              ]);
+
       List<Widget> solid() => [
             swatches(paint, dropper: () {
               setState(() {
@@ -7195,26 +7256,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
             const SizedBox(height: 6),
             opacitySlider(),
             const SizedBox(height: 6),
-            Palette(colour, paint),
-            ExpansionTile(
-                title: Text(tr('Ready palettes'),
-                    style: const TextStyle(fontSize: 13)),
-                tilePadding: EdgeInsets.zero,
-                shape: const Border(),
-                children: [paletteRows(onColour: paint)]),
-            suggested(around, paint),
-            const SizedBox(height: 10),
-            ColorPicker(colour, paint, key: const ValueKey('solid')),
-            FutureBuilder<List<int>>(
-              future: recentColours(),
-              builder: (_, got) => Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Wrap(spacing: 8, runSpacing: 8, children: [
-                  if (got.data?.isNotEmpty ?? false) Text(tr('Recent')),
-                  for (final v in got.data ?? <int>[]) dot(v, paint),
-                ]),
-              ),
-            ),
+            shelves(),
           ];
 
       List<Widget> gradient() {
@@ -7456,13 +7498,57 @@ class _CanvasScreenState extends State<CanvasScreen> {
         ];
       }
 
+      // stroke choices as pictures with a small name under each
+      Widget pictured(String title, int group, List<String> names, int now,
+              ValueChanged<int> pick) =>
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              heading(title),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final (i, name) in names.indexed)
+                  Semantics(
+                    button: true,
+                    selected: now == i,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => pick(i),
+                      child: Container(
+                        width: 52,
+                        height: 50,
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                            color: now == i
+                                ? _orange.withValues(alpha: 0.3)
+                                : null,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color: now == i ? _orange : Colors.white24)),
+                        child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              CustomPaint(
+                                  size: const Size(28, 20),
+                                  painter: _StrokeIcon(group, i)),
+                              const SizedBox(height: 2),
+                              FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(name,
+                                      style: const TextStyle(fontSize: 10))),
+                            ]),
+                      ),
+                    ),
+                  ),
+              ]),
+            ]),
+          );
+
       List<Widget> options() => [
             _slider(sizeText(width), width, 0, 60,
                 (v) => apply(() => lineWidth = v, (x) => x.copy(width: v))),
             if (s != null)
-              labelled(
-                  'Width',
-                  chips(
+              pictured('Width', 0, 
                       const [
                         'Even',
                         'Taper both',
@@ -7481,7 +7567,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
                                   : (x.profile >= 100
                                       ? x.profile
                                       : packWidths(List.filled(5, 10))),
-                              width: x.width == 0 ? 8 : x.width)))),
+                              width: x.width == 0 ? 8 : x.width))),
             if (s != null && s.profile >= 100)
               for (final (k, name) in const [
                 'Start',
@@ -7500,29 +7586,21 @@ class _CanvasScreenState extends State<CanvasScreen> {
                         (x) => x.copy(
                             profile: packWidths(widthPoints(x.profile)
                               ..[k] = v.round())))),
-            labelled(
-                'Line',
-                chips(
+            pictured('Line', 1, 
                     const ['Solid', 'Dash', 'Long', 'Dots', 'Dash-dot'],
                     s?.dash ?? lineStyle,
                     (i) => apply(
                         () => lineStyle = i,
                         (x) => x.copy(
-                            dash: i, width: x.width == 0 ? 4 : x.width)))),
-            labelled(
-                'Corner',
-                chips(const ['Round', 'Miter', 'Bevel'], s?.join ?? lineJoin,
-                    (i) => apply(() => lineJoin = i, (x) => x.copy(join: i)))),
+                            dash: i, width: x.width == 0 ? 4 : x.width))),
+            pictured('Corner', 2, const ['Round', 'Miter', 'Bevel'], s?.join ?? lineJoin,
+                    (i) => apply(() => lineJoin = i, (x) => x.copy(join: i))),
             if (s != null) ...[
-              labelled(
-                  'Cap',
-                  chips(const ['Round', 'Butt', 'Square'], s.cap,
-                      (i) => apply(() {}, (x) => x.copy(cap: i)))),
+              pictured('Cap', 3, const ['Round', 'Butt', 'Square'], s.cap,
+                      (i) => apply(() {}, (x) => x.copy(cap: i))),
               if (!lineOnly)
-                labelled(
-                    'Side',
-                    chips(const ['Center', 'Inside', 'Outside'], s.side,
-                        (i) => apply(() {}, (x) => x.copy(side: i))))
+                pictured('Side', 4, const ['Center', 'Inside', 'Outside'], s.side,
+                        (i) => apply(() {}, (x) => x.copy(side: i)))
               else ...[
                 for (final start in [true, false])
                   labelled(
@@ -11995,4 +12073,112 @@ class _FloatingToolsState extends State<_FloatingTools> {
             ),
         ]);
       });
+}
+
+/// The small picture on a stroke button: [group] is Width, Line, Corner, Cap
+/// or Side, and [kind] is the choice inside it.
+class _StrokeIcon extends CustomPainter {
+  const _StrokeIcon(this.group, this.kind);
+  final int group, kind;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
+    final solid = Paint()..color = Colors.white;
+    void seg(double a, double b, [double y = 10]) =>
+        canvas.drawLine(Offset(a, y), Offset(b, y), line);
+    switch (group) {
+      case 0: // width along the line
+        final p = Path();
+        if (kind == 0) {
+          seg(3, 25);
+        } else if (kind == 1) {
+          p
+            ..moveTo(2, 10)
+            ..quadraticBezierTo(14, 3, 26, 10)
+            ..quadraticBezierTo(14, 17, 2, 10);
+        } else if (kind == 2) {
+          p.addPolygon(
+              const [Offset(2, 10), Offset(26, 5), Offset(26, 15)], true);
+        } else if (kind == 3) {
+          p.addPolygon(
+              const [Offset(26, 10), Offset(2, 5), Offset(2, 15)], true);
+        } else if (kind == 4) {
+          p
+            ..moveTo(2, 8)
+            ..quadraticBezierTo(14, 0, 26, 8)
+            ..lineTo(26, 12)
+            ..quadraticBezierTo(14, 20, 2, 12)
+            ..close();
+        } else {
+          seg(3, 25, 6);
+          seg(3, 25, 14);
+          canvas.drawCircle(const Offset(9, 6), 3, solid);
+          canvas.drawCircle(const Offset(19, 14), 3, solid);
+        }
+        canvas.drawPath(p, solid);
+      case 1: // dashes: length, gap, length, gap...
+        final parts = const [
+          [22.0, 0.0],
+          [5.0, 3.0],
+          [10.0, 4.0],
+          [2.5, 3.0],
+          [7.0, 3.0, 2.0, 3.0]
+        ][kind];
+        var x = 3.0;
+        for (var i = 0; x < 25; i += 2) {
+          final long = parts[i % parts.length];
+          seg(x, math.min(25, x + long));
+          x += long + parts[(i + 1) % parts.length];
+        }
+      case 2: // corner
+        final p = Path()..moveTo(6, 18);
+        if (kind == 0) {
+          p
+            ..lineTo(6, 10)
+            ..quadraticBezierTo(6, 3, 13, 3);
+        } else if (kind == 1) {
+          p.lineTo(6, 3);
+        } else {
+          p
+            ..lineTo(6, 9)
+            ..lineTo(12, 3);
+        }
+        canvas.drawPath(p..lineTo(24, 3), line);
+      case 3: // cap: the thin marks show where the line really ends
+        canvas.drawLine(
+            const Offset(7, 10),
+            const Offset(21, 10),
+            line
+              ..strokeWidth = 8
+              ..strokeCap = const [
+                StrokeCap.round,
+                StrokeCap.butt,
+                StrokeCap.square
+              ][kind]);
+        final mark = Paint()
+          ..color = Colors.orange
+          ..strokeWidth = 1;
+        for (final x in const [7.0, 21.0]) {
+          canvas.drawLine(Offset(x, 3), Offset(x, 17), mark);
+        }
+      default: // side: thin = the shape's edge, thick = the border
+        const edge = Rect.fromLTWH(7, 3, 14, 14);
+        canvas.drawRect(
+            edge.inflate(const [0.0, -2.0, 2.0][kind]), line..strokeWidth = 2);
+        canvas.drawRect(
+            edge,
+            Paint()
+              ..color = Colors.orange
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StrokeIcon old) =>
+      old.group != group || old.kind != kind;
 }

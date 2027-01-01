@@ -196,9 +196,12 @@ class _Pad extends StatelessWidget {
 
 /// Colour square, colour bar, see-through bar and hex code.
 class ColorPicker extends StatefulWidget {
-  const ColorPicker(this.color, this.onPick, {super.key});
+  const ColorPicker(this.color, this.onPick,
+      {super.key, this.middle = const [], this.more = true});
   final Color color;
   final ValueChanged<Color> onPick;
+  final List<Widget> middle; // shown right under the colour code box
+  final bool more; // CMYK, RGB, Harmony, Image
 
   @override
   State<ColorPicker> createState() => _ColorPickerState();
@@ -300,9 +303,12 @@ class _ColorPickerState extends State<ColorPicker> {
           }
         },
       ),
-      CmykBox(solid, (c) => use(HSVColor.fromColor(c).withAlpha(hsv.alpha)),
-          key: ValueKey('cmyk$hex')),
-      ExpansionTile(
+      ...widget.middle,
+      if (widget.more)
+        CmykBox(solid, (c) => use(HSVColor.fromColor(c).withAlpha(hsv.alpha)),
+            key: ValueKey('cmyk$hex')),
+      if (widget.more)
+        ExpansionTile(
         title: const Text('RGB, Harmony, Image',
             style: TextStyle(fontSize: 13)),
         tilePadding: EdgeInsets.zero,
