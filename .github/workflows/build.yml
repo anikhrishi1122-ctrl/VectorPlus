@@ -69,6 +69,19 @@ jobs:
           get ofl/bangers/Bangers-Regular.ttf Bangers-Regular.ttf
           get apache/luckiestguy/LuckiestGuy-Regular.ttf LuckiestGuy-Regular.ttf
           get ofl/pacifico/Pacifico-Regular.ttf Pacifico-Regular.ttf
+          get ofl/balooda2/BalooDa2%5Bwght%5D.ttf BalooDa2-Regular.ttf
+          get ofl/atma/Atma-Regular.ttf Atma-Regular.ttf
+          get ofl/notoserifbengali/NotoSerifBengali%5Bwdth%2Cwght%5D.ttf NotoSerifBengali-Regular.ttf
+          get ofl/anekbangla/AnekBangla%5Bwdth%2Cwght%5D.ttf AnekBangla-Regular.ttf
+          get ofl/alkatra/Alkatra%5Bwght%5D.ttf Alkatra-Regular.ttf
+          get ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf PlayfairDisplay-Regular.ttf
+          get ofl/lobster/Lobster-Regular.ttf Lobster-Regular.ttf
+          get ofl/dancingscript/DancingScript%5Bwght%5D.ttf DancingScript-Regular.ttf
+          get ofl/greatvibes/GreatVibes-Regular.ttf GreatVibes-Regular.ttf
+          get ofl/cinzel/Cinzel%5Bwght%5D.ttf Cinzel-Regular.ttf
+          get ofl/raleway/Raleway%5Bwght%5D.ttf Raleway-Regular.ttf
+          get ofl/abrilfatface/AbrilFatface-Regular.ttf AbrilFatface-Regular.ttf
+          get apache/permanentmarker/PermanentMarker-Regular.ttf PermanentMarker-Regular.ttf
 
       - name: Create Android folder
         run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
