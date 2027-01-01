@@ -777,6 +777,19 @@ const fontFiles = {
   'Bangers': ['Bangers-Regular.ttf'],
   'LuckiestGuy': ['LuckiestGuy-Regular.ttf'],
   'Pacifico': ['Pacifico-Regular.ttf'],
+  'BalooDa2': ['BalooDa2-Regular.ttf'],
+  'Atma': ['Atma-Regular.ttf'],
+  'NotoSerifBengali': ['NotoSerifBengali-Regular.ttf'],
+  'AnekBangla': ['AnekBangla-Regular.ttf'],
+  'Alkatra': ['Alkatra-Regular.ttf'],
+  'PlayfairDisplay': ['PlayfairDisplay-Regular.ttf'],
+  'Lobster': ['Lobster-Regular.ttf'],
+  'DancingScript': ['DancingScript-Regular.ttf'],
+  'GreatVibes': ['GreatVibes-Regular.ttf'],
+  'Cinzel': ['Cinzel-Regular.ttf'],
+  'Raleway': ['Raleway-Regular.ttf'],
+  'AbrilFatface': ['AbrilFatface-Regular.ttf'],
+  'PermanentMarker': ['PermanentMarker-Regular.ttf'],
 };
 
 Iterable<Shape> _everyShape(List<Shape> list) sync* {

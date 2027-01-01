@@ -369,8 +369,8 @@ List<_Anchor> _smooth(List<Offset> raw) {
 final _fonts = <String, FontFile?>{};
 
 Future<FontFile?> _fontFor(Shape s) async {
-  // the phone's own font cannot be read; Pacifico swaps letter forms
-  if (s.font.isEmpty || s.font == 'Pacifico') return null;
+  // the phone's own font cannot be read; joined fonts swap letter forms
+  if (s.font.isEmpty || joinedFonts.contains(s.font)) return null;
   final files = fontFiles[s.font] ?? const <String>[];
   String? file;
   for (final f in files) {

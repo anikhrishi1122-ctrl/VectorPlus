@@ -574,7 +574,7 @@ List<Shape> _gathered(List<Shape> shapes) {
 Future<bool> _liveText(_Pdf pdf, Shape s) async {
   if (s.outline > 0 || s.fx.rings.isNotEmpty || s.fx.words.isNotEmpty ||
       s.fx.kern.isNotEmpty || s.bent || s.deco.warp != 0 ||
-      s.color2 != null || s.font.isEmpty || s.font == 'Pacifico') {
+      s.color2 != null || s.font.isEmpty || joinedFonts.contains(s.font)) {
     return false;
   }
   // English letters, digits and signs only

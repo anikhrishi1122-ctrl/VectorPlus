@@ -153,6 +153,11 @@ const builtInFonts = {
   'Galada': ('Galada', 'Bangla'),
   'TiroBangla': ('Tiro Bangla', 'Bangla'),
   'Mina': ('Mina', 'Bangla'),
+  'BalooDa2': ('Baloo Da 2', 'Bangla'),
+  'Atma': ('Atma', 'Bangla'),
+  'NotoSerifBengali': ('Noto Serif Bengali', 'Bangla'),
+  'AnekBangla': ('Anek Bangla', 'Bangla'),
+  'Alkatra': ('Alkatra', 'Bangla'),
   'Anton': ('Anton', 'English'),
   'BebasNeue': ('Bebas Neue', 'English'),
   'Montserrat': ('Montserrat', 'English'),
@@ -162,7 +167,19 @@ const builtInFonts = {
   'Bangers': ('Bangers', 'English'),
   'LuckiestGuy': ('Luckiest Guy', 'English'),
   'Pacifico': ('Pacifico', 'English'),
+  'PlayfairDisplay': ('Playfair Display', 'English'),
+  'Lobster': ('Lobster', 'English'),
+  'DancingScript': ('Dancing Script', 'English'),
+  'GreatVibes': ('Great Vibes', 'English'),
+  'Cinzel': ('Cinzel', 'English'),
+  'Raleway': ('Raleway', 'English'),
+  'AbrilFatface': ('Abril Fatface', 'English'),
+  'PermanentMarker': ('Permanent Marker', 'English'),
 };
+
+/// Joined handwriting: the font changes letter shapes, so the drawing is
+/// traced instead of taking single letters from the file.
+const joinedFonts = {'Pacifico', 'Lobster', 'DancingScript', 'GreatVibes'};
 
 /// Fonts the user added from phone storage: family -> file as base64.
 final myFonts = <String, String>{};
@@ -7845,90 +7862,163 @@ class _CanvasScreenState extends State<CanvasScreen> {
         setSheet(() {});
       }
 
-      Widget title(String text) => Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(text, style: TextStyle(color: _orange)),
-          );
+      void choose(String family) {
+        if (family.isNotEmpty) {
+          recent.remove(family);
+          recent.insert(0, family);
+          if (recent.length > 5) recent.removeLast();
+          prefs.setString('fonts_recent', recent.join('|'));
+        }
+        apply((x) => x.copy(font: family));
+      }
 
-      Widget row(String family, String name, String group,
-              [Widget? remove]) =>
-          ListTile(
-            dense: true,
-            title: Text(
-                group == 'Bangla' ? '$name  আমার বাংলা' : name,
-                style: TextStyle(
-                    fontSize: 22,
-                    fontFamily: family.isEmpty ? null : family)),
-            selected: s.font == family,
-            selectedColor: _orange,
-            trailing: remove,
-            onTap: () {
-              if (family.isNotEmpty) {
-                recent.remove(family);
-                recent.insert(0, family);
-                if (recent.length > 5) recent.removeLast();
-                prefs.setString('fonts_recent', recent.join('|'));
-              }
-              apply((x) => x.copy(font: family));
-            },
-            onLongPress: () {
-              if (family.isEmpty) return;
-              stars.contains(family)
-                  ? stars.remove(family)
-                  : stars.add(family);
-              prefs.setString('fonts_star', stars.join('|'));
-              setSheet(() {});
-            },
-          );
+      void star(String family) {
+        if (family.isEmpty) return;
+        stars.contains(family) ? stars.remove(family) : stars.add(family);
+        prefs.setString('fonts_star', stars.join('|'));
+        setSheet(() {});
+      }
+
+      // the person's own words, when the font's group can show them
+      final words = s.text.split('\n').first.trim();
+      final bangla = RegExp('[\u0980-\u09FF]').hasMatch(words);
+      String sample(String group) {
+        if (group == 'Bangla') return bangla ? words : 'আমার বাংলা';
+        if (group == 'English') {
+          return bangla || words.isEmpty ? 'My Design' : words;
+        }
+        return words.isEmpty ? 'My Design' : words;
+      }
+
+      Widget card(String family) {
+        final built = builtInFonts[family];
+        final mine = myFonts.containsKey(family);
+        return Container(
+          height: 76,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+                color: s.font == family ? _orange : Colors.white24,
+                width: s.font == family ? 2 : 1),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => choose(family),
+            onLongPress: () => star(family),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10, right: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(
+                        child: Text(built?.$1 ?? family,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.white60))),
+                    if (mine)
+                      InkResponse(
+                        onTap: () async {
+                          await removeFont(family);
+                          if (c.mounted) setSheet(() {});
+                        },
+                        child: const Padding(
+                            padding: EdgeInsets.all(5),
+                            child: Icon(Icons.delete_outline, size: 18)),
+                      ),
+                    if (family.isNotEmpty)
+                      InkResponse(
+                        onTap: () => star(family),
+                        child: Padding(
+                            padding: const EdgeInsets.all(5),
+                            child: Icon(
+                                stars.contains(family)
+                                    ? Icons.star
+                                    : Icons.star_border,
+                                size: 18)),
+                      )
+                    else
+                      const SizedBox(height: 28),
+                  ]),
+                  Expanded(
+                    child: Text(sample(built?.$2 ?? ''),
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.clip,
+                        style: TextStyle(
+                            fontSize: 21,
+                            height: 1.4,
+                            fontFamily: family.isEmpty ? null : family)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+
+      // a heading and its fonts, two in a row
+      List<Widget> group(String text, Iterable<String> families) {
+        final list = [
+          for (final f in families)
+            if (builtInFonts.containsKey(f) || myFonts.containsKey(f)) f
+        ];
+        if (list.isEmpty) return [];
+        return [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
+            child: Text(text, style: TextStyle(color: _orange)),
+          ),
+          for (var i = 0; i < list.length; i += 2)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(children: [
+                Expanded(child: card(list[i])),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: i + 1 < list.length
+                        ? card(list[i + 1])
+                        : const SizedBox()),
+              ]),
+            ),
+        ];
+      }
+
+      Iterable<String> built(String g) => [
+            for (final f in builtInFonts.entries)
+              if (f.value.$2 == g) f.key
+          ];
 
       return ListView(
         shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
           Row(children: [
-            Expanded(
-              child: SwitchListTile(
-                  title: Text(tr('Bold')),
-                  value: s.bold,
-                  onChanged: (v) => apply((x) => x.copy(bold: v))),
-            ),
-            Expanded(
-              child: SwitchListTile(
-                  title: Text(tr('Italic')),
-                  value: s.italic,
-                  onChanged: (v) => apply((x) => x.copy(italic: v))),
-            ),
+            FilterChip(
+                label: Text(tr('Bold')),
+                selected: s.bold,
+                onSelected: (v) => apply((x) => x.copy(bold: v))),
+            const SizedBox(width: 8),
+            FilterChip(
+                label: Text(tr('Italic')),
+                selected: s.italic,
+                onSelected: (v) => apply((x) => x.copy(italic: v))),
+            const Spacer(),
+            ActionChip(
+                avatar: const Icon(Icons.add, size: 18),
+                label: Text(both('Phone font', 'ফোনের ফন্ট')),
+                onPressed: () async {
+                  await addFonts();
+                  if (c.mounted) setSheet(() {});
+                }),
           ]),
-          ListTile(
-            leading: const Icon(Icons.add),
-            title: Text(tr('Add font from phone')),
-            onTap: () async {
-              await addFonts();
-              if (c.mounted) setSheet(() {});
-            },
-          ),
-          title(both('Favourite (long-press a font)',
-              'পছন্দের (ফন্ট চেপে ধরে রাখুন)')),
-          for (final f in stars) row(f, '★ $f', ''),
-          if (recent.isNotEmpty) title('Recent'),
-          for (final f in recent) row(f, f, ''),
-          if (myFonts.isNotEmpty) title('My fonts'),
-          for (final family in myFonts.keys.toList())
-            row(
-              family,
-              family,
-              'My fonts',
-              IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await removeFont(family);
-                    if (c.mounted) setSheet(() {});
-                  }),
-            ),
-          for (final group in ['Bangla', 'English', 'Phone']) ...[
-            title(group),
-            for (final f in builtInFonts.entries)
-              if (f.value.$2 == group) row(f.key, f.value.$1, group),
-          ],
+          ...group(both('Favourite', 'পছন্দের'), stars),
+          ...group(both('Recent', 'সাম্প্রতিক'), recent),
+          ...group(both('My fonts', 'আমার ফন্ট'), myFonts.keys),
+          ...group(both('Bangla', 'বাংলা'), built('Bangla')),
+          ...group('English', built('English')),
+          ...group(both('Phone', 'ফোন'), built('Phone')),
         ],
       );
     });
