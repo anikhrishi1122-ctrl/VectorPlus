@@ -3687,6 +3687,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
       final r = piece.worldPath.getBounds();
       if (r.width > 1 && r.height > 1) pieces.add(piece);
     }
+    // areas that do not touch are pieces of their own
+    final single = [for (final x in pieces) ...splitApart(x)];
+    pieces
+      ..clear()
+      ..addAll(single);
     for (final line in all.where((x) => x.isLine)) {
       for (final (points, _) in contoursOf(line.worldPath)) {
         // a little longer at both ends, so a line that stops on the edge cuts

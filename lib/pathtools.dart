@@ -167,7 +167,17 @@ List<Shape>? knifeCut(Shape x, List<Offset> knife) {
   final rest = contoursOf(
       Path.combine(PathOperation.difference, whole, band));
   if (rest.length == contoursOf(whole).length) return null;
+  return _apart(x, rest);
+}
 
+/// The separate areas of [x] as shapes of their own; holes stay with theirs.
+List<Shape> splitApart(Shape x) {
+  final out = _apart(x, contoursOf(x.worldPath));
+  // one area stays as it is, with its exact outline
+  return out.length > 1 ? out : [x];
+}
+
+List<Shape> _apart(Shape x, List<(List<Offset>, bool)> rest) {
   double area(List<Offset> p) {
     var sum = 0.0;
     for (var i = 0; i < p.length; i++) {
