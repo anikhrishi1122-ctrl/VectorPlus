@@ -7456,16 +7456,6 @@ class _CanvasScreenState extends State<CanvasScreen> {
                     ? null
                     : () => put([...list]..removeAt(at))),
           ]),
-          TextButton.icon(
-              icon: const Icon(Icons.colorize),
-              label: Text(both('Pick from page', 'ছবি থেকে রং তুলুন')),
-              onPressed: () {
-                setState(() {
-                  picking = 0;
-                  dropStop = at;
-                });
-                Navigator.pop(c);
-              }),
           _slider('Position', list[at].$1, 0, 1,
               (v) => put([...list]..[at] = (v, list[at].$2), at)),
           const SizedBox(height: 8),
