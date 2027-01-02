@@ -5627,8 +5627,10 @@ class _CanvasScreenState extends State<CanvasScreen> {
                   : Center(child: glyph),
             ),
             const SizedBox(height: 4),
-            SizedBox(
+            Container(
               height: 16,
+              // a gap, so long names of two neighbours never touch
+              padding: const EdgeInsets.symmetric(horizontal: 3),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Text(tr(label), style: const TextStyle(fontSize: 11)),
@@ -10302,6 +10304,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
     'back': ('Send to back', 'সবার পেছনে', Icons.flip_to_back),
     'group': ('Group / Ungroup', 'গ্রুপ / আনগ্রুপ', Icons.link),
     'merge': ('Merge / Unmerge', 'মার্জ / আলাদা', Icons.layers),
+    'edit': ('Edit tools', 'এডিট টুল', Icons.tune),
+    'dropper': ('Eyedropper', 'আইড্রপার', Icons.colorize),
   };
 
   Widget quickButton(int slot) {
@@ -10367,6 +10371,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         'front' => both('Front', 'সামনে'),
         'back' => both('Back', 'পেছনে'),
         'group' => on ? both('Ungroup', 'আনগ্রুপ') : both('Group', 'গ্রুপ'),
+        'edit' => both('Edit', 'এডিট'),
+        'dropper' => both('Dropper', 'ড্রপার'),
         _ => on ? both('Unmerge', 'আলাদা') : both('Merge', 'মার্জ'),
       };
 
@@ -10409,6 +10415,17 @@ class _CanvasScreenState extends State<CanvasScreen> {
       noFill();
       return;
     }
+    // the next tap on the page gives its colour to Fill
+    if (id == 'dropper') {
+      if (picked.any((i) => shapes[i].locked)) {
+        return message('This shape is locked');
+      }
+      setState(() {
+        picking = 0;
+        dropStop = -1;
+      });
+      return;
+    }
     // the photo being traced is left alone
     bool mine(Shape x) => x.name != 'Reference';
     if (picked.isEmpty) {
@@ -10436,6 +10453,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
       edit((x) => x.copy(locked: lock));
     } else if (picked.any((i) => shapes[i].locked)) {
       message('This shape is locked');
+    } else if (id == 'edit') {
+      editMenu();
     } else if (id == 'group') {
       if (picked.length < 2) {
         message(both('Select two or more shapes (press Multi)',
