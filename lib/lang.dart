@@ -178,6 +178,7 @@ const _bangla = {
   'Remove': 'সরান',
   'Remove photo': 'ছবি সরান',
   'Repeat': 'পুনরাবৃত্তি',
+  'Link': 'লিংক',
   'Right': 'ডানে',
   'Same colour': 'একই রং',
   'Separate': 'আলাদা',

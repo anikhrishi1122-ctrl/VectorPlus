@@ -240,7 +240,11 @@ Future<String> exportPdf(Doc d,
 
   object('<< /Type /Catalog /Pages 2 0 R >>');
   object('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  // the link boxes are objects 6 and up
+  final links = linkNotes(d, 72 / 300, 0);
+  final refs = [for (var i = 0; i < links.length; i++) '${6 + i} 0 R'];
   object('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $w $h] '
+      '${links.isEmpty ? '' : '/Annots [${refs.join(' ')}] '}'
       '/Resources << /XObject << /P 4 0 R >> >> /Contents 5 0 R >>');
   object(
       '<< /Type /XObject /Subtype /Image /Width ${image.width} '
@@ -249,6 +253,9 @@ Future<String> exportPdf(Doc d,
       jpg);
   final draw = 'q $w 0 0 $h 0 0 cm /P Do Q'.codeUnits;
   object('<< /Length ${draw.length} >>', draw);
+  for (final note in links) {
+    object(note);
+  }
   final table = out.length;
   out.addAll('xref\n0 ${starts.length + 1}\n0000000000 65535 f \n'.codeUnits);
   for (final at in starts) {

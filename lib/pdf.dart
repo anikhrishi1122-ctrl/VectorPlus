@@ -712,6 +712,53 @@ Shape _bleeding(Shape s, Doc d, double extra) {
   return s.copy(points: [big.topLeft, big.bottomRight], radius: 0, width: 0);
 }
 
+/// What a tap on [typed] should open, or null when it is no link.
+String? linkTarget(String typed) {
+  // Bangla digits in a phone number work too
+  var t = typed.trim().replaceAllMapped(RegExp('[০-৯]'),
+      (m) => '${m[0]!.codeUnitAt(0) - '০'.codeUnitAt(0)}');
+  if (t.isEmpty) return null;
+  if (!RegExp(r'^(https?|mailto|tel|sms):', caseSensitive: false).hasMatch(t)) {
+    if (RegExp(r'^\+?[0-9 ()\-]{5,}$').hasMatch(t)) {
+      t = 'tel:${t.replaceAll(RegExp(r'[ ()\-]'), '')}';
+    } else if (RegExp(r'^[^\s@/]+@[^\s@/]+\.[^\s@/]+$').hasMatch(t)) {
+      t = 'mailto:$t';
+    } else if (t.contains('.') && !t.contains(RegExp(r'\s'))) {
+      t = 'https://$t';
+    } else {
+      return null;
+    }
+  }
+  return Uri.tryParse(t)?.toString();
+}
+
+/// The tap areas of one page: a box around every shape that has a link.
+/// [unit]: points to a design pixel, [edge]: room left for crop marks.
+List<String> linkNotes(Doc d, double unit, double edge) {
+  final notes = <String>[];
+  for (final s in d.shapes) {
+    if (s.hidden || s.link.isEmpty) continue;
+    final target = linkTarget(s.link);
+    if (target == null) continue;
+    // thin lines get a little room for the finger
+    final r = s.visual
+        .inflate(math.max(s.width / 2, 2.0))
+        .intersect(Offset.zero & Size(d.w, d.h));
+    if (r.width <= 0 || r.height <= 0) continue;
+    final address = target
+        .replaceAll(r'\', r'\\')
+        .replaceAll('(', r'\(')
+        .replaceAll(')', r'\)');
+    notes.add('<< /Type /Annot /Subtype /Link /F 4 /Border [0 0 0] '
+        '/Rect [${_n(edge + r.left * unit)} '
+        '${_n(edge + (d.h - r.bottom) * unit)} '
+        '${_n(edge + r.right * unit)} '
+        '${_n(edge + (d.h - r.top) * unit)}] '
+        '/A << /S /URI /URI ($address) >> >>\n');
+  }
+  return notes;
+}
+
 /// A one page PDF of the design.
 /// [marks]: 3 mm bleed around the page and crop marks outside it.
 Future<Uint8List> vectorPdf(Doc d,
@@ -787,6 +834,7 @@ Future<Uint8List> vectorPdf(Doc d,
   final content = zlib.encode(pdf.body.toString().codeUnits);
   final drawing = pdf.add(
       '<< /Filter /FlateDecode /Length ${content.length} >>', content);
+  final links = [for (final n in linkNotes(d, unit, edge)) pdf.add(n)];
   final page = '<< /Type /Page /Parent 2 0 R '
       '/MediaBox [0 0 ${_n(w + edge * 2)} ${_n(h + edge * 2)}] '
       '/TrimBox [${_n(edge)} ${_n(edge)} ${_n(w + edge)} ${_n(h + edge)}] '
@@ -795,6 +843,7 @@ Future<Uint8List> vectorPdf(Doc d,
       '${_n(w + edge + (marks ? bleed : 0))} '
       '${_n(h + edge + (marks ? bleed : 0))}] '
       '/Group << /S /Transparency /CS ${pdf.space} >> '
+      '${links.isEmpty ? '' : '/Annots [${links.map((i) => '$i 0 R').join(' ')}] '}'
       '/Resources 4 0 R /Contents $drawing 0 R >>\n';
   if (first.isEmpty) {
     first = page;

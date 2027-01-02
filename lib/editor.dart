@@ -40,6 +40,7 @@ import 'table.dart';
 import 'composer.dart';
 import 'tabletemplates.dart';
 import 'qrmake.dart';
+import 'pdf.dart' show linkTarget;
 
 part 'lab.dart';
 
@@ -368,7 +369,9 @@ class Shape {
       this.fadeFrom = 0,
       this.fadeTo = 1,
       this.fadeFlip = false,
-      this.crop = const Rect.fromLTRB(0, 0, 1, 1)});
+      this.crop = const Rect.fromLTRB(0, 0, 1, 1),
+      this.link = ''});
+  final String link; // opens when tapped in a PDF, '' = none
   final int blend; // index in blendModes
   final String name; // layer name the person gave, '' = none
   final String groupName; // name of the group it is in, '' = none
@@ -580,6 +583,7 @@ class Shape {
           double? outline,
           TextFx? fx,
           Deco? deco,
+          String? link,
           double? spacing,
           double? lineHeight,
           int? textAlign,
@@ -679,6 +683,7 @@ class Shape {
           outline: outline ?? this.outline,
           fx: fx ?? this.fx,
           deco: deco ?? this.deco,
+          link: link ?? this.link,
           spacing: spacing ?? this.spacing,
           lineHeight: lineHeight ?? this.lineHeight,
           textAlign: textAlign ?? this.textAlign,
@@ -1142,6 +1147,7 @@ class Shape {
         'hs': headSize,
         'pf': profile,
         if (sym != 0) 'sy': sym,
+        if (link.isNotEmpty) 'ln': link,
         'cv': curve,
         'sl': slide,
         'fi': filter,
@@ -1229,6 +1235,7 @@ class Shape {
       headSize: (j['hs'] as num?)?.toDouble() ?? 1,
       profile: j['pf'] ?? 0,
       sym: j['sy'] ?? 0,
+      link: j['ln'] ?? '',
       radius: (j['rd'] as num?)?.toDouble() ?? 0,
       radii: [for (final v in j['rs'] ?? []) (v as num).toDouble()],
       picture: pictures?[j['img']],
@@ -4812,6 +4819,79 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ];
   }
 
+  /// A web address, phone number or e-mail for the chosen thing.
+  Future<void> linkSheet() async {
+    final i = picked.first;
+    if (shapes[i].locked) return message('This shape is locked');
+    var value = shapes[i].link;
+    var wrong = false;
+    String? result; // null = closed without a choice
+    await sheet((c, setSheet) {
+      void done() {
+        final typed = value.trim();
+        if (typed.isNotEmpty && linkTarget(typed) == null) {
+          setSheet(() => wrong = true);
+          return;
+        }
+        result = typed;
+        Navigator.pop(c);
+      }
+
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(both('Link', 'লিংক'),
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              TextFormField(
+                initialValue: value,
+                autofocus: value.isEmpty,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                onChanged: (v) {
+                  value = v;
+                  if (wrong) setSheet(() => wrong = false);
+                },
+                onFieldSubmitted: (_) => done(),
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  hintText: 'www.example.com',
+                  helperText: both('Website, phone number or e-mail',
+                      'ওয়েবসাইট, ফোন নম্বর বা ইমেইল লিখুন'),
+                  errorText: wrong
+                      ? both('This link is not right', 'লিংকটা ঠিক নেই')
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      result = '';
+                      Navigator.pop(c);
+                    },
+                    child: Text(both('Remove', 'মুছুন')),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(onPressed: done, child: Text(tr('OK'))),
+                ),
+              ]),
+            ]),
+      );
+    });
+    final link = result;
+    if (link == null || !mounted || link == shapes[i].link) return;
+    edit((s) => s.copy(link: link));
+  }
+
   Future<String?> askText(String old) {
     var value = old;
     return showDialog<String>(
@@ -5435,7 +5515,9 @@ class _CanvasScreenState extends State<CanvasScreen> {
     ].contains(label)) {
       return 3;
     }
-    return const ['Repeat', 'Again', 'Isolate', 'Shape Fill'].contains(label) ? 4 : 0;
+    return const ['Repeat', 'Again', 'Isolate', 'Shape Fill', 'Link'].contains(label)
+        ? 4
+        : 0;
   }
 
   int editTab = 0; // the section last opened in the Edit menu
@@ -6889,6 +6971,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
         (Icons.center_focus_strong, 'Isolate', isolate, false),
       (Icons.line_style, 'Border', () => colorSheet(1), first.dash > 0),
       (Icons.copy_all, 'Repeat', repeatSheet, false),
+      if (one != null)
+        (Icons.add_link, 'Link', linkSheet, one.link.isNotEmpty),
       if (const ['rect', 'image', 'poly'].contains(one?.type))
         (Icons.rounded_corner, 'Corner', cornerSheet, false),
       if (one != null && one.hasNodes)
