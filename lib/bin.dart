@@ -163,10 +163,11 @@ class _BinScreenState extends State<BinScreen> {
     await load();
     busy = false;
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok
+      ScaffoldMessenger.of(context).showSnackBar(noteBar(
+          context,
+          ok
               ? both('Restored', 'ফেরত এসেছে')
-              : both('Could not restore', 'ফেরত আনা গেল না'))));
+              : both('Could not restore', 'ফেরত আনা গেল না')));
     }
   }
 

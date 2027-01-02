@@ -175,8 +175,85 @@ const builtInFonts = {
   'Raleway': ('Raleway', 'English'),
   'AbrilFatface': ('Abril Fatface', 'English'),
   'PermanentMarker': ('Permanent Marker', 'English'),
+  'Nunito': ('Nunito', 'English'),
+  'Rubik': ('Rubik', 'English'),
+  'Quicksand': ('Quicksand', 'English'),
+  'Comfortaa': ('Comfortaa', 'English'),
+  'Fredoka': ('Fredoka', 'English'),
+  'VarelaRound': ('Varela Round', 'English'),
 };
 
+/// The app's notes: a dark box with an accent border, only as wide as its one
+/// or two lines of words.
+SnackBar noteBar(BuildContext context, String words,
+    {Duration duration = const Duration(seconds: 4),
+    String? button,
+    VoidCallback? onPressed}) {
+  const side = 16.0;
+  final scale = MediaQuery.textScalerOf(context);
+  final theme = Theme.of(context).textTheme;
+  final painter = TextPainter(
+      textDirection: TextDirection.ltr, textAlign: TextAlign.center);
+  // the room the button takes, with the gaps around it
+  var action = 0.0;
+  if (button != null) {
+    painter.text = TextSpan(text: button, style: theme.labelLarge);
+    painter.textScaler = scale;
+    painter.layout();
+    action = math.max(64.0, painter.width + 24) + 12;
+  }
+  final end = button == null ? side : 8.0;
+  final room = MediaQuery.sizeOf(context).width - 24 - side - end - action;
+  var style = theme.bodyMedium!
+      .copyWith(color: Colors.white, height: 1.4, fontSize: 14);
+  int lines(double width) {
+    painter.text = TextSpan(text: words, style: style);
+    painter.textScaler = scale;
+    painter.layout(maxWidth: width);
+    return painter.computeLineMetrics().length;
+  }
+
+  // a long note gets smaller letters rather than a third line
+  while (lines(room) > 2 && style.fontSize! > 10) {
+    style = style.copyWith(fontSize: style.fontSize! - .5);
+  }
+  // the narrowest box with the same number of lines keeps them even
+  final count = lines(room);
+  var low = 0.0, high = room;
+  while (high - low > 1) {
+    final middle = (low + high) / 2;
+    lines(middle) > count ? low = middle : high = middle;
+  }
+  lines(high);
+  var widest = 0.0;
+  for (final line in painter.computeLineMetrics()) {
+    if (line.width > widest) widest = line.width;
+  }
+  painter.dispose();
+
+  return SnackBar(
+    duration: duration,
+    persist: false,
+    behavior: SnackBarBehavior.floating,
+    width: widest.ceilToDouble() + 2 + side + end + action,
+    padding: EdgeInsets.fromLTRB(side, button == null ? 10 : 2, end,
+        button == null ? 10 : 2),
+    actionOverflowThreshold: 1,
+    backgroundColor: const Color(0xFF2C2A2E),
+    shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: _orange, width: 1.5)),
+    content: Text(words,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: style),
+    action: button == null
+        ? null
+        : SnackBarAction(
+            label: button, textColor: _orange, onPressed: onPressed!),
+  );
+}
 /// Joined handwriting: the font changes letter shapes, so the drawing is
 /// traced instead of taking single letters from the file.
 const joinedFonts = {'Pacifico', 'Lobster', 'DancingScript', 'GreatVibes'};
@@ -5061,8 +5138,8 @@ class _CanvasScreenState extends State<CanvasScreen> {
   }
 
   void message(String text) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr(text))));
+    ScaffoldMessenger.of(context).showSnackBar(
+        noteBar(context, tr(text), duration: const Duration(seconds: 3)));
   }
 
   void combine(int op) {

@@ -790,6 +790,12 @@ const fontFiles = {
   'Raleway': ['Raleway-Regular.ttf'],
   'AbrilFatface': ['AbrilFatface-Regular.ttf'],
   'PermanentMarker': ['PermanentMarker-Regular.ttf'],
+  'Nunito': ['Nunito-Regular.ttf'],
+  'Rubik': ['Rubik-Regular.ttf'],
+  'Quicksand': ['Quicksand-Regular.ttf'],
+  'Comfortaa': ['Comfortaa-Regular.ttf'],
+  'Fredoka': ['Fredoka-Regular.ttf'],
+  'VarelaRound': ['VarelaRound-Regular.ttf'],
 };
 
 Iterable<Shape> _everyShape(List<Shape> list) sync* {

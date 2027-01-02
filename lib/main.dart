@@ -34,14 +34,13 @@ void _problem(Object error, StackTrace? stack) {
   final report = full.length > 3000 ? full.substring(0, 3000) : full;
   // the error may come while the screen is being built, so the note waits
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    _messenger.currentState?.showSnackBar(SnackBar(
-      content: Text(both('Something went wrong', 'একটি সমস্যা হয়েছে')),
-      duration: const Duration(seconds: 8),
-      persist: false,
-      action: SnackBarAction(
-          label: both('Copy', 'কপি'),
-          onPressed: () => Clipboard.setData(ClipboardData(text: report))),
-    ));
+    final below = _messenger.currentContext;
+    if (below == null) return;
+    _messenger.currentState?.showSnackBar(noteBar(
+        below, both('Something went wrong', 'একটি সমস্যা হয়েছে'),
+        duration: const Duration(seconds: 8),
+        button: both('Copy', 'কপি'),
+        onPressed: () => Clipboard.setData(ClipboardData(text: report))));
   });
   WidgetsBinding.instance.ensureVisualUpdate();
 }
@@ -133,12 +132,11 @@ Future<void> saveJson(BuildContext context, String text, String name) async {
   final kept = await keepFile(bytes, name);
   if (kept == null) return share();
   if (!context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    content: Text('${both('Saved', 'সেভ হয়েছে')}: $kept'),
-    duration: const Duration(seconds: 6),
-    persist: false,
-    action: SnackBarAction(label: both('Share', 'শেয়ার'), onPressed: share),
-  ));
+  ScaffoldMessenger.of(context).showSnackBar(noteBar(
+      context, '${both('Saved', 'সেভ হয়েছে')}: $kept',
+      duration: const Duration(seconds: 6),
+      button: both('Share', 'শেয়ার'),
+      onPressed: share));
 }
 
 /// Design thoughts shown on Home, (English, Bangla).
@@ -354,7 +352,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void say(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(text))));
+    ScaffoldMessenger.of(context).showSnackBar(noteBar(context, tr(text)));
   }
 
   Future<void> backupProject(Doc d) async {
@@ -1489,7 +1487,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr(note))));
+          .showSnackBar(noteBar(context, tr(note)));
     }
   }
 
