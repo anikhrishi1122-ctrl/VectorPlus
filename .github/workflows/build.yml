@@ -82,6 +82,12 @@ jobs:
           get ofl/raleway/Raleway%5Bwght%5D.ttf Raleway-Regular.ttf
           get ofl/abrilfatface/AbrilFatface-Regular.ttf AbrilFatface-Regular.ttf
           get apache/permanentmarker/PermanentMarker-Regular.ttf PermanentMarker-Regular.ttf
+          get ofl/nunito/Nunito%5Bwght%5D.ttf Nunito-Regular.ttf
+          get ofl/rubik/Rubik%5Bwght%5D.ttf Rubik-Regular.ttf
+          get ofl/quicksand/Quicksand%5Bwght%5D.ttf Quicksand-Regular.ttf
+          get ofl/comfortaa/Comfortaa%5Bwght%5D.ttf Comfortaa-Regular.ttf
+          get ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf Fredoka-Regular.ttf
+          get ofl/varelaround/VarelaRound-Regular.ttf VarelaRound-Regular.ttf
 
       - name: Create Android folder
         run: flutter create --platforms=android --org com.vectorplus --project-name vector_plus .
