@@ -10304,7 +10304,7 @@ class _CanvasScreenState extends State<CanvasScreen> {
     'back': ('Send to back', 'সবার পেছনে', Icons.flip_to_back),
     'group': ('Group / Ungroup', 'গ্রুপ / আনগ্রুপ', Icons.link),
     'merge': ('Merge / Unmerge', 'মার্জ / আলাদা', Icons.layers),
-    'edit': ('Edit tools', 'এডিট টুল', Icons.tune),
+    'edit': ('Edit text', 'লেখা এডিট', Icons.edit_note),
     'dropper': ('Eyedropper', 'আইড্রপার', Icons.colorize),
   };
 
@@ -10454,7 +10454,11 @@ class _CanvasScreenState extends State<CanvasScreen> {
     } else if (picked.any((i) => shapes[i].locked)) {
       message('This shape is locked');
     } else if (id == 'edit') {
-      editMenu();
+      if (picked.length == 1 && shapes[picked.first].type == 'text') {
+        editText();
+      } else {
+        message(both('Select one text first', 'আগে একটি লেখা সিলেক্ট করুন'));
+      }
     } else if (id == 'group') {
       if (picked.length < 2) {
         message(both('Select two or more shapes (press Multi)',
